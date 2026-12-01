@@ -467,8 +467,16 @@ pub async fn update_user_profile(
         .filter(|s| !s.is_empty())
         .unwrap_or(existing.display_name);
     let next_bio = bio.unwrap_or(existing.bio);
-    let next_avatar = avatar_url.or(existing.avatar_url);
-    let next_banner = banner_url.or(existing.banner_url);
+    let next_avatar = match avatar_url {
+        Some(s) if s.trim().is_empty() => None,
+        Some(s) => Some(s),
+        None => existing.avatar_url,
+    };
+    let next_banner = match banner_url {
+        Some(s) if s.trim().is_empty() => None,
+        Some(s) => Some(s),
+        None => existing.banner_url,
+    };
     let next_links = social_links.unwrap_or(existing.social_links);
     let links_json = serde_json::to_string(&next_links)?;
     let now_str = Utc::now().to_rfc3339();

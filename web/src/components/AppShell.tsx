@@ -40,6 +40,7 @@ import {
 } from "@/components/CookieAndSupportWidgets";
 import { SocialBrandIcon } from "@/components/SocialBrandIcon";
 import { CoverThumbnail } from "@/components/TiledArtwork";
+import { UserAvatar } from "@/components/UserAvatar";
 import { Button } from "@/components/ui/Button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/Popover";
 import { renderModeLabelLocalized } from "@/lib/studioI18n";
@@ -298,17 +299,12 @@ export function AppShell({
                 onClick={() => setSearchOpen(false)}
                 className="flex items-center gap-2.5 rounded-xl p-1.5 hover:bg-[var(--koma-surface-elevated)]"
               >
-                <div className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-full border border-[var(--koma-border)] bg-[var(--koma-bg)]">
-                  {u.avatarUrl ? (
-                    <img
-                      src={u.avatarUrl}
-                      alt={u.displayName}
-                      className="h-full w-full object-cover"
-                    />
-                  ) : (
-                    <User className="h-3.5 w-3.5 text-[var(--koma-text-muted)]" />
-                  )}
-                </div>
+                <UserAvatar
+                  src={u.avatarUrl}
+                  name={u.displayName}
+                  className="h-8 w-8 shrink-0 rounded-full border border-[var(--koma-border)]"
+                  iconClassName="h-3.5 w-3.5"
+                />
                 <div className="min-w-0 flex-1">
                   <div className="truncate font-bold">
                     {u.displayName}{" "}
@@ -669,15 +665,12 @@ export function AppShell({
                     : "border-[var(--koma-border-strong)] bg-[var(--koma-surface)] hover:border-[var(--koma-accent)]"
                 }`}
               >
-                {user.avatarUrl ? (
-                  <img
-                    src={user.avatarUrl}
-                    alt={user.displayName}
-                    className="h-5 w-5 rounded-xs object-cover shrink-0"
-                  />
-                ) : (
-                  <User className="h-3.5 w-3.5 text-[var(--koma-accent)] shrink-0" />
-                )}
+                <UserAvatar
+                  src={user.avatarUrl}
+                  name={user.displayName}
+                  className="h-5 w-5 rounded-full shrink-0"
+                  iconClassName="h-3.5 w-3.5"
+                />
                 <span className="hidden md:inline max-w-[130px] truncate">
                   {user.displayName}
                 </span>

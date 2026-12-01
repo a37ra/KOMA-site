@@ -9,7 +9,6 @@ import {
   ScrollText,
   ShieldCheck,
   Trash2,
-  User,
 } from "lucide-react";
 import {
   fetchComments,
@@ -33,6 +32,7 @@ import {
   DialogTitle,
 } from "@/components/ui/Dialog";
 import { Button } from "@/components/ui/Button";
+import { UserAvatar } from "@/components/UserAvatar";
 import type { ChapterSummary, CommentDto, SceneNode } from "@/types/koma";
 
 export type CommentSortMode = "newest" | "popular" | "oldest";
@@ -395,15 +395,12 @@ export function CommentsSection({
               to={`/profile/${c.username}`}
               className="inline-flex items-center gap-1.5 font-bold hover:text-[var(--koma-accent)]"
             >
-              {c.avatarUrl ? (
-                <img
-                  src={c.avatarUrl}
-                  alt={c.displayName}
-                  className="h-5 w-5 rounded-full object-cover"
-                />
-              ) : (
-                <User className="h-3.5 w-3.5 text-[var(--koma-text-muted)]" />
-              )}
+              <UserAvatar
+                src={c.avatarUrl}
+                name={c.displayName}
+                className="h-5 w-5 rounded-full shrink-0"
+                iconClassName="h-3.5 w-3.5"
+              />
               <span>{c.displayName}</span>
               <span className="font-mono-tech text-[10px] font-normal text-[var(--koma-text-muted)]">
                 @{c.username}

@@ -44,6 +44,7 @@ import { renderModeLabelLocalized, useStudioLocale } from "@/lib/studioI18n";
 import { useAuthStore } from "@/store/authStore";
 import { AppShell } from "@/components/AppShell";
 import { CoverThumbnail } from "@/components/TiledArtwork";
+import { UserAvatar } from "@/components/UserAvatar";
 import {
   Dialog,
   DialogContent,
@@ -956,7 +957,13 @@ export function AdminPage() {
                             : "border-[var(--koma-border-strong)] bg-[var(--koma-surface)]"
                         }`}
                       >
-                        <div className="space-y-1 min-w-0">
+                        <div className="flex items-start gap-3 min-w-0">
+                          <UserAvatar
+                            src={u.avatarUrl}
+                            name={u.displayName}
+                            className="h-9 w-9 rounded-full border border-[var(--koma-border)] shrink-0 mt-0.5"
+                          />
+                          <div className="space-y-1 min-w-0">
                           <div className="flex flex-wrap items-center gap-2">
                             <Link
                               to={`/profile/${u.username}`}
@@ -1023,6 +1030,7 @@ export function AdminPage() {
                               {tr("Причина блокировки:", "Ban reason:")} {u.banReason}
                             </p>
                           )}
+                          </div>
                         </div>
 
                         {!isKokoma && !isSelf && (

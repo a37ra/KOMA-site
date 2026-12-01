@@ -21,7 +21,6 @@ import {
   ShieldCheck,
   Sparkles,
   Trash2,
-  User,
   UserCheck,
   UserPlus,
   X,
@@ -69,6 +68,7 @@ import {
   SocialBrandIcon,
 } from "@/components/SocialBrandIcon";
 import { CoverThumbnail, pickBestUrl } from "@/components/TiledArtwork";
+import { UserAvatar } from "@/components/UserAvatar";
 import { Button } from "@/components/ui/Button";
 
 type ProfileTab =
@@ -288,6 +288,34 @@ export function ProfilePage() {
     );
   }, [catalogProjects, showcaseDraft, showcaseSearch]);
 
+  const normalizeAvatarSquareFile = async (raw: File): Promise<File> => {
+    if (typeof document === "undefined") return raw;
+    try {
+      const bitmap = await createImageBitmap(raw);
+      const side = Math.min(bitmap.width, bitmap.height);
+      const sx = Math.floor((bitmap.width - side) / 2);
+      const sy = Math.floor((bitmap.height - side) / 2);
+      const targetSize = Math.min(512, Math.max(256, side));
+      const canvas = document.createElement("canvas");
+      canvas.width = targetSize;
+      canvas.height = targetSize;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) {
+        bitmap.close();
+        return raw;
+      }
+      ctx.drawImage(bitmap, sx, sy, side, side, 0, 0, targetSize, targetSize);
+      bitmap.close();
+      const blob = await new Promise<Blob | null>((resolve) =>
+        canvas.toBlob((b) => resolve(b), "image/png", 0.94),
+      );
+      if (!blob) return raw;
+      return new File([blob], "avatar.png", { type: "image/png" });
+    } catch {
+      return raw;
+    }
+  };
+
   const handleUploadProfileMedia = async (
     kind: "avatar" | "banner",
     file: File,
@@ -295,25 +323,63 @@ export function ProfilePage() {
     if (!data) return;
     setUploadingImg(true);
     try {
-      const ev = await uploadMediaInstant(file, {
-        maxTileHeight: kind === "banner" ? 1080 : 600,
+      const preparedFile =
+        kind === "avatar" ? await normalizeAvatarSquareFile(file) : file;
+      const ev = await uploadMediaInstant(preparedFile, {
+        maxTileHeight: 4096,
       });
       const tile = ev.manifest?.tiles[0];
       const url = tile
         ? pickBestUrl(tile, kind === "banner" ? 1280 : 800)
         : undefined;
-      if (url) {
-        const updated = await updateMyProfile(
-          kind === "avatar" ? { avatarUrl: url } : { bannerUrl: url },
-        );
-        setData({ ...data, user: updated });
-        setUser(updated);
-        showNotice(
-          kind === "avatar"
-            ? tr("Аватар обновлён.", "Avatar updated.")
-            : tr("Баннер обновлён.", "Banner updated."),
+      if (!url) {
+        throw new Error(
+          tr(
+            "Не удалось обработать изображение.",
+            "Failed to process image.",
+          ),
         );
       }
+      const updated = await updateMyProfile(
+        kind === "avatar" ? { avatarUrl: url } : { bannerUrl: url },
+      );
+      setData({ ...data, user: updated });
+      setUser(updated);
+      showNotice(
+        kind === "avatar"
+          ? tr("Аватар обновлён.", "Avatar updated.")
+          : tr("Баннер обновлён.", "Banner updated."),
+      );
+    } catch (err) {
+      showNotice(
+        err instanceof Error
+          ? err.message
+          : tr(
+              "Ошибка загрузки изображения (поддерживаются PNG, JPG, WebP).",
+              "Image upload failed (PNG, JPG, WebP supported).",
+            ),
+      );
+    } finally {
+      setUploadingImg(false);
+    }
+  };
+
+  const handleClearProfileMedia = async (kind: "avatar" | "banner") => {
+    if (!data) return;
+    setUploadingImg(true);
+    try {
+      const updated = await updateMyProfile(
+        kind === "avatar" ? { avatarUrl: "" } : { bannerUrl: "" },
+      );
+      setData({ ...data, user: updated });
+      setUser(updated);
+      showNotice(
+        kind === "avatar"
+          ? tr("Аватар сброшен.", "Avatar removed.")
+          : tr("Баннер сброшен.", "Banner removed."),
+      );
+    } catch (err) {
+      showNotice(err instanceof Error ? err.message : "Error");
     } finally {
       setUploadingImg(false);
     }
@@ -608,28 +674,28 @@ export function ProfilePage() {
 
               <div className="px-4 pb-5 sm:px-8 sm:pb-6">
                 <div className="flex items-end justify-between gap-3">
-                  <div className="relative -mt-11 sm:-mt-14 h-22 w-22 sm:h-28 sm:w-28 shrink-0 overflow-hidden rounded-xl border-2 border-[var(--koma-ink-plate)] bg-[var(--koma-bg)] shadow-xl">
-                    {data.user.avatarUrl ? (
-                      <img
-                        src={data.user.avatarUrl}
-                        alt={data.user.displayName}
-                        className="h-full w-full object-cover"
-                      />
-                    ) : (
-                      <div className="flex h-full w-full items-center justify-center">
-                        <User className="h-9 w-9 text-[var(--koma-text-muted)]" />
-                      </div>
-                    )}
+                  <div className="group relative -mt-11 sm:-mt-14 h-24 w-24 sm:h-28 sm:w-28 shrink-0 overflow-hidden rounded-xl border-2 border-[var(--koma-ink-plate)] bg-[var(--koma-bg)] shadow-xl">
+                    <UserAvatar
+                      src={data.user.avatarUrl}
+                      name={data.user.displayName}
+                      className="h-full w-full rounded-none"
+                      iconClassName="h-9 w-9"
+                    />
 
                     {isOwnProfile && (
                       <label
                         title={tr("Загрузить аватар", "Upload avatar")}
-                        className="absolute inset-x-0 bottom-0 flex cursor-pointer items-center justify-center bg-black/75 py-1 text-[10px] font-semibold text-white hover:bg-[var(--koma-accent)]"
+                        className="absolute inset-0 flex cursor-pointer items-end justify-center bg-black/0 pb-1.5 opacity-0 transition-all group-hover:bg-black/55 group-hover:opacity-100 focus-within:opacity-100"
                       >
-                        {tr("Аватар", "Avatar")}
+                        <span className="inline-flex items-center gap-1 rounded-md bg-black/80 px-2 py-0.5 text-[10px] font-semibold text-white">
+                          <ImagePlus className="h-3 w-3" />
+                          {uploadingImg
+                            ? tr("...", "...")
+                            : tr("Сменить", "Change")}
+                        </span>
                         <input
                           type="file"
-                          accept="image/png,image/jpeg,image/webp"
+                          accept="image/png,image/jpeg,image/webp,image/gif,image/avif"
                           onChange={(e) => {
                             const f = e.target.files?.[0];
                             if (f) handleUploadProfileMedia("avatar", f);
@@ -2012,6 +2078,49 @@ export function ProfilePage() {
                       "Profile Settings & Direct Creator Support Links (0% fee)",
                     )}
                   </h3>
+
+                  <div className="flex flex-wrap items-center gap-3 rounded-xl border border-[var(--koma-border)] bg-[var(--koma-bg)] p-3">
+                    <UserAvatar
+                      src={data.user.avatarUrl}
+                      name={data.user.displayName}
+                      className="h-14 w-14 rounded-xl border border-[var(--koma-border-strong)] shrink-0"
+                    />
+                    <div className="flex-1 min-w-[180px] space-y-1.5">
+                      <div className="font-semibold">
+                        {tr("Аватар и шапка профиля", "Avatar & Profile Banner")}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--koma-border-strong)] bg-[var(--koma-surface)] px-2.5 text-[11px] font-semibold hover:border-[var(--koma-accent)]">
+                          <ImagePlus className="h-3.5 w-3.5 text-[var(--koma-accent)]" />
+                          <span>
+                            {uploadingImg
+                              ? tr("Загрузка...", "Uploading...")
+                              : tr("Загрузить аватар", "Upload Avatar")}
+                          </span>
+                          <input
+                            type="file"
+                            accept="image/png,image/jpeg,image/webp,image/gif,image/avif"
+                            onChange={(e) => {
+                              const f = e.target.files?.[0];
+                              if (f) handleUploadProfileMedia("avatar", f);
+                              e.target.value = "";
+                            }}
+                            className="hidden"
+                          />
+                        </label>
+                        {data.user.avatarUrl && (
+                          <button
+                            type="button"
+                            onClick={() => handleClearProfileMedia("avatar")}
+                            className="inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--koma-border)] px-2 text-[11px] text-[var(--koma-text-muted)] hover:text-rose-400 cursor-pointer"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                            {tr("Удалить", "Remove")}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
 
                   <div>
                     <label className="block font-semibold mb-1">
