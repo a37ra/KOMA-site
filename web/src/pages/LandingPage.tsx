@@ -43,6 +43,7 @@ import { useT } from "@/lib/i18n";
 import { useAuthStore } from "@/store/authStore";
 import { useReaderSettingsStore } from "@/store/readerSettingsStore";
 import { useReadingProgressStore } from "@/store/readingProgressStore";
+import { useThemeStore } from "@/store/themeStore";
 import {
   type CommunityShelfCardDto,
   type FeedFrameDto,
@@ -392,6 +393,7 @@ export function LandingPage({
   const showAdultThumbnails = useReaderSettingsStore(
     (s) => s.showAdultThumbnails,
   );
+  const isLight = useThemeStore((s) => s.mode) === "light";
   const pruneMissingProjects = useReadingProgressStore(
     (s) => s.pruneMissingProjects,
   );
@@ -636,8 +638,10 @@ export function LandingPage({
             ? "Choices, variables, and secret endings"
             : "Развилки сюжета и секретные концовки",
         to: "/catalog?format=visualNovel",
-        bg: "bg-gradient-to-br from-[#3b2917] to-[#21160b] text-white border-[#6e4c2a]",
-        accentText: "text-amber-200/95",
+        bg: isLight
+          ? "bg-gradient-to-br from-[#fff5e4] to-[#f7e2c1] text-[#281b0e] border-[#e2c291]"
+          : "bg-gradient-to-br from-[#3b2917] to-[#21160b] text-white border-[#6e4c2a]",
+        accentText: isLight ? "text-amber-900/90" : "text-amber-200/95",
         covers: coversByFilter(
           (p) =>
             p.primaryFormat === "visualNovel" ||
@@ -655,8 +659,10 @@ export function LandingPage({
             ? "Gapless vertical scroll manhwa strips"
             : "Бесшовная вертикальная лента манхвы",
         to: "/catalog?format=manhwaScroll",
-        bg: "bg-gradient-to-br from-[#233242] to-[#16202b] text-white border-[#3b5169]",
-        accentText: "text-sky-200/95",
+        bg: isLight
+          ? "bg-gradient-to-br from-[#eaf5fc] to-[#d2e8f7] text-[#102436] border-[#a8cee6]"
+          : "bg-gradient-to-br from-[#233242] to-[#16202b] text-white border-[#3b5169]",
+        accentText: isLight ? "text-sky-900/90" : "text-sky-200/95",
         covers: coversByFilter(
           (p) =>
             p.primaryFormat === "manhwaScroll" || p.tags.includes("Фэнтези"),
@@ -671,8 +677,10 @@ export function LandingPage({
             ? "Book typography, illustrations & chats"
             : "Книжная вёрстка, иллюстрации и чаты",
         to: "/catalog?format=lightNovel",
-        bg: "bg-gradient-to-br from-[#352b22] to-[#1d1712] text-white border-[#5e4d3c]",
-        accentText: "text-orange-200/95",
+        bg: isLight
+          ? "bg-gradient-to-br from-[#f8f0e6] to-[#ebd9c2] text-[#261b11] border-[#d8be9e]"
+          : "bg-gradient-to-br from-[#352b22] to-[#1d1712] text-white border-[#5e4d3c]",
+        accentText: isLight ? "text-amber-950/85" : "text-orange-200/95",
         covers: coversByFilter(
           (p) =>
             p.primaryFormat === "lightNovel" ||
@@ -688,8 +696,10 @@ export function LandingPage({
             ? "B&W linework, spreads & oneshots"
             : "Ч/б лайн, развороты и ваншоты",
         to: "/catalog?format=mangaPagedRtl",
-        bg: "bg-gradient-to-br from-[#2b2333] to-[#1a1520] text-white border-[#4a3b59]",
-        accentText: "text-purple-200/95",
+        bg: isLight
+          ? "bg-gradient-to-br from-[#f5ecfa] to-[#e6d6f2] text-[#22132e] border-[#cbb2df]"
+          : "bg-gradient-to-br from-[#2b2333] to-[#1a1520] text-white border-[#4a3b59]",
+        accentText: isLight ? "text-purple-900/90" : "text-purple-200/95",
         covers: coversByFilter(
           (p) =>
             p.primaryFormat === "mangaPagedRtl" ||
@@ -704,12 +714,14 @@ export function LandingPage({
             ? "Short contest stories across all formats"
             : "Короткие конкурсные истории",
         to: "/jams",
-        bg: "bg-gradient-to-br from-[#223831] to-[#15241f] text-white border-[#395e52]",
-        accentText: "text-emerald-200/95",
+        bg: isLight
+          ? "bg-gradient-to-br from-[#e9f7f0] to-[#d0ecd9] text-[#11281d] border-[#a2d3b7]"
+          : "bg-gradient-to-br from-[#223831] to-[#15241f] text-white border-[#395e52]",
+        accentText: isLight ? "text-emerald-900/90" : "text-emerald-200/95",
         covers: coversByFilter((p) => Boolean(p.jamBadge)),
       },
     ];
-  }, [safeProjects, locale]);
+  }, [safeProjects, locale, isLight]);
 
   const lightNovelShelf = useMemo(
     () => safeProjects.filter((p) => p.primaryFormat === "lightNovel").slice(0, 6),
@@ -999,9 +1011,15 @@ export function LandingPage({
                 ) : (
                   <div
                     style={{
-                      boxShadow: `0 28px 80px -24px ${heroPalette.glow(0.45)}, 0 0 0 1px ${heroPalette.border(0.32)}`,
+                      boxShadow: isLight
+                        ? `0 22px 60px -24px ${heroPalette.glow(0.32)}, 0 0 0 1px ${heroPalette.border(0.28)}`
+                        : `0 28px 80px -24px ${heroPalette.glow(0.45)}, 0 0 0 1px ${heroPalette.border(0.32)}`,
                     }}
-                    className="koma-dark-surface relative flex w-full flex-col justify-between overflow-hidden rounded-2xl border border-[var(--koma-border-strong)] bg-[#0b1019] text-white transition-shadow duration-700"
+                    className={`${
+                      isLight
+                        ? "bg-[var(--koma-surface)] text-[var(--koma-text)]"
+                        : "koma-dark-surface bg-[#0b1019] text-white"
+                    } relative flex w-full flex-col justify-between overflow-hidden rounded-2xl border border-[var(--koma-border-strong)] transition-shadow duration-700`}
                   >
                     {/* Ambient Blurred Cover Backdrop + Dominant-Color Radial Bleed */}
                     <div className="pointer-events-none absolute inset-0 overflow-hidden">
@@ -1010,32 +1028,39 @@ export function LandingPage({
                         thumbhash={activeHero.coverThumbhash}
                         alt=""
                         className={`h-full w-full transition-all duration-700 ${
-                          activeHero.ageRating === "18+" && !showAdultThumbnails
-                            ? "scale-125 opacity-35 blur-2xl"
-                            : "scale-115 opacity-60 blur-md md:opacity-55 md:blur-lg"
+                          isLight
+                            ? "scale-120 opacity-16 blur-2xl"
+                            : activeHero.ageRating === "18+" &&
+                                !showAdultThumbnails
+                              ? "scale-125 opacity-35 blur-2xl"
+                              : "scale-115 opacity-60 blur-md md:opacity-55 md:blur-lg"
                         }`}
                       />
                       {/* Vibrant Dominant Cover Color Bleed */}
                       <div
                         className="absolute inset-0 transition-all duration-700"
                         style={{
-                          background: `radial-gradient(ellipse 68% 72% at 78% 45%, ${heroPalette.glow(0.46)} 0%, transparent 65%), radial-gradient(ellipse 55% 65% at 15% 18%, ${heroPalette.glow(0.28)} 0%, transparent 70%)`,
+                          background: isLight
+                            ? `radial-gradient(ellipse 68% 78% at 80% 45%, ${heroPalette.tint(0.34)} 0%, transparent 66%), radial-gradient(ellipse 55% 65% at 12% 14%, ${heroPalette.tint(0.20)} 0%, transparent 70%)`
+                            : `radial-gradient(ellipse 68% 72% at 78% 45%, ${heroPalette.glow(0.46)} 0%, transparent 65%), radial-gradient(ellipse 55% 65% at 15% 18%, ${heroPalette.glow(0.28)} 0%, transparent 70%)`,
                         }}
                       />
                       {/* Mobile Top-to-Bottom Gradient Mask (`< md`) */}
                       <div
                         className="absolute inset-0 md:hidden"
                         style={{
-                          background:
-                            "linear-gradient(180deg, rgba(10,15,23,0.38) 0%, rgba(10,15,23,0.82) 52%, rgba(10,15,23,0.96) 100%)",
+                          background: isLight
+                            ? "linear-gradient(180deg, rgba(255,255,255,0.45) 0%, rgba(255,255,255,0.82) 55%, rgba(255,255,255,0.94) 100%)"
+                            : "linear-gradient(180deg, rgba(10,15,23,0.38) 0%, rgba(10,15,23,0.82) 52%, rgba(10,15,23,0.96) 100%)",
                         }}
                       />
                       {/* Desktop Horizontal + Vertical Mask (`>= md`) */}
                       <div
                         className="hidden md:block absolute inset-0"
                         style={{
-                          background:
-                            "linear-gradient(90deg, rgba(9,13,20,0.92) 0%, rgba(9,13,20,0.74) 56%, rgba(9,13,20,0.34) 100%), linear-gradient(180deg, rgba(9,13,20,0.18) 0%, rgba(9,13,20,0.88) 100%)",
+                          background: isLight
+                            ? "linear-gradient(90deg, rgba(255,255,255,0.88) 0%, rgba(255,255,255,0.68) 58%, rgba(255,255,255,0.22) 100%), linear-gradient(180deg, rgba(255,255,255,0.12) 0%, rgba(255,255,255,0.78) 100%)"
+                            : "linear-gradient(90deg, rgba(9,13,20,0.92) 0%, rgba(9,13,20,0.74) 56%, rgba(9,13,20,0.34) 100%), linear-gradient(180deg, rgba(9,13,20,0.18) 0%, rgba(9,13,20,0.88) 100%)",
                         }}
                       />
                     </div>
@@ -1073,7 +1098,7 @@ export function LandingPage({
 
                           <div className="min-w-0 flex-1 space-y-1.5 pt-0.5">
                             <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
-                              <span className="inline-flex items-center gap-1 rounded-full bg-[var(--koma-accent)] px-2.5 py-0.5 font-bold uppercase tracking-wider text-white shadow-xs">
+                              <span className="inline-flex items-center gap-1 rounded-full bg-[var(--koma-accent)] px-2.5 py-0.5 font-bold uppercase tracking-wider text-[var(--koma-accent-fg)] shadow-xs">
                                 <Sparkles className="h-2.5 w-2.5 shrink-0" />
                                 {t("heroSpotlightBadge")}
                               </span>
@@ -1093,7 +1118,13 @@ export function LandingPage({
                               )}
                             </div>
 
-                            <div className="truncate text-[11px] font-medium text-white/80">
+                            <div
+                              className={`truncate text-[11px] font-medium ${
+                                isLight
+                                  ? "text-[var(--koma-text-muted)]"
+                                  : "text-white/80"
+                              }`}
+                            >
                               {renderModeLabelLocalized(
                                 activeHero.primaryFormat,
                                 locale,
@@ -1111,31 +1142,43 @@ export function LandingPage({
                               to={`/title/${activeHero.slug}`}
                               className="block"
                             >
-                              <h1 className="font-display text-2xl font-bold leading-tight tracking-tight text-white line-clamp-2">
+                              <h1
+                                className={`font-display text-2xl font-bold leading-tight tracking-tight line-clamp-2 ${
+                                  isLight ? "text-[var(--koma-text)]" : "text-white"
+                                }`}
+                              >
                                 {activeHero.title}
                               </h1>
                             </Link>
 
-                            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-white/75 pt-0.5">
+                            <div
+                              className={`flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] pt-0.5 ${
+                                isLight
+                                  ? "text-[var(--koma-text-muted)]"
+                                  : "text-white/75"
+                              }`}
+                            >
                               <Link
                                 to={`/profile/${activeHero.authorUsername}`}
-                                className="truncate max-w-[120px] font-semibold text-white hover:text-[var(--koma-accent-soft)]"
+                                className={`truncate max-w-[120px] font-semibold hover:text-[var(--koma-accent)] ${
+                                  isLight ? "text-[var(--koma-text)]" : "text-white"
+                                }`}
                               >
                                 {activeHero.authorName}
                               </Link>
                               <span className="inline-flex items-center gap-0.5">
-                                <Heart className="h-3 w-3 text-rose-400" />
+                                <Heart className="h-3 w-3 text-rose-500" />
                                 {activeHero.likesCount}
                               </span>
                               <span className="inline-flex items-center gap-0.5">
-                                <Eye className="h-3 w-3 text-white/65" />
+                                <Eye className="h-3 w-3 opacity-70" />
                                 {activeHero.viewsCount}
                               </span>
                               {formatShowsReadingDuration(
                                 activeHero.primaryFormat,
                               ) && (
                                 <span className="inline-flex items-center gap-0.5">
-                                  <Clock className="h-3 w-3 text-white/65" />~
+                                  <Clock className="h-3 w-3 opacity-70" />~
                                   {formatReadingDuration(
                                     activeHero.estimatedMinutes,
                                     locale,
@@ -1147,7 +1190,13 @@ export function LandingPage({
                         </div>
 
                         {/* Full-Width Clamped Synopsis (`line-clamp-2`) */}
-                        <p className="text-xs leading-relaxed text-white/85 line-clamp-2">
+                        <p
+                          className={`text-xs leading-relaxed line-clamp-2 ${
+                            isLight
+                              ? "text-[var(--koma-text)]/85"
+                              : "text-white/85"
+                          }`}
+                        >
                           {activeHero.synopsis}
                         </p>
                       </div>
@@ -1156,7 +1205,7 @@ export function LandingPage({
                       <div className="space-y-2 pt-0.5">
                         <Link
                           to={`/read/${activeHero.slug}`}
-                          className="flex h-10 w-full items-center justify-center gap-2 rounded-full bg-[var(--koma-accent)] px-4 text-xs font-bold text-white shadow-lg active:scale-[0.99]"
+                          className="flex h-10 w-full items-center justify-center gap-2 rounded-full bg-[var(--koma-accent)] px-4 text-xs font-bold text-[var(--koma-accent-fg)] shadow-lg active:scale-[0.99]"
                         >
                           <Play className="h-3.5 w-3.5 fill-current shrink-0" />
                           <span className="truncate">
@@ -1170,8 +1219,12 @@ export function LandingPage({
                             onClick={() => handleQuickAddToLibrary(activeHero)}
                             className={`inline-flex h-10 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-full border px-2.5 text-xs font-semibold backdrop-blur-sm transition-colors cursor-pointer ${
                               savedSlugs[activeHero.slug]
-                                ? "border-emerald-400/50 bg-emerald-500/20 text-emerald-200"
-                                : "border-white/25 bg-white/10 text-white hover:bg-white/20"
+                                ? isLight
+                                  ? "border-emerald-600/45 bg-emerald-500/15 text-emerald-800"
+                                  : "border-emerald-400/50 bg-emerald-500/20 text-emerald-200"
+                                : isLight
+                                  ? "border-[var(--koma-border-strong)] bg-[var(--koma-surface)] text-[var(--koma-text)]"
+                                  : "border-white/25 bg-white/10 text-white hover:bg-white/20"
                             }`}
                           >
                             {savedSlugs[activeHero.slug] ? (
@@ -1193,7 +1246,11 @@ export function LandingPage({
 
                           <Link
                             to={`/title/${activeHero.slug}`}
-                            className="inline-flex h-10 min-w-0 flex-1 items-center justify-center gap-1 rounded-full border border-white/20 bg-black/35 px-2.5 text-xs font-semibold text-white/90 hover:bg-white hover:text-[#0a0e14] transition-colors"
+                            className={`inline-flex h-10 min-w-0 flex-1 items-center justify-center gap-1 rounded-full border px-2.5 text-xs font-semibold transition-colors ${
+                              isLight
+                                ? "border-[var(--koma-border-strong)] bg-[var(--koma-bg)] text-[var(--koma-text)]"
+                                : "border-white/20 bg-black/35 text-white/90 hover:bg-white hover:text-[#0a0e14]"
+                            }`}
                           >
                             <span className="truncate">
                               {t("heroDetailsBtn")}
@@ -1211,7 +1268,11 @@ export function LandingPage({
                             }
                             aria-label={t("heroQrTitle")}
                             title={t("heroQrTitle")}
-                            className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-white/20 bg-white/10 text-white hover:bg-white hover:text-[#0a0e14] transition-colors cursor-pointer"
+                            className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border transition-colors cursor-pointer ${
+                              isLight
+                                ? "border-[var(--koma-border-strong)] bg-[var(--koma-surface)] text-[var(--koma-text)]"
+                                : "border-white/20 bg-white/10 text-white hover:bg-white hover:text-[#0a0e14]"
+                            }`}
                           >
                             <QrCode className="h-4 w-4" />
                           </button>
@@ -1220,7 +1281,7 @@ export function LandingPage({
                     </motion.div>
 
                     {/* ========================================================
-                        DESKTOP HERO SLIDE CONTENT (`>= md` — Vibrant Dynamic Color)
+                        DESKTOP HERO SLIDE CONTENT (`>= md` — Adaptive Light/Dark)
                         ======================================================== */}
                     <motion.div
                       key={activeHero.id}
@@ -1233,15 +1294,29 @@ export function LandingPage({
                         <div className="flex flex-wrap items-center gap-2 text-xs">
                           <span
                             style={{
-                              backgroundColor: heroPalette.tint(0.32),
-                              borderColor: heroPalette.border(0.65),
+                              backgroundColor: isLight
+                                ? heroPalette.tint(0.18)
+                                : heroPalette.tint(0.32),
+                              borderColor: heroPalette.border(0.6),
                             }}
-                            className="inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-white backdrop-blur-sm"
+                            className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-bold uppercase tracking-wider backdrop-blur-sm ${
+                              isLight ? "text-[var(--koma-text)]" : "text-white"
+                            }`}
                           >
-                            <Sparkles className="h-3 w-3 text-amber-300" />
+                            <Sparkles
+                              className={`h-3 w-3 ${
+                                isLight ? "text-amber-600" : "text-amber-300"
+                              }`}
+                            />
                             {t("heroSpotlightBadge")}
                           </span>
-                          <span className="rounded-full border border-white/15 bg-white/10 px-2.5 py-1 text-xs font-semibold text-white">
+                          <span
+                            className={`rounded-full border px-2.5 py-1 text-xs font-semibold ${
+                              isLight
+                                ? "border-[var(--koma-border-strong)] bg-[var(--koma-bg)]/85 text-[var(--koma-text)]"
+                                : "border-white/15 bg-white/10 text-white"
+                            }`}
+                          >
                             {renderModeLabelLocalized(
                               activeHero.primaryFormat,
                               locale,
@@ -1256,7 +1331,11 @@ export function LandingPage({
                           {activeHero.tags.slice(0, 3).map((tg) => (
                             <span
                               key={tg}
-                              className="rounded-full border border-white/15 bg-black/35 px-2.5 py-0.5 text-xs font-medium text-white/90"
+                              className={`rounded-full border px-2.5 py-0.5 text-xs font-medium ${
+                                isLight
+                                  ? "border-[var(--koma-border)] bg-[var(--koma-surface)]/85 text-[var(--koma-text-muted)]"
+                                  : "border-white/15 bg-black/35 text-white/90"
+                              }`}
                             >
                               {formatGenreTag(tg, locale)}
                             </span>
@@ -1277,19 +1356,35 @@ export function LandingPage({
                             to={`/title/${activeHero.slug}`}
                             className="block group"
                           >
-                            <h1 className="font-display text-4xl font-bold leading-[1.03] tracking-tight text-white lg:text-5xl group-hover:text-[var(--koma-accent-soft)] transition-colors">
+                            <h1
+                              className={`font-display text-4xl font-bold leading-[1.03] tracking-tight lg:text-5xl group-hover:text-[var(--koma-accent)] transition-colors ${
+                                isLight ? "text-[var(--koma-text)]" : "text-white"
+                              }`}
+                            >
                               {activeHero.title}
                             </h1>
                           </Link>
                           {activeHero.subtitle && (
-                            <p className="text-sm font-medium text-white/85 max-w-xl">
+                            <p
+                              className={`text-sm font-medium max-w-xl ${
+                                isLight
+                                  ? "text-[var(--koma-text-muted)]"
+                                  : "text-white/85"
+                              }`}
+                            >
                               {activeHero.subtitle}
                             </p>
                           )}
                         </div>
 
                         {activeHero.synopsis?.trim() ? (
-                          <p className="max-w-xl text-sm leading-relaxed text-white/88 line-clamp-2">
+                          <p
+                            className={`max-w-xl text-sm leading-relaxed line-clamp-2 ${
+                              isLight
+                                ? "text-[var(--koma-text)]/85"
+                                : "text-white/88"
+                            }`}
+                          >
                             {activeHero.synopsis}
                           </p>
                         ) : null}
@@ -1297,34 +1392,60 @@ export function LandingPage({
                         {heroQuote && (
                           <blockquote
                             style={{ borderLeftColor: heroPalette.border(0.9) }}
-                            className="max-w-xl overflow-hidden rounded-r-xl border-l-[3px] bg-white/[0.06] px-3.5 py-2.5 font-serif text-sm italic leading-snug text-white/90 backdrop-blur-xs"
+                            className={`max-w-xl overflow-hidden rounded-r-xl border-l-[3px] px-3.5 py-2.5 font-serif text-sm italic leading-snug backdrop-blur-xs ${
+                              isLight
+                                ? "bg-[var(--koma-bg)]/85 text-[var(--koma-text)]/90 border border-l-[3px] border-[var(--koma-border)]"
+                                : "bg-white/[0.06] text-white/90"
+                            }`}
                           >
                             <p className="line-clamp-2">«{heroQuote}»</p>
                           </blockquote>
                         )}
 
-                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-white/85">
+                        <div
+                          className={`flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs ${
+                            isLight
+                              ? "text-[var(--koma-text-muted)]"
+                              : "text-white/85"
+                          }`}
+                        >
                           <Link
                             to={`/profile/${activeHero.authorUsername}`}
-                            className="inline-flex items-center gap-2 font-semibold text-white hover:text-[var(--koma-accent-soft)]"
+                            className={`inline-flex items-center gap-2 font-semibold hover:text-[var(--koma-accent)] ${
+                              isLight ? "text-[var(--koma-text)]" : "text-white"
+                            }`}
                           >
                             <UserAvatar
                               src={undefined}
                               name={activeHero.authorName}
-                              className="h-6 w-6 rounded-full border border-white/25"
+                              className={`h-6 w-6 rounded-full border ${
+                                isLight
+                                  ? "border-[var(--koma-border-strong)]"
+                                  : "border-white/25"
+                              }`}
                             />
                             <span>{activeHero.authorName}</span>
                           </Link>
                           <span className="inline-flex items-center gap-1 font-medium">
-                            <Heart className="h-3.5 w-3.5 text-rose-400" />
+                            <Heart className="h-3.5 w-3.5 text-rose-500" />
                             {activeHero.likesCount}
                           </span>
                           <span className="inline-flex items-center gap-1 font-medium">
-                            <Eye className="h-3.5 w-3.5 text-sky-300" />
+                            <Eye
+                              className={`h-3.5 w-3.5 ${
+                                isLight ? "text-sky-700" : "text-sky-300"
+                              }`}
+                            />
                             {activeHero.viewsCount}
                           </span>
-                          <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 border border-emerald-400/30 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-200">
-                            <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                          <span
+                            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                              isLight
+                                ? "bg-emerald-500/12 border-emerald-600/35 text-emerald-800"
+                                : "bg-emerald-500/15 border-emerald-400/30 text-emerald-200"
+                            }`}
+                          >
+                            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
                             {locale === "en"
                               ? `${Math.max(3, (activeHero.viewsCount % 17) + 4)} reading now`
                               : `сейчас читают ${Math.max(3, (activeHero.viewsCount % 17) + 4)}`}
@@ -1332,8 +1453,8 @@ export function LandingPage({
                           {formatShowsReadingDuration(
                             activeHero.primaryFormat,
                           ) && (
-                            <span className="inline-flex items-center gap-1 text-white/80">
-                              <Clock className="h-3.5 w-3.5 text-white/70" />~
+                            <span className="inline-flex items-center gap-1">
+                              <Clock className="h-3.5 w-3.5 opacity-75" />~
                               {formatReadingDuration(
                                 activeHero.estimatedMinutes,
                                 locale,
@@ -1358,8 +1479,12 @@ export function LandingPage({
                             onClick={() => handleQuickAddToLibrary(activeHero)}
                             className={`inline-flex h-11 items-center gap-2 rounded-full border px-4 text-xs font-semibold backdrop-blur-sm transition-colors cursor-pointer ${
                               savedSlugs[activeHero.slug]
-                                ? "border-emerald-400/50 bg-emerald-500/20 text-emerald-200"
-                                : "border-white/25 bg-white/10 text-white hover:bg-white/20"
+                                ? isLight
+                                  ? "border-emerald-600/45 bg-emerald-500/15 text-emerald-800"
+                                  : "border-emerald-400/50 bg-emerald-500/20 text-emerald-200"
+                                : isLight
+                                  ? "border-[var(--koma-border-strong)] bg-[var(--koma-surface)]/90 text-[var(--koma-text)] hover:border-[var(--koma-accent)]"
+                                  : "border-white/25 bg-white/10 text-white hover:bg-white/20"
                             }`}
                           >
                             {savedSlugs[activeHero.slug] ? (
@@ -1378,7 +1503,11 @@ export function LandingPage({
                           <Link to={`/title/${activeHero.slug}`}>
                             <button
                               type="button"
-                              className="inline-flex h-11 items-center gap-1.5 rounded-full border border-white/25 bg-black/35 px-4 text-xs font-semibold text-white hover:bg-white hover:text-[#0a0e14] transition-colors cursor-pointer"
+                              className={`inline-flex h-11 items-center gap-1.5 rounded-full border px-4 text-xs font-semibold transition-colors cursor-pointer ${
+                                isLight
+                                  ? "border-[var(--koma-border-strong)] bg-[var(--koma-bg)]/85 text-[var(--koma-text)] hover:bg-[var(--koma-ink-plate)] hover:text-[var(--koma-ink-plate-fg)]"
+                                  : "border-white/25 bg-black/35 text-white hover:bg-white hover:text-[#0a0e14]"
+                              }`}
                             >
                               {t("heroDetailsBtn")}
                               <ArrowUpRight className="h-3.5 w-3.5" />
@@ -1394,7 +1523,11 @@ export function LandingPage({
                               })
                             }
                             title={t("heroQrTitle")}
-                            className="inline-flex h-11 w-11 items-center justify-center rounded-full border border-white/25 bg-white/10 text-white hover:bg-white hover:text-[#0a0e14] transition-colors cursor-pointer"
+                            className={`inline-flex h-11 w-11 items-center justify-center rounded-full border transition-colors cursor-pointer ${
+                              isLight
+                                ? "border-[var(--koma-border-strong)] bg-[var(--koma-surface)]/90 text-[var(--koma-text)] hover:border-[var(--koma-accent)]"
+                                : "border-white/25 bg-white/10 text-white hover:bg-white hover:text-[#0a0e14]"
+                            }`}
                           >
                             <QrCode className="h-4 w-4" />
                           </button>
@@ -1405,10 +1538,14 @@ export function LandingPage({
                         <Link
                           to={`/title/${activeHero.slug}`}
                           style={{
-                            boxShadow: `0 26px 68px -14px ${heroPalette.glow(0.72)}, 0 14px 32px rgba(0,0,0,0.7)`,
-                            borderColor: heroPalette.border(0.65),
+                            boxShadow: isLight
+                              ? `0 22px 52px -16px ${heroPalette.glow(0.45)}, 0 10px 24px rgba(15,20,30,0.16)`
+                              : `0 26px 68px -14px ${heroPalette.glow(0.72)}, 0 14px 32px rgba(0,0,0,0.7)`,
+                            borderColor: heroPalette.border(0.6),
                           }}
-                          className="group relative block w-52 lg:w-60 aspect-[3/4] overflow-hidden rounded-2xl border-2 bg-[#121c2b] transition-all duration-300 hover:-translate-y-1.5 hover:-rotate-1"
+                          className={`group relative block w-52 lg:w-60 aspect-[3/4] overflow-hidden rounded-2xl border-2 transition-all duration-300 hover:-translate-y-1.5 hover:-rotate-1 ${
+                            isLight ? "bg-[var(--koma-bg)]" : "bg-[#121c2b]"
+                          }`}
                         >
                           <CoverThumbnail
                             url={activeHero.coverUrl}
@@ -1490,7 +1627,13 @@ export function LandingPage({
                         </div>
 
                         {/* Desktop 4-Column Switcher (`>= md`) with live auto-advance progress bar */}
-                        <div className="hidden md:grid relative z-10 grid-cols-4 gap-3 border-t border-white/12 bg-black/45 px-8 py-3.5 backdrop-blur-sm">
+                        <div
+                          className={`hidden md:grid relative z-10 grid-cols-4 gap-3 border-t px-8 py-3.5 backdrop-blur-sm ${
+                            isLight
+                              ? "border-[var(--koma-border)] bg-[var(--koma-bg)]/80"
+                              : "border-white/12 bg-black/45"
+                          }`}
+                        >
                           {heroSlides.map((slide, sIdx) => {
                             const isActive = sIdx === heroIdx;
                             return (
@@ -1500,12 +1643,18 @@ export function LandingPage({
                                 onClick={() => setHeroIdx(sIdx)}
                                 className="group text-left space-y-1.5 cursor-pointer"
                               >
-                                <div className="h-1 w-full overflow-hidden rounded-full bg-white/15">
+                                <div
+                                  className={`h-1 w-full overflow-hidden rounded-full ${
+                                    isLight ? "bg-black/12" : "bg-white/15"
+                                  }`}
+                                >
                                   {isActive ? (
                                     <div
                                       key={`prog-${heroIdx}-${heroPaused ? "p" : "r"}`}
                                       style={{
-                                        backgroundColor: heroPalette.border(1),
+                                        backgroundColor: isLight
+                                          ? "var(--koma-accent)"
+                                          : heroPalette.border(1),
                                         animationPlayState: heroPaused
                                           ? "paused"
                                           : "running",
@@ -1513,15 +1662,23 @@ export function LandingPage({
                                       className="h-full w-full rounded-full koma-hero-progress-bar"
                                     />
                                   ) : (
-                                    <div className="h-full w-0 rounded-full bg-white/60 transition-all duration-300 group-hover:w-1/2" />
+                                    <div
+                                      className={`h-full w-0 rounded-full transition-all duration-300 group-hover:w-1/2 ${
+                                        isLight ? "bg-black/35" : "bg-white/60"
+                                      }`}
+                                    />
                                   )}
                                 </div>
                                 <div className="flex items-center gap-1.5 text-xs">
                                   <span
                                     className={`font-mono-tech font-bold ${
                                       isActive
-                                        ? "text-white"
-                                        : "text-white/55"
+                                        ? isLight
+                                          ? "text-[var(--koma-accent)]"
+                                          : "text-white"
+                                        : isLight
+                                          ? "text-[var(--koma-text-muted)]"
+                                          : "text-white/55"
                                     }`}
                                   >
                                     0{sIdx + 1}
@@ -1529,8 +1686,12 @@ export function LandingPage({
                                   <span
                                     className={`truncate font-semibold transition-colors ${
                                       isActive
-                                        ? "text-white"
-                                        : "text-white/65 group-hover:text-white"
+                                        ? isLight
+                                          ? "text-[var(--koma-text)]"
+                                          : "text-white"
+                                        : isLight
+                                          ? "text-[var(--koma-text-muted)] group-hover:text-[var(--koma-text)]"
+                                          : "text-white/65 group-hover:text-white"
                                     }`}
                                   >
                                     {slide.title}
@@ -2183,12 +2344,28 @@ export function LandingPage({
             transition={{ duration: 0.35 }}
             className="mx-auto max-w-[1400px] px-4 pt-14 pb-12 sm:px-8 space-y-6"
           >
-            {/* Full-Width Story Jams & Community Banner (breaks list monotony!) */}
-            <div className="koma-dark-surface relative overflow-hidden rounded-3xl border border-[var(--koma-border-strong)] bg-gradient-to-r from-[#241222] via-[#131d2e] to-[#11242b] p-6 sm:p-8 text-white shadow-xl">
-              <div className="pointer-events-none absolute -right-12 -top-12 h-56 w-56 rounded-full bg-[var(--koma-accent)]/25 blur-3xl" />
+            {/* Full-Width Story Jams & Community Banner (bright editorial in Light Mode, cinematic in Dark Mode!) */}
+            <div
+              className={`relative overflow-hidden rounded-3xl border p-6 sm:p-8 shadow-lg ${
+                isLight
+                  ? "border-[var(--koma-border-strong)] bg-gradient-to-r from-[#fff3e2] via-[#f4f7fb] to-[#e9f6f3] text-[#14181f]"
+                  : "koma-dark-surface border-[var(--koma-border-strong)] bg-gradient-to-r from-[#241222] via-[#131d2e] to-[#11242b] text-white shadow-xl"
+              }`}
+            >
+              <div
+                className={`pointer-events-none absolute -right-12 -top-12 h-56 w-56 rounded-full blur-3xl ${
+                  isLight ? "bg-[var(--koma-accent)]/12" : "bg-[var(--koma-accent)]/25"
+                }`}
+              />
               <div className="relative z-10 flex flex-col items-start justify-between gap-5 md:flex-row md:items-center">
                 <div className="space-y-2 max-w-2xl">
-                  <div className="inline-flex items-center gap-2 rounded-full border border-amber-400/40 bg-amber-500/15 px-3 py-1 text-xs font-bold text-amber-200">
+                  <div
+                    className={`inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs font-bold ${
+                      isLight
+                        ? "border-amber-600/35 bg-amber-500/15 text-amber-900"
+                        : "border-amber-400/40 bg-amber-500/15 text-amber-200"
+                    }`}
+                  >
                     <Award className="h-3.5 w-3.5" />
                     {locale === "en"
                       ? "KOMA Story Jams & Co-Creation"
@@ -2199,7 +2376,11 @@ export function LandingPage({
                       ? "Finish a one-shot manga, 15-min VN, or short light novel in 14 days"
                       : "Выпустите ваншот, короткую новеллу или повесть за 2 недели"}
                   </h2>
-                  <p className="text-xs sm:text-sm text-white/80 leading-relaxed">
+                  <p
+                    className={`text-xs sm:text-sm leading-relaxed ${
+                      isLight ? "text-[#3f4654]" : "text-white/80"
+                    }`}
+                  >
                     {locale === "en"
                       ? "Team up with artists and writers on the Collabs board, publish directly in Author Studio, and compete for community awards."
                       : "Найдите художника или сценариста на доске коллабов, соберите релиз в Студии и участвуйте в читательском голосовании."}
@@ -2209,7 +2390,7 @@ export function LandingPage({
                   <Link to="/jams">
                     <button
                       type="button"
-                      className="inline-flex h-11 items-center gap-2 rounded-full bg-[var(--koma-accent)] px-6 text-xs font-bold text-white shadow-lg transition-transform hover:scale-[1.03] hover:brightness-110 cursor-pointer"
+                      className="inline-flex h-11 items-center gap-2 rounded-full bg-[var(--koma-accent)] px-6 text-xs font-bold text-[var(--koma-accent-fg)] shadow-md transition-transform hover:scale-[1.03] hover:brightness-110 cursor-pointer"
                     >
                       <Award className="h-4 w-4" />
                       {locale === "en" ? "Explore Jams" : "Открыть джемы"}
@@ -2218,7 +2399,11 @@ export function LandingPage({
                   <Link to="/collabs">
                     <button
                       type="button"
-                      className="inline-flex h-11 items-center gap-2 rounded-full border border-white/25 bg-white/10 px-5 text-xs font-semibold text-white hover:bg-white hover:text-[#0a0e14] transition-colors cursor-pointer"
+                      className={`inline-flex h-11 items-center gap-2 rounded-full border px-5 text-xs font-semibold transition-colors cursor-pointer ${
+                        isLight
+                          ? "border-[var(--koma-border-strong)] bg-white/85 text-[#14181f] hover:border-[var(--koma-accent)] hover:text-[var(--koma-accent)]"
+                          : "border-white/25 bg-white/10 text-white hover:bg-white hover:text-[#0a0e14]"
+                      }`}
                     >
                       <Users className="h-4 w-4" />
                       {locale === "en" ? "Find Co-Author" : "Найти соавтора"}
@@ -2252,7 +2437,9 @@ export function LandingPage({
                   <Link
                     key={col.id}
                     to={col.to}
-                    className={`koma-dark-surface group relative flex h-44 flex-col justify-between overflow-hidden rounded-2xl border p-4 shadow-md transition-all duration-300 hover:-translate-y-1.5 hover:shadow-xl ${col.bg}`}
+                    className={`${
+                      isLight ? "" : "koma-dark-surface"
+                    } group relative flex h-44 flex-col justify-between overflow-hidden rounded-2xl border p-4 shadow-md transition-all duration-300 hover:-translate-y-1.5 hover:shadow-xl ${col.bg}`}
                   >
                     <div className="flex justify-end">
                       <div className="transition-transform duration-300 group-hover:scale-105 group-hover:rotate-1">
