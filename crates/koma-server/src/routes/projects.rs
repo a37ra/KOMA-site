@@ -314,6 +314,7 @@ pub async fn create_project(
             project_id,
             slug: "ch-1".to_string(),
             title: "Глава 1".to_string(),
+            volume_number: 1,
             chapter_number: 1,
             story_graph: starter_graph,
             validation_report: report,
@@ -639,6 +640,53 @@ pub async fn export_project(
     }))
 }
 
+/// Public read-only book export (`GET /api/v1/projects/{slug}/book`) so ANY reader (including
+/// guests) can download a published Light Novel in EPUB / FB2 / DOCX / TXT / ZIP.
+pub async fn export_public_book(
+    State(state): State<AppState>,
+    Path(slug): Path<String>,
+    OptionalAuthUser(user): OptionalAuthUser,
+) -> Result<Json<ProjectExportBundle>, ApiError> {
+    let project = lookup_project_with_legacy_alias(&state, &slug)
+        .await?
+        .ok_or_else(|| ApiError::NotFound(format!("project '{slug}' not found")))?;
+
+    ensure_project_accessible(&project, user.as_ref())?;
+
+    let can_manage = user
+        .as_ref()
+        .map(|u| u.is_admin || project.author_id == Some(u.id))
+        .unwrap_or(false);
+
+    let summaries = state
+        .repo
+        .list_chapters(project.id)
+        .await
+        .map_err(|e| ApiError::Database(e.to_string()))?;
+
+    let mut chapters = Vec::new();
+    for s in summaries {
+        if !can_manage && !is_chapter_readable_by_public(&s, None) {
+            continue;
+        }
+        if let Some(ch) = state
+            .repo
+            .get_chapter_by_slug(project.id, &s.slug)
+            .await
+            .map_err(|e| ApiError::Database(e.to_string()))?
+        {
+            chapters.push(redact_chapter_record(ch, false));
+        }
+    }
+
+    Ok(Json(ProjectExportBundle {
+        format_version: 1,
+        exported_at: Utc::now(),
+        project,
+        chapters,
+    }))
+}
+
 pub async fn import_project(
     State(state): State<AppState>,
     AuthUser(user): AuthUser,
@@ -703,6 +751,7 @@ pub async fn import_project(
                 project_id: new_proj_id,
                 slug: ch.slug,
                 title: ch.title,
+                volume_number: ch.volume_number.max(1),
                 chapter_number: ch.chapter_number,
                 story_graph: ch.story_graph,
                 validation_report: report,
@@ -723,6 +772,8 @@ pub async fn import_project(
 pub struct CreateChapterRequest {
     pub title: String,
     pub slug: Option<String>,
+    #[serde(default)]
+    pub volume_number: Option<i32>,
 }
 
 pub async fn create_chapter(
@@ -753,6 +804,9 @@ pub async fn create_chapter(
         .unwrap_or(0)
         + 1;
 
+    let inherited_vol = existing.last().map(|c| c.volume_number).unwrap_or(1);
+    let volume_number = req.volume_number.unwrap_or(inherited_vol).clamp(1, 999);
+
     let ch_slug = req
         .slug
         .map(|s| s.trim().to_lowercase())
@@ -774,6 +828,7 @@ pub async fn create_chapter(
             project_id: project.id,
             slug: ch_slug,
             title: ch_title,
+            volume_number,
             chapter_number: next_num,
             story_graph: starter_graph,
             validation_report: report,
@@ -786,6 +841,101 @@ pub async fn create_chapter(
         .map_err(|e| ApiError::Database(e.to_string()))?;
 
     Ok((StatusCode::CREATED, Json(created)))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BulkChapterItemInput {
+    pub title: String,
+    #[serde(default)]
+    pub volume_number: Option<i32>,
+    pub story_graph: StoryGraph,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BulkCreateChaptersRequest {
+    pub chapters: Vec<BulkChapterItemInput>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BulkCreateChaptersResponse {
+    pub created: Vec<ChapterSummary>,
+}
+
+pub async fn bulk_create_chapters(
+    State(state): State<AppState>,
+    Path(slug): Path<String>,
+    AuthUser(user): AuthUser,
+    Json(req): Json<BulkCreateChaptersRequest>,
+) -> Result<(StatusCode, Json<BulkCreateChaptersResponse>), ApiError> {
+    if req.chapters.is_empty() || req.chapters.len() > 200 {
+        return Err(ApiError::BadRequest(
+            "За один импорт можно создать от 1 до 200 глав.".to_string(),
+        ));
+    }
+    let project = state
+        .repo
+        .get_project_by_slug(&slug)
+        .await
+        .map_err(|e| ApiError::Database(e.to_string()))?
+        .ok_or_else(|| ApiError::NotFound(format!("project '{slug}' not found")))?;
+
+    ensure_can_manage_project(&user, &project)?;
+
+    let existing = state
+        .repo
+        .list_chapters(project.id)
+        .await
+        .map_err(|e| ApiError::Database(e.to_string()))?;
+    let mut next_num = existing
+        .iter()
+        .map(|c| c.chapter_number)
+        .max()
+        .unwrap_or(0);
+    let default_vol = existing.last().map(|c| c.volume_number).unwrap_or(1);
+
+    for item in &req.chapters {
+        crate::security::validate_story_graph_media_urls(&item.story_graph)?;
+    }
+
+    for item in req.chapters {
+        next_num += 1;
+        let vol = item.volume_number.unwrap_or(default_vol).clamp(1, 999);
+        let ch_title = if item.title.trim().is_empty() {
+            format!("Глава {next_num}")
+        } else {
+            item.title.trim().chars().take(160).collect()
+        };
+        let ch_slug = format!("ch-{next_num}-{}", &Uuid::new_v4().simple().to_string()[..4]);
+        let report = validate_graph(&item.story_graph);
+        state
+            .repo
+            .upsert_chapter(UpsertChapterParams {
+                id: Uuid::new_v4(),
+                project_id: project.id,
+                slug: ch_slug,
+                title: ch_title,
+                volume_number: vol,
+                chapter_number: next_num,
+                story_graph: item.story_graph,
+                validation_report: report,
+                release_status: "draft".to_string(),
+                publish_at: None,
+                preview_token: generate_preview_token(),
+                is_published: false,
+            })
+            .await
+            .map_err(|e| ApiError::Database(e.to_string()))?;
+    }
+
+    let created = state
+        .repo
+        .list_chapters(project.id)
+        .await
+        .map_err(|e| ApiError::Database(e.to_string()))?;
+    Ok((StatusCode::CREATED, Json(BulkCreateChaptersResponse { created })))
 }
 
 pub async fn get_chapter(
@@ -825,6 +975,7 @@ pub async fn get_chapter(
         project_id: chapter.project_id,
         slug: chapter.slug.clone(),
         title: chapter.title.clone(),
+        volume_number: chapter.volume_number,
         chapter_number: chapter.chapter_number,
         release_status: chapter.release_status.clone(),
         publish_at: chapter.publish_at,
@@ -849,6 +1000,7 @@ pub async fn get_chapter(
 pub struct PatchChapterRequest {
     pub title: Option<String>,
     pub move_direction: Option<i32>,
+    pub volume_number: Option<i32>,
 }
 
 pub async fn patch_chapter(
@@ -868,7 +1020,13 @@ pub async fn patch_chapter(
 
     let updated = state
         .repo
-        .update_chapter_meta(project.id, &chapter_slug, req.title, req.move_direction)
+        .update_chapter_meta(
+            project.id,
+            &chapter_slug,
+            req.title,
+            req.move_direction,
+            req.volume_number,
+        )
         .await
         .map_err(|e| ApiError::Database(e.to_string()))?
         .ok_or_else(|| {
@@ -1715,9 +1873,9 @@ fn build_starter_graph(format: RenderMode) -> StoryGraph {
             variables: BTreeMap::new(),
             nodes: vec![SceneNode {
                 id: "scene-1".to_string(),
-                title: "Эпизод 1".to_string(),
+                title: "Текст главы".to_string(),
                 kind: NodeKind::Ending,
-                group: Some("Том 1".to_string()),
+                group: None,
                 editor_pos: EditorPosition { x: 80.0, y: 120.0 },
                 layers: vec![koma_core::Layer {
                     id: "prose-1".to_string(),

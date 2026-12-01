@@ -693,6 +693,27 @@ pub async fn revoke_my_other_sessions(
     }))
 }
 
+pub async fn delete_my_account(
+    State(state): State<AppState>,
+    AuthUser(viewer): AuthUser,
+) -> Result<Response, ApiError> {
+    if viewer.is_root {
+        return Err(ApiError::Forbidden(
+            "Корневой аккаунт администратора защищён от удаления.".to_string(),
+        ));
+    }
+    let pool = state.repo.db_pool();
+    db_auth::delete_user_account(&pool, viewer.id)
+        .await
+        .map_err(|e| ApiError::Database(e.to_string()))?;
+
+    let secure_cookie = state.public_base_url.starts_with("https://");
+    let mut res = StatusCode::NO_CONTENT.into_response();
+    res.headers_mut()
+        .insert(SET_COOKIE, clear_session_cookie(secure_cookie));
+    Ok(res)
+}
+
 async fn issue_session_response(
     pool: &crate::repo::DbPool,
     headers: &HeaderMap,

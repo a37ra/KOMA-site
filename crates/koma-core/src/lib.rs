@@ -11,13 +11,13 @@ pub use engine::{
     TriggerFiredResult, ViewportTriggerStatus,
 };
 pub use schema::{
-    AudioChannel, BubblePreset, BubbleStyle, CharacterDef, CompareOp, Condition, DialogueBoxTheme,
-    DialogueStyle, Dimensions, EdgeTrigger, EditorPosition, GraphLocalePack, GuidedFrameRect,
-    HotspotRect, ImageFormat, ImageVariant, Layer, LayerContent, LocalizedChoice,
-    LocalizedDialogue, LocalizedPuzzle, NodeAchievement, NodeKind, PuzzleClueRect, RenderMode,
-    ReviewPin, SceneEffect,
-    SceneNode, ScenePuzzle, SceneSprite, SpriteKeyframe, StateAction, StateValue, StoryEdge,
-    StoryGraph, TileSlice, TriggerEffect, ValueType, VariableDef, ViewportTrigger, WeatherParams,
+    AudioChannel, BubblePreset, BubbleStyle, CharacterDef, ChatMessageItem, CompareOp, Condition,
+    DialogueBoxTheme, DialogueStyle, Dimensions, EdgeTrigger, EditorPosition, GlossaryEntry,
+    GraphLocalePack, GuidedFrameRect, HotspotRect, ImageFormat, ImageVariant, Layer, LayerContent,
+    LocalizedChoice, LocalizedDialogue, LocalizedPuzzle, NodeAchievement, NodeKind, PuzzleClueRect,
+    RenderMode, ReviewPin, SceneEffect, SceneNode, ScenePuzzle, SceneSprite, SpriteKeyframe,
+    StateAction, StateValue, StoryEdge, StoryGraph, TileSlice, TriggerEffect, ValueType,
+    VariableDef, ViewportTrigger, WeatherParams,
 };
 pub use validator::{
     validate_graph, validate_graph_json_str, Diagnostic, GraphStats, Severity, ValidationReport,

@@ -362,6 +362,26 @@ pub fn validate_story_graph_media_urls(graph: &koma_core::StoryGraph) -> Result<
                         false,
                     )?;
                 }
+                koma_core::LayerContent::PortraitQuote { avatar_url, .. } => {
+                    if let Some(ref av) = avatar_url {
+                        ensure_internal_media_path(
+                            av,
+                            &format!("портрет реплики в главе «{}»", node.title),
+                            true,
+                        )?;
+                    }
+                }
+                koma_core::LayerContent::ChatThread { messages, .. } => {
+                    for msg in messages {
+                        if let Some(ref av) = msg.avatar_url {
+                            ensure_internal_media_path(
+                                av,
+                                &format!("аватар чата в главе «{}»", node.title),
+                                true,
+                            )?;
+                        }
+                    }
+                }
                 _ => {}
             }
         }

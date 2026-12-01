@@ -141,6 +141,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             post(routes::auth::toggle_follow),
         )
         .route("/api/v1/me/profile", patch(routes::auth::update_my_profile))
+        .route("/api/v1/me", delete(routes::auth::delete_my_account))
         .route("/api/v1/me/password", post(routes::auth::change_my_password))
         .route(
             "/api/v1/me/sessions/revoke-all",
@@ -224,12 +225,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             get(routes::projects::export_project),
         )
         .route(
+            "/api/v1/projects/{slug}/book",
+            get(routes::projects::export_public_book),
+        )
+        .route(
             "/api/v1/projects/{slug}/media",
             get(routes::projects::list_project_media),
         )
         .route(
             "/api/v1/projects/{slug}/chapters",
             post(routes::projects::create_chapter),
+        )
+        .route(
+            "/api/v1/projects/{slug}/chapters/bulk",
+            post(routes::projects::bulk_create_chapters),
         )
         .route(
             "/api/v1/projects/{slug}/chapters/{chapter_slug}",

@@ -70,6 +70,10 @@ pub struct ProjectRecord {
     pub updated_at: DateTime<Utc>,
 }
 
+fn default_volume_one() -> i32 {
+    1
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChapterSummary {
@@ -77,6 +81,8 @@ pub struct ChapterSummary {
     pub project_id: Uuid,
     pub slug: String,
     pub title: String,
+    #[serde(default = "default_volume_one")]
+    pub volume_number: i32,
     pub chapter_number: i32,
     pub release_status: String,
     pub publish_at: Option<DateTime<Utc>>,
@@ -113,6 +119,15 @@ pub fn inspect_story_graph_artwork(graph: &StoryGraph) -> (usize, bool) {
                         && t != "Начните писать текст главы..."
                         && t != "Start writing chapter text..."
                 }
+                koma_core::LayerContent::PortraitQuote { text, .. } if is_prose_or_vn => {
+                    !text.trim().is_empty()
+                }
+                koma_core::LayerContent::ChatThread { messages, .. } if is_prose_or_vn => {
+                    messages.iter().any(|m| !m.text.trim().is_empty())
+                }
+                koma_core::LayerContent::ProseHeading { text, .. } if is_prose_or_vn => {
+                    !text.trim().is_empty()
+                }
                 _ => false,
             })
     });
@@ -133,6 +148,8 @@ pub struct ChapterRecord {
     pub project_id: Uuid,
     pub slug: String,
     pub title: String,
+    #[serde(default = "default_volume_one")]
+    pub volume_number: i32,
     pub chapter_number: i32,
     pub story_graph: StoryGraph,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -220,6 +237,7 @@ pub struct UpsertChapterParams {
     pub project_id: Uuid,
     pub slug: String,
     pub title: String,
+    pub volume_number: i32,
     pub chapter_number: i32,
     pub story_graph: StoryGraph,
     pub validation_report: ValidationReport,
@@ -282,6 +300,7 @@ pub trait ProjectRepository: Send + Sync {
         chapter_slug: &str,
         new_title: Option<String>,
         move_direction: Option<i32>,
+        new_volume_number: Option<i32>,
     ) -> Result<Option<ChapterSummary>, RepoError>;
     async fn delete_chapter(
         &self,
@@ -385,6 +404,7 @@ struct SqliteChapterSummaryRow {
     project_id: String,
     slug: String,
     title: String,
+    volume_number: i64,
     chapter_number: i64,
     release_status: String,
     publish_at: Option<String>,
@@ -404,6 +424,7 @@ impl TryFrom<SqliteChapterSummaryRow> for ChapterSummary {
             project_id: Uuid::parse_str(&r.project_id)?,
             slug: r.slug,
             title: r.title,
+            volume_number: (r.volume_number as i32).max(1),
             chapter_number: r.chapter_number as i32,
             release_status: r.release_status,
             publish_at: r
@@ -427,6 +448,7 @@ struct SqliteChapterRow {
     project_id: String,
     slug: String,
     title: String,
+    volume_number: i64,
     chapter_number: i64,
     story_graph: String,
     draft_story_graph: Option<String>,
@@ -451,6 +473,7 @@ impl TryFrom<SqliteChapterRow> for ChapterRecord {
             project_id: Uuid::parse_str(&r.project_id)?,
             slug: r.slug,
             title: r.title,
+            volume_number: (r.volume_number as i32).max(1),
             chapter_number: r.chapter_number as i32,
             story_graph: serde_json::from_str(&r.story_graph)?,
             draft_story_graph,
@@ -563,6 +586,7 @@ impl ProjectRepository for SqliteRepository {
             "ALTER TABLE projects ADD COLUMN likes_count INTEGER NOT NULL DEFAULT 0",
             "ALTER TABLE projects ADD COLUMN views_count INTEGER NOT NULL DEFAULT 0",
             "ALTER TABLE chapters ADD COLUMN draft_story_graph TEXT",
+            "ALTER TABLE chapters ADD COLUMN volume_number INTEGER NOT NULL DEFAULT 1",
             "ALTER TABLE chapters ADD COLUMN release_status TEXT NOT NULL DEFAULT 'published'",
             "ALTER TABLE chapters ADD COLUMN publish_at TEXT",
             "ALTER TABLE chapters ADD COLUMN preview_token TEXT NOT NULL DEFAULT ''",
@@ -786,7 +810,7 @@ impl ProjectRepository for SqliteRepository {
 
     async fn list_chapters(&self, project_id: Uuid) -> Result<Vec<ChapterSummary>, RepoError> {
         let rows: Vec<SqliteChapterSummaryRow> = sqlx::query_as(
-            "SELECT id, project_id, slug, title, chapter_number, release_status, publish_at, preview_token, is_published, COALESCE(draft_story_graph, story_graph) AS graph_json, updated_at FROM chapters WHERE project_id = ? ORDER BY chapter_number ASC",
+            "SELECT id, project_id, slug, title, COALESCE(volume_number, 1) AS volume_number, chapter_number, release_status, publish_at, preview_token, is_published, COALESCE(draft_story_graph, story_graph) AS graph_json, updated_at FROM chapters WHERE project_id = ? ORDER BY COALESCE(volume_number, 1) ASC, chapter_number ASC",
         )
         .bind(project_id.to_string())
         .fetch_all(&self.pool)
@@ -800,7 +824,7 @@ impl ProjectRepository for SqliteRepository {
         chapter_slug: &str,
     ) -> Result<Option<ChapterRecord>, RepoError> {
         let row: Option<SqliteChapterRow> = sqlx::query_as(
-            "SELECT id, project_id, slug, title, chapter_number, story_graph, draft_story_graph, validation_report, release_status, publish_at, preview_token, is_published, updated_at FROM chapters WHERE project_id = ? AND slug = ?",
+            "SELECT id, project_id, slug, title, COALESCE(volume_number, 1) AS volume_number, chapter_number, story_graph, draft_story_graph, validation_report, release_status, publish_at, preview_token, is_published, updated_at FROM chapters WHERE project_id = ? AND slug = ?",
         )
         .bind(project_id.to_string())
         .bind(chapter_slug)
@@ -814,13 +838,15 @@ impl ProjectRepository for SqliteRepository {
         let graph_json = serde_json::to_string(&params.story_graph)?;
         let report_json = serde_json::to_string(&params.validation_report)?;
         let pub_at = params.publish_at.map(|d| d.to_rfc3339());
+        let vol = params.volume_number.max(1);
         sqlx::query(
-            "INSERT INTO chapters (id, project_id, slug, title, chapter_number, story_graph, draft_story_graph, validation_report, release_status, publish_at, preview_token, is_published, updated_at) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?) ON CONFLICT(project_id, slug) DO UPDATE SET title = excluded.title, chapter_number = excluded.chapter_number, story_graph = excluded.story_graph, validation_report = excluded.validation_report, release_status = excluded.release_status, publish_at = excluded.publish_at, is_published = excluded.is_published, updated_at = excluded.updated_at",
+            "INSERT INTO chapters (id, project_id, slug, title, volume_number, chapter_number, story_graph, draft_story_graph, validation_report, release_status, publish_at, preview_token, is_published, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?) ON CONFLICT(project_id, slug) DO UPDATE SET title = excluded.title, volume_number = excluded.volume_number, chapter_number = excluded.chapter_number, story_graph = excluded.story_graph, validation_report = excluded.validation_report, release_status = excluded.release_status, publish_at = excluded.publish_at, is_published = excluded.is_published, updated_at = excluded.updated_at",
         )
         .bind(params.id.to_string())
         .bind(params.project_id.to_string())
         .bind(&params.slug)
         .bind(&params.title)
+        .bind(vol as i64)
         .bind(params.chapter_number as i64)
         .bind(&graph_json)
         .bind(&report_json)
@@ -907,6 +933,7 @@ impl ProjectRepository for SqliteRepository {
         chapter_slug: &str,
         new_title: Option<String>,
         move_direction: Option<i32>,
+        new_volume_number: Option<i32>,
     ) -> Result<Option<ChapterSummary>, RepoError> {
         let now_str = Utc::now().to_rfc3339();
         if let Some(title) = new_title.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
@@ -914,6 +941,17 @@ impl ProjectRepository for SqliteRepository {
                 "UPDATE chapters SET title = ?, updated_at = ? WHERE project_id = ? AND slug = ?",
             )
             .bind(&title)
+            .bind(&now_str)
+            .bind(project_id.to_string())
+            .bind(chapter_slug)
+            .execute(&self.pool)
+            .await?;
+        }
+        if let Some(vol) = new_volume_number {
+            sqlx::query(
+                "UPDATE chapters SET volume_number = ?, updated_at = ? WHERE project_id = ? AND slug = ?",
+            )
+            .bind(vol.clamp(1, 999) as i64)
             .bind(&now_str)
             .bind(project_id.to_string())
             .bind(chapter_slug)
@@ -1100,6 +1138,7 @@ struct PgChapterSummaryRow {
     project_id: Uuid,
     slug: String,
     title: String,
+    volume_number: i32,
     chapter_number: i32,
     release_status: String,
     publish_at: Option<DateTime<Utc>>,
@@ -1117,6 +1156,7 @@ impl From<PgChapterSummaryRow> for ChapterSummary {
             project_id: r.project_id,
             slug: r.slug,
             title: r.title,
+            volume_number: r.volume_number.max(1),
             chapter_number: r.chapter_number,
             release_status: r.release_status,
             publish_at: r.publish_at,
@@ -1135,6 +1175,7 @@ struct PgChapterRow {
     project_id: Uuid,
     slug: String,
     title: String,
+    volume_number: i32,
     chapter_number: i32,
     story_graph: sqlx::types::Json<StoryGraph>,
     draft_story_graph: Option<sqlx::types::Json<StoryGraph>>,
@@ -1153,6 +1194,7 @@ impl From<PgChapterRow> for ChapterRecord {
             project_id: r.project_id,
             slug: r.slug,
             title: r.title,
+            volume_number: r.volume_number.max(1),
             chapter_number: r.chapter_number,
             story_graph: r.story_graph.0,
             draft_story_graph: r.draft_story_graph.map(|j| j.0),
@@ -1256,6 +1298,7 @@ impl ProjectRepository for PostgresRepository {
             "ALTER TABLE projects ADD COLUMN IF NOT EXISTS likes_count INTEGER NOT NULL DEFAULT 0",
             "ALTER TABLE projects ADD COLUMN IF NOT EXISTS views_count INTEGER NOT NULL DEFAULT 0",
             "ALTER TABLE chapters ADD COLUMN IF NOT EXISTS draft_story_graph JSONB",
+            "ALTER TABLE chapters ADD COLUMN IF NOT EXISTS volume_number INTEGER NOT NULL DEFAULT 1",
             "ALTER TABLE chapters ADD COLUMN IF NOT EXISTS release_status TEXT NOT NULL DEFAULT 'published'",
             "ALTER TABLE chapters ADD COLUMN IF NOT EXISTS publish_at TIMESTAMPTZ",
             "ALTER TABLE chapters ADD COLUMN IF NOT EXISTS preview_token TEXT NOT NULL DEFAULT ''",
@@ -1441,7 +1484,7 @@ impl ProjectRepository for PostgresRepository {
 
     async fn list_chapters(&self, project_id: Uuid) -> Result<Vec<ChapterSummary>, RepoError> {
         let rows: Vec<PgChapterSummaryRow> = sqlx::query_as(
-            "SELECT id, project_id, slug, title, chapter_number, release_status, publish_at, preview_token, is_published, COALESCE(draft_story_graph, story_graph) AS graph_json, updated_at FROM chapters WHERE project_id = $1 ORDER BY chapter_number ASC",
+            "SELECT id, project_id, slug, title, COALESCE(volume_number, 1) AS volume_number, chapter_number, release_status, publish_at, preview_token, is_published, COALESCE(draft_story_graph, story_graph) AS graph_json, updated_at FROM chapters WHERE project_id = $1 ORDER BY COALESCE(volume_number, 1) ASC, chapter_number ASC",
         )
         .bind(project_id)
         .fetch_all(&self.pool)
@@ -1455,7 +1498,7 @@ impl ProjectRepository for PostgresRepository {
         chapter_slug: &str,
     ) -> Result<Option<ChapterRecord>, RepoError> {
         let row: Option<PgChapterRow> = sqlx::query_as(
-            "SELECT id, project_id, slug, title, chapter_number, story_graph, draft_story_graph, validation_report, release_status, publish_at, preview_token, is_published, updated_at FROM chapters WHERE project_id = $1 AND slug = $2",
+            "SELECT id, project_id, slug, title, COALESCE(volume_number, 1) AS volume_number, chapter_number, story_graph, draft_story_graph, validation_report, release_status, publish_at, preview_token, is_published, updated_at FROM chapters WHERE project_id = $1 AND slug = $2",
         )
         .bind(project_id)
         .bind(chapter_slug)
@@ -1465,13 +1508,15 @@ impl ProjectRepository for PostgresRepository {
     }
 
     async fn upsert_chapter(&self, params: UpsertChapterParams) -> Result<ChapterRecord, RepoError> {
+        let vol = params.volume_number.max(1);
         let row: PgChapterRow = sqlx::query_as(
-            "INSERT INTO chapters (id, project_id, slug, title, chapter_number, story_graph, draft_story_graph, validation_report, release_status, publish_at, preview_token, is_published, updated_at) VALUES ($1, $2, $3, $4, $5, $6, NULL, $7, $8, $9, $10, $11, NOW()) ON CONFLICT (project_id, slug) DO UPDATE SET title = EXCLUDED.title, chapter_number = EXCLUDED.chapter_number, story_graph = EXCLUDED.story_graph, validation_report = EXCLUDED.validation_report, release_status = EXCLUDED.release_status, publish_at = EXCLUDED.publish_at, is_published = EXCLUDED.is_published, updated_at = NOW() RETURNING id, project_id, slug, title, chapter_number, story_graph, draft_story_graph, validation_report, release_status, publish_at, preview_token, is_published, updated_at",
+            "INSERT INTO chapters (id, project_id, slug, title, volume_number, chapter_number, story_graph, draft_story_graph, validation_report, release_status, publish_at, preview_token, is_published, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, NULL, $8, $9, $10, $11, $12, NOW()) ON CONFLICT (project_id, slug) DO UPDATE SET title = EXCLUDED.title, volume_number = EXCLUDED.volume_number, chapter_number = EXCLUDED.chapter_number, story_graph = EXCLUDED.story_graph, validation_report = EXCLUDED.validation_report, release_status = EXCLUDED.release_status, publish_at = EXCLUDED.publish_at, is_published = EXCLUDED.is_published, updated_at = NOW() RETURNING id, project_id, slug, title, COALESCE(volume_number, 1) AS volume_number, chapter_number, story_graph, draft_story_graph, validation_report, release_status, publish_at, preview_token, is_published, updated_at",
         )
         .bind(params.id)
         .bind(params.project_id)
         .bind(&params.slug)
         .bind(&params.title)
+        .bind(vol)
         .bind(params.chapter_number)
         .bind(sqlx::types::Json(params.story_graph))
         .bind(sqlx::types::Json(params.validation_report))
@@ -1493,9 +1538,9 @@ impl ProjectRepository for PostgresRepository {
         draft_only: bool,
     ) -> Result<Option<ChapterRecord>, RepoError> {
         let sql = if draft_only {
-            "UPDATE chapters SET draft_story_graph = $1, validation_report = $2, updated_at = NOW() WHERE project_id = $3 AND slug = $4 RETURNING id, project_id, slug, title, chapter_number, story_graph, draft_story_graph, validation_report, release_status, publish_at, preview_token, is_published, updated_at"
+            "UPDATE chapters SET draft_story_graph = $1, validation_report = $2, updated_at = NOW() WHERE project_id = $3 AND slug = $4 RETURNING id, project_id, slug, title, COALESCE(volume_number, 1) AS volume_number, chapter_number, story_graph, draft_story_graph, validation_report, release_status, publish_at, preview_token, is_published, updated_at"
         } else {
-            "UPDATE chapters SET story_graph = $1, draft_story_graph = NULL, validation_report = $2, updated_at = NOW() WHERE project_id = $3 AND slug = $4 RETURNING id, project_id, slug, title, chapter_number, story_graph, draft_story_graph, validation_report, release_status, publish_at, preview_token, is_published, updated_at"
+            "UPDATE chapters SET story_graph = $1, draft_story_graph = NULL, validation_report = $2, updated_at = NOW() WHERE project_id = $3 AND slug = $4 RETURNING id, project_id, slug, title, COALESCE(volume_number, 1) AS volume_number, chapter_number, story_graph, draft_story_graph, validation_report, release_status, publish_at, preview_token, is_published, updated_at"
         };
         let row: Option<PgChapterRow> = sqlx::query_as(sql)
             .bind(sqlx::types::Json(graph))
@@ -1517,7 +1562,7 @@ impl ProjectRepository for PostgresRepository {
         published: bool,
     ) -> Result<Option<ChapterRecord>, RepoError> {
         let row: Option<PgChapterRow> = sqlx::query_as(
-            "UPDATE chapters SET story_graph = COALESCE(draft_story_graph, story_graph), draft_story_graph = NULL, validation_report = $1, release_status = $2, publish_at = $3, is_published = $4, updated_at = NOW() WHERE project_id = $5 AND slug = $6 RETURNING id, project_id, slug, title, chapter_number, story_graph, draft_story_graph, validation_report, release_status, publish_at, preview_token, is_published, updated_at",
+            "UPDATE chapters SET story_graph = COALESCE(draft_story_graph, story_graph), draft_story_graph = NULL, validation_report = $1, release_status = $2, publish_at = $3, is_published = $4, updated_at = NOW() WHERE project_id = $5 AND slug = $6 RETURNING id, project_id, slug, title, COALESCE(volume_number, 1) AS volume_number, chapter_number, story_graph, draft_story_graph, validation_report, release_status, publish_at, preview_token, is_published, updated_at",
         )
         .bind(sqlx::types::Json(report))
         .bind(release_status)
@@ -1536,12 +1581,23 @@ impl ProjectRepository for PostgresRepository {
         chapter_slug: &str,
         new_title: Option<String>,
         move_direction: Option<i32>,
+        new_volume_number: Option<i32>,
     ) -> Result<Option<ChapterSummary>, RepoError> {
         if let Some(title) = new_title.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
             sqlx::query(
                 "UPDATE chapters SET title = $1, updated_at = NOW() WHERE project_id = $2 AND slug = $3",
             )
             .bind(&title)
+            .bind(project_id)
+            .bind(chapter_slug)
+            .execute(&self.pool)
+            .await?;
+        }
+        if let Some(vol) = new_volume_number {
+            sqlx::query(
+                "UPDATE chapters SET volume_number = $1, updated_at = NOW() WHERE project_id = $2 AND slug = $3",
+            )
+            .bind(vol.clamp(1, 999))
             .bind(project_id)
             .bind(chapter_slug)
             .execute(&self.pool)

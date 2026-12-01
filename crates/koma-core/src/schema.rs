@@ -298,6 +298,33 @@ pub enum AudioChannel {
     Voice,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatMessageItem {
+    pub id: String,
+    #[serde(default)]
+    pub sender: String,
+    /// "left" | "right" | "system"
+    #[serde(default)]
+    pub side: String,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timestamp: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct GlossaryEntry {
+    pub id: String,
+    pub term: String,
+    #[serde(default)]
+    pub category: String,
+    #[serde(default)]
+    pub description: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum LayerContent {
@@ -328,6 +355,31 @@ pub enum LayerContent {
         speaker_emotion: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         bubble_style: Option<BubbleStyle>,
+    },
+    #[serde(rename_all = "camelCase")]
+    PortraitQuote {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        character_id: Option<String>,
+        #[serde(default)]
+        speaker: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        emotion: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        avatar_url: Option<String>,
+        text: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    ChatThread {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+        #[serde(default)]
+        messages: Vec<ChatMessageItem>,
+    },
+    #[serde(rename_all = "camelCase")]
+    ProseHeading {
+        text: String,
+        #[serde(default)]
+        level: u8,
     },
     #[serde(rename_all = "camelCase")]
     Audio {
@@ -783,6 +835,8 @@ pub struct StoryGraph {
     pub variables: BTreeMap<String, VariableDef>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub characters: Vec<CharacterDef>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub glossary: Vec<GlossaryEntry>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dialogue_theme: Option<DialogueBoxTheme>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

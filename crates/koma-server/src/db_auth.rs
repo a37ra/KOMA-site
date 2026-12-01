@@ -805,3 +805,31 @@ pub async fn notify_all_admins(
     }
     Ok(())
 }
+
+pub async fn delete_user_account(pool: &DbPool, user_id: Uuid) -> Result<bool, RepoError> {
+    match pool {
+        DbPool::Sqlite(s) => {
+            let uid = user_id.to_string();
+            let _ = sqlx::query("DELETE FROM projects WHERE author_id = ?")
+                .bind(&uid)
+                .execute(s)
+                .await?;
+            let res = sqlx::query("DELETE FROM users WHERE id = ?")
+                .bind(&uid)
+                .execute(s)
+                .await?;
+            Ok(res.rows_affected() > 0)
+        }
+        DbPool::Postgres(p) => {
+            let _ = sqlx::query("DELETE FROM projects WHERE author_id = $1")
+                .bind(user_id)
+                .execute(p)
+                .await?;
+            let res = sqlx::query("DELETE FROM users WHERE id = $1")
+                .bind(user_id)
+                .execute(p)
+                .await?;
+            Ok(res.rows_affected() > 0)
+        }
+    }
+}
