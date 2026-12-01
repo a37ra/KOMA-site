@@ -193,6 +193,7 @@ export function FeedPage() {
               ["manhwaScroll", t("filterManhwa")],
               ["mangaPagedRtl", t("filterManga")],
               ["comicPagedLtr", t("filterComic")],
+              ["lightNovel", t("filterLightNovel")],
               ["visualNovel", t("filterNovel")],
               ["hybridComic", t("filterHybrid")],
             ] as [FormatFilter, string][]

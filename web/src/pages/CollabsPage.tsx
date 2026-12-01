@@ -63,9 +63,17 @@ function getRoleMeta(
         badgeClass: "border-amber-500/40 bg-amber-500/15 text-amber-300",
         icon: "colorist",
       };
+    case "editor_proofreader":
+      return {
+        label: isEn
+          ? "Looking for Editor / Beta-reader"
+          : "Ищу редактора / бета-ридера",
+        badgeClass: "border-emerald-500/40 bg-emerald-500/15 text-emerald-300",
+        icon: "writer",
+      };
     default:
       return {
-        label: isEn ? "Looking for Artist" : "Ищу художника",
+        label: isEn ? "Looking for Artist / Illustrator" : "Ищу художника / иллюстратора",
         badgeClass: "border-rose-500/40 bg-rose-500/15 text-rose-300",
         icon: "artist",
       };
@@ -292,6 +300,7 @@ export function CollabsPage() {
                   ["artist", t("collabsLookingArtist")],
                   ["writer", t("collabsLookingWriter")],
                   ["colorist_typer", t("collabsLookingColorist")],
+                  ["editor_proofreader", t("collabsLookingEditor")],
                 ] as const
               ).map(([val, lbl]) => (
                 <button
@@ -736,6 +745,12 @@ export function CollabsPage() {
                     {tr(
                       "Ищу колориста / тайпера",
                       "Looking for Colorist / Typesetter",
+                    )}
+                  </option>
+                  <option value="editor_proofreader">
+                    {tr(
+                      "Ищу редактора / бета-ридера",
+                      "Looking for Editor / Beta-reader",
                     )}
                   </option>
                 </select>

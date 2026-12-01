@@ -71,6 +71,7 @@ const VALID_FORMATS: FormatFilter[] = [
   "mangaPagedRtl",
   "comicPagedLtr",
   "manhwaScroll",
+  "lightNovel",
   "visualNovel",
   "hybridComic",
 ];
@@ -652,6 +653,24 @@ export function LandingPage({
         covers: coversByFilter(
           (p) =>
             p.primaryFormat === "mangaPagedRtl" || p.tags.includes("Мистика"),
+        ),
+      },
+      {
+        id: "ranobe",
+        title:
+          locale === "en" ? "Light Novels & Prose" : "Ранобэ и новеллы",
+        subtitle:
+          locale === "en"
+            ? "Book typography, sepia paper & chapter art"
+            : "Книжная вёрстка, сепия и иллюстрации",
+        to: "/catalog?format=lightNovel",
+        bg: "bg-gradient-to-br from-[#352b22] to-[#1d1712] text-white border-[#5e4d3c]",
+        accentText: "text-orange-200/95",
+        covers: coversByFilter(
+          (p) =>
+            p.primaryFormat === "lightNovel" ||
+            p.tags.includes("Исекай") ||
+            p.tags.includes("ЛитРПГ"),
         ),
       },
       {
@@ -1842,7 +1861,7 @@ export function LandingPage({
               </Link>
             </div>
 
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
               {editorialCollections.map((col) => (
                 <Link
                   key={col.id}
@@ -1883,8 +1902,8 @@ export function LandingPage({
               </h1>
               <p className="mt-1 text-xs sm:text-sm text-[var(--koma-text-muted)]">
                 {locale === "en"
-                  ? "Original indie manga, webtoons, and interactive visual novels · Hover or tap covers to preview frames"
-                  : "Авторская манга, вебтуны и интерактивные новеллы независимых создателей · Наведите на обложку для предпросмотра кадров"}
+                  ? "Original indie manga, webtoons, light novels, and interactive visual novels · Hover or tap covers to preview frames"
+                  : "Авторская манга, вебтуны, ранобэ и интерактивные новеллы независимых создателей · Наведите на обложку для предпросмотра кадров"}
               </p>
             </div>
 
@@ -2011,6 +2030,7 @@ export function LandingPage({
                   ["mangaPagedRtl", t("filterManga")],
                   ["comicPagedLtr", t("filterComic")],
                   ["manhwaScroll", t("filterManhwa")],
+                  ["lightNovel", t("filterLightNovel")],
                   ["visualNovel", t("filterNovel")],
                   ["hybridComic", t("filterHybrid")],
                 ] as [FormatFilter, string][]

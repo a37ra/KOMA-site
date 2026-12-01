@@ -103,12 +103,14 @@ function formatUnitCount(
   if (isEn) {
     if (mode === "mangaPagedRtl") return `${count} p.`;
     if (mode === "manhwaScroll") return `${count} strips`;
+    if (mode === "lightNovel") return `${count} ep.`;
     if (mode === "comicPagedLtr" || mode === "hybridComic")
       return `${count} panels`;
     return `${count} scenes`;
   }
   if (mode === "mangaPagedRtl") return `${count} стр.`;
   if (mode === "manhwaScroll") return `${count} полос`;
+  if (mode === "lightNovel") return `${count} эп.`;
   if (mode === "comicPagedLtr" || mode === "hybridComic") return `${count} кадр.`;
   return `${count} сцен`;
 }

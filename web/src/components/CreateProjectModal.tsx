@@ -61,6 +61,8 @@ function getFormatDescription(mode: RenderMode, isEn: boolean): string {
         return "Created as a private draft. Opens the Interactive Comic builder with clickable hotspots directly on panels, progressive frame reveals, and branching paths.";
       case "visualNovel":
         return "Created as a private draft. Opens the Visual Novel studio with a 3-layer stage (background + character PNG sprites with speaker focus), weather, and typewriter voice.";
+      case "lightNovel":
+        return "Created as a private draft and listed after publishing Chapter 1. Opens the Light Novel book editor with clean prose typography, inline chapter illustrations, ambient BGM, and optional story choices.";
     }
   }
   switch (mode) {
@@ -69,11 +71,13 @@ function getFormatDescription(mode: RenderMode, isEn: boolean): string {
     case "comicPagedLtr":
       return "Тайтл создаётся как личный черновик и попадёт в каталог после публикации первого выпуска. Откроется раскадровка комикса и стрипов (слева направо, свайп-карусель 1:1 / 4:5 и умный зум по кадрам Guided View).";
     case "manhwaScroll":
-      return "Тайтл создаётся как личный черновик и попадёт в каталог только после публикации первого эпизода. Откроется бесшовная лента вебтуна с авто-нарезкой длинных полос и сменой фона на скролле.";
+      return "Тайтл создаётся как личный черновик и попадёт в каталог только после публикации первого эпизода. Откроется бесшовная лента вебтуна с умной авто-нарезкой длинных полос, блоками-воздухом и пипеткой фона.";
     case "hybridComic":
       return "Тайтл создаётся как личный черновик. Откроется конструктор интерактивного комикса с кликабельными хотспотами прямо на рисунке, пошаговым открытием кадров и развилками.";
     case "visualNovel":
       return "Тайтл создаётся как личный черновик. Откроется студия визуальной новеллы с 3-слойной сценой (фон + PNG-спрайты персонажей с авто-подсветкой говорящего), погодой и голосом печатной машинки.";
+    case "lightNovel":
+      return "Тайтл создаётся как личный черновик и попадёт в каталог после публикации первой главы. Откроется чистый книжный редактор ранобэ: вставка готового текста с авто-абзацами, иллюстрации внутри глав, фоновая музыка и необязательные развилки.";
   }
 }
 
@@ -108,7 +112,8 @@ export function CreateProjectModal({
   const isSerialComic =
     primaryFormat === "mangaPagedRtl" ||
     primaryFormat === "comicPagedLtr" ||
-    primaryFormat === "manhwaScroll";
+    primaryFormat === "manhwaScroll" ||
+    primaryFormat === "lightNovel";
 
   const toggleItem = (
     list: string[],
@@ -613,10 +618,15 @@ export function CreateProjectModal({
                         "Создать и перейти к ленте",
                         "Create & Upload Strip",
                       )
-                    : tr(
-                        "Создать и открыть студию",
-                        "Create & Open Studio",
-                      )}
+                    : primaryFormat === "lightNovel"
+                      ? tr(
+                          "Создать и написать главу",
+                          "Create & Write Chapter",
+                        )
+                      : tr(
+                          "Создать и открыть студию",
+                          "Create & Open Studio",
+                        )}
             </Button>
           </div>
         </form>

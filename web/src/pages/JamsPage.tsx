@@ -54,11 +54,11 @@ const SEEDED_JAMS_EN: Record<
   "winter-oneshot-jam-04": {
     title: "Winter Oneshot Jam #04",
     theme: "Signal from Beyond the Dome",
-    tagline: "A complete 8–14 page comic or short visual novel in 14 days",
+    tagline: "A complete 8–14 page comic, short visual novel, or light novel in 14 days",
     description:
       "No abandoned 200-chapter epics: craft a self-contained oneshot with a vivid hook and a decisive ending. Join solo or pair up as writer + artist on the Collab Board.",
     rulesSummary:
-      "Original self-contained work · 8–14 pages (or up to 15 min playthrough) · complete ending required.",
+      "Original self-contained work · 8–14 pages (or up to 15 min playthrough / prose oneshot) · complete ending required.",
     prizePool:
       "14-day KOMA Front-Page Spotlight + Editorial Review + Finalist Profile Badge",
   },

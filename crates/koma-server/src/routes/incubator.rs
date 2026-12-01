@@ -363,7 +363,7 @@ pub async fn create_collab(
     state.rate_limiter.check(user.id, "create_collab", 3000)?;
     if !matches!(
         req.looking_for_role.as_str(),
-        "artist" | "writer" | "colorist_typer"
+        "artist" | "writer" | "colorist_typer" | "editor_proofreader"
     ) {
         return Err(ApiError::BadRequest(
             "Некорректная роль поиска.".to_string(),

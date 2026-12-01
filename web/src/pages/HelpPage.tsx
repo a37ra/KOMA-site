@@ -39,7 +39,7 @@ const COMMUNITY_RULES_RU: RuleSectionItem[] = [
     title: "Авторские права и допустимые публикации",
     icon: "copyright",
     points: [
-      "На KOMA разрешена публикация собственных авторских работ (манга, манхва/вебтуны, комиксы, стрипы, интерактивные комиксы и визуальные новеллы), совместных работ соавторов, а также переводов и адаптаций при наличии разрешения автора или открытой лицензии.",
+      "На KOMA разрешена публикация собственных авторских работ (манга, манхва/вебтуны, комиксы, стрипы, ранобэ/текстовые новеллы, интерактивные комиксы и визуальные новеллы), совместных работ соавторов, а также переводов и адаптаций при наличии разрешения автора или открытой лицензии.",
       "Запрещено выдавать чужие иллюстрации, сценарии или коммерческие переводы за свои, а также перезаливать страницы со сторонних сайтов с чужими рекламными водяными знаками.",
       "Фан-комиксы (додзинси) по известным вселенным разрешены при честном указании первоисточника в описании и отсутствии коммерческого обмана читателей.",
       "При поступлении обоснованной жалобы от правообладателя спорная глава или тайтл скрывается либо удаляется редакцией KOMA с обязательным уведомлением автора.",
@@ -106,7 +106,7 @@ const COMMUNITY_RULES_EN: RuleSectionItem[] = [
     title: "Copyright & Allowed Publications",
     icon: "copyright",
     points: [
-      "KOMA welcomes original indie manga, manhwa/webtoons, comics, strips, hybrid comics, and visual novels, co-authored works, and authorized translations with creator permission.",
+      "KOMA welcomes original indie manga, manhwa/webtoons, comics, strips, light novels, hybrid comics, and visual novels, co-authored works, and authorized translations with creator permission.",
       "Do not impersonate other artists or re-upload unlicensed commercial rips or pages watermarked by third-party aggregators.",
       "Fan comics (doujinshi) are welcome when clearly credited in the synopsis without misleading readers.",
       "Valid copyright reports are reviewed by the KOMA moderation team; infringing chapters or titles are removed with a reason notification sent to the uploader.",
@@ -175,6 +175,14 @@ const FAQ_ITEMS_RU: Array<{ q: string; a: string }> = [
     a: "Нажмите «Новый тайтл» в верхней шапке, выберите формат «Манга» или «Вебтун / Манхва» и перетащите папку со страницами (01.png, 02.png...) прямо на экран студии. Движок сам пронумерует кадры, нарежет адаптивные WebP-тайлы без потери чёткости, поставит обложку и позволит опубликовать главу в один клик.",
   },
   {
+    q: "Как опубликовать ранобэ или текстовую новеллу?",
+    a: "Нажмите «Новый тайтл» и выберите формат «Ранобэ / Текстовая новелла». В студии откроется чистый книжный редактор без лишних кнопок: вставляйте готовый текст (он сам аккуратно разобьётся по абзацам), при желании прикрепляйте книжные иллюстрации и музыку, а читатели получат настройки шрифта с засечками, отступов и бумажных тем (Сепия, Бумага, Тёмная).",
+  },
+  {
+    q: "Какие инструменты есть для авторов манхвы и вебтунов?",
+    a: "Загружайте целые главы одним .zip-архивом или сверхдлинные холсты до 85 000px — умный слайсер сам ищет однотонные зазоры между кадрами, чтобы не разрезать реплики и лица. Доступны пипетка HEX-фона с края рисунка, блоки-воздух с плавным градиентом, звук на скролле, рамка смартфона 390×844, командные пины правок и кросс-пост экспорт под Webtoon (800×1280) и Tapas (940px).",
+  },
+  {
     q: "Как перейти к следующей главе в читалке?",
     a: "Как на привычных манга-площадках: когда вы дочитали до последней страницы главы на телефоне или компьютере, просто нажмите на край экрана вперёд (или на плашку «Следующая глава» внизу вебтуна) - читалка сразу откроет следующую главу.",
   },
@@ -208,6 +216,14 @@ const FAQ_ITEMS_EN: Array<{ q: string; a: string }> = [
   {
     q: "How do I publish my manga or vertical webtoon in 30 seconds?",
     a: "Click '+ New Title' in the header, choose 'Manga' or 'Webtoon / Manhwa', and drag-and-drop your page files (01.png, 02.png...) straight onto the studio storyboard. KOMA slices responsive WebP tiles automatically and lets you publish in one click.",
+  },
+  {
+    q: "How do I publish a Light Novel or interactive prose book?",
+    a: "Click '+ New Title' and select 'Light Novel'. The studio opens a clean book editor where pasted manuscripts split cleanly into paragraphs, with optional inline chapter illustrations, ambient music, choices, and reader controls for serif/sans fonts, line spacing, and Sepia/Paper/Dark book themes.",
+  },
+  {
+    q: "What pro tools are available for Webtoon & Manhwa creators?",
+    a: "Upload full episodes via .zip archive or ultra-tall canvases up to 85,000px — KOMA's smart gutter slicer avoids cutting through faces or speech bubbles. You also get an edge HEX eyedropper, gradient air spacers, scroll BGM/SFX triggers, a 390×844 phone preview frame, team review pins, and 1-click Webtoon (800×1280) & Tapas (940px) export.",
   },
   {
     q: "How do I jump to the next chapter while reading?",
