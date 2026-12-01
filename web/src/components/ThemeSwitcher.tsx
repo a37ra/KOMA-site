@@ -6,13 +6,13 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/Popover
 const RU_NAMES: Record<string, string> = {
   "midnight-berry": "Индиго и Рубин",
   "wind-atrium": "Небесный Атриум",
-  "quiet-grove": "Тихая Роща",
+  "quiet-grove": "Ход Теней",
 };
 
 const EN_NAMES: Record<string, string> = {
   "midnight-berry": "Midnight Berry",
   "wind-atrium": "Wind Atrium",
-  "quiet-grove": "Quiet Grove",
+  "quiet-grove": "Shadow Flow",
 };
 
 export function ThemeSwitcher() {

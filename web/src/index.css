@@ -110,54 +110,54 @@ html[data-palette="wind-atrium"][data-mode="dark"] {
 }
 
 /* ============================================================================
-   3. QUIET GROVE (草花のまどろみ) — Washi Paper & Botanical Cedar Ink
+   3. SHADOW FLOW (影の経過) — Monochrome Shadow Black, Stone Gray & Milk White
    ============================================================================ */
 html[data-palette="quiet-grove"][data-mode="light"] {
   color-scheme: light;
-  --koma-bg: #e4e0d8;
-  --koma-surface: #f2efe9;
-  --koma-surface-elevated: #d8d5c8;
-  --koma-secondary: #a6a495;
-  --koma-accent: #355916;
-  --koma-accent-hover: #284410;
-  --koma-accent-fg: #f7f6f2;
-  --koma-accent-soft: #596b2c;
-  --koma-ink-plate: #11201e;
-  --koma-ink-plate-fg: #f2efe9;
-  --koma-text: #11201e;
-  --koma-text-muted: #454d46;
+  --koma-bg: #ecebe9;
+  --koma-surface: #f5f4f2;
+  --koma-surface-elevated: #e1dfdf;
+  --koma-secondary: #cdcbcc;
+  --koma-accent: #121212;
+  --koma-accent-hover: #2d2929;
+  --koma-accent-fg: #ecebe9;
+  --koma-accent-soft: #736a69;
+  --koma-ink-plate: #121212;
+  --koma-ink-plate-fg: #ecebe9;
+  --koma-text: #121212;
+  --koma-text-muted: #5a5251;
   --koma-warn-bg: #b45309;
   --koma-warn-fg: #ffffff;
   --koma-warn-soft: rgba(217, 119, 6, 0.14);
   --koma-warn-border: rgba(180, 83, 9, 0.45);
-  --koma-border: rgba(17, 32, 30, 0.14);
-  --koma-border-strong: rgba(17, 32, 30, 0.3);
-  --koma-ring: rgba(53, 89, 22, 0.38);
-  --koma-header-bg: rgba(228, 224, 216, 0.94);
+  --koma-border: rgba(18, 18, 18, 0.14);
+  --koma-border-strong: rgba(18, 18, 18, 0.3);
+  --koma-ring: rgba(115, 106, 105, 0.45);
+  --koma-header-bg: rgba(236, 235, 233, 0.94);
 }
 
 html[data-palette="quiet-grove"][data-mode="dark"] {
   color-scheme: dark;
-  --koma-bg: #0b1413;
-  --koma-surface: #12201e;
-  --koma-surface-elevated: #1a2d2a;
-  --koma-secondary: #2e4d18;
-  --koma-accent: #c5c286;
-  --koma-accent-hover: #d8d59c;
-  --koma-accent-fg: #0e1816;
-  --koma-accent-soft: #96b85c;
-  --koma-ink-plate: #e8e4dc;
-  --koma-ink-plate-fg: #0b1413;
-  --koma-text: #eeeae2;
-  --koma-text-muted: #aeb6ac;
+  --koma-bg: #121212;
+  --koma-surface: #1b1919;
+  --koma-surface-elevated: #262323;
+  --koma-secondary: #736a69;
+  --koma-accent: #cdcbcc;
+  --koma-accent-hover: #ecebe9;
+  --koma-accent-fg: #121212;
+  --koma-accent-soft: #adacab;
+  --koma-ink-plate: #ecebe9;
+  --koma-ink-plate-fg: #121212;
+  --koma-text: #ecebe9;
+  --koma-text-muted: #adacab;
   --koma-warn-bg: #d97706;
   --koma-warn-fg: #fffbeb;
   --koma-warn-soft: rgba(245, 158, 11, 0.18);
   --koma-warn-border: rgba(245, 158, 11, 0.52);
-  --koma-border: rgba(197, 194, 134, 0.15);
-  --koma-border-strong: rgba(197, 194, 134, 0.32);
-  --koma-ring: rgba(197, 194, 134, 0.42);
-  --koma-header-bg: rgba(11, 20, 19, 0.94);
+  --koma-border: rgba(205, 203, 204, 0.16);
+  --koma-border-strong: rgba(205, 203, 204, 0.34);
+  --koma-ring: rgba(205, 203, 204, 0.45);
+  --koma-header-bg: rgba(18, 18, 18, 0.94);
 }
 
 @layer base {
@@ -542,6 +542,18 @@ html[data-mode="light"] .koma-ambient-page {
   background-image:
     radial-gradient(ellipse 55% 40% at 6% 4%, rgba(184, 29, 78, 0.055), transparent 68%),
     radial-gradient(ellipse 52% 40% at 94% 10%, rgba(34, 118, 158, 0.065), transparent 70%);
+}
+
+html[data-palette="quiet-grove"][data-mode="dark"] .koma-ambient-page {
+  background-image:
+    radial-gradient(ellipse 60% 42% at 6% 4%, rgba(205, 203, 204, 0.07), transparent 68%),
+    radial-gradient(ellipse 55% 44% at 94% 12%, rgba(115, 106, 105, 0.11), transparent 70%);
+}
+
+html[data-palette="quiet-grove"][data-mode="light"] .koma-ambient-page {
+  background-image:
+    radial-gradient(ellipse 55% 40% at 6% 4%, rgba(115, 106, 105, 0.08), transparent 68%),
+    radial-gradient(ellipse 52% 40% at 94% 10%, rgba(18, 18, 18, 0.05), transparent 70%);
 }
 
 /* Realistic layered wooden/slate bookshelf plank for Profile shelves */

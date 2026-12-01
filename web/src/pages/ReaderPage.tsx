@@ -86,6 +86,7 @@ import {
   recordMatureConfirmation,
 } from "@/components/SafetyAndSupportModals";
 import { ReaderViewport } from "@/components/reader/ReaderViewport";
+import { AmbientThemeBackdrop } from "@/components/AmbientThemeBackdrop";
 import { pickBestUrl } from "@/components/TiledArtwork";
 import { UserAvatar } from "@/components/UserAvatar";
 import {
@@ -1048,8 +1049,11 @@ export function ReaderPage() {
   return (
     <div
       style={readerBgStyle}
-      className="min-h-dvh flex flex-col bg-[var(--koma-bg)] text-[var(--koma-text)] pb-safe transition-colors"
+      className="relative min-h-dvh flex flex-col bg-[var(--koma-bg)] text-[var(--koma-text)] pb-safe transition-colors"
     >
+      {!settings.oledBlack && settings.readerTheme !== "oled" && (
+        <AmbientThemeBackdrop intensity="subtle" />
+      )}
       {/* MangaLib-Inspired Top Reader HUD with < Глава X > Switcher & Progress Bar */}
       {!hudHidden && (
         <header className="sticky top-0 z-40 border-b border-white/10 bg-[#14171f]/95 text-[#f1f3f9] pt-safe backdrop-blur-md">

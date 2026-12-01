@@ -44,7 +44,7 @@ const GROVE_FIREFLIES = [
  * Pure CSS GPU-composited ambient backdrop tailored to KOMA's 3 signature themes:
  * - `midnight-berry`: drifting ruby & ice-cyan ink embers over deep aurora glow
  * - `wind-atrium`: airy cerulean wind-ribbons & floating gallery sun-motes
- * - `quiet-grove`: warm botanical leaves & gentle lantern fireflies
+ * - `quiet-grove` (Shadow Flow / 影の経過): monochrome silver-mist drifting petals & glowing hourglass motes
  */
 export function AmbientThemeBackdrop({
   intensity = "home",
@@ -57,10 +57,10 @@ export function AmbientThemeBackdrop({
     intensity === "home"
       ? mode === "dark"
         ? "opacity-100"
-        : "opacity-80"
+        : "opacity-85"
       : mode === "dark"
-        ? "opacity-55"
-        : "opacity-45";
+        ? "opacity-70"
+        : "opacity-60";
 
   return (
     <div
@@ -91,7 +91,6 @@ export function AmbientThemeBackdrop({
             }}
           />
           {!reducedMotion &&
-            intensity === "home" &&
             BERRY_MOTES.map((m, idx) => (
               <span
                 key={idx}
@@ -143,7 +142,6 @@ export function AmbientThemeBackdrop({
             }}
           />
           {!reducedMotion &&
-            intensity === "home" &&
             WIND_STREAMS.map((w, idx) => (
               <svg
                 key={idx}
@@ -183,7 +181,7 @@ export function AmbientThemeBackdrop({
       )}
 
       {/* ====================================================================
-          THEME 3: QUIET GROVE — Botanical Drifting Leaves & Lantern Fireflies
+          THEME 3: SHADOW FLOW (影の経過) — Monochrome Mist Petals & Hourglass Motes
           ==================================================================== */}
       {palette === "quiet-grove" && (
         <>
@@ -192,8 +190,8 @@ export function AmbientThemeBackdrop({
             style={{
               background:
                 mode === "dark"
-                  ? "radial-gradient(circle, rgba(150,184,92,0.16) 0%, rgba(46,77,24,0) 72%)"
-                  : "radial-gradient(circle, rgba(53,89,22,0.14) 0%, rgba(53,89,22,0) 72%)",
+                  ? "radial-gradient(circle, rgba(205,203,204,0.15) 0%, rgba(18,18,18,0) 72%)"
+                  : "radial-gradient(circle, rgba(115,106,105,0.16) 0%, rgba(115,106,105,0) 72%)",
             }}
           />
           <div
@@ -201,12 +199,12 @@ export function AmbientThemeBackdrop({
             style={{
               background:
                 mode === "dark"
-                  ? "radial-gradient(circle, rgba(197,194,134,0.15) 0%, rgba(197,194,134,0) 72%)"
-                  : "radial-gradient(circle, rgba(89,107,44,0.12) 0%, rgba(89,107,44,0) 72%)",
+                  ? "radial-gradient(circle, rgba(115,106,105,0.20) 0%, rgba(115,106,105,0) 72%)"
+                  : "radial-gradient(circle, rgba(18,18,18,0.10) 0%, rgba(18,18,18,0) 72%)",
             }}
           />
 
-          {!reducedMotion && intensity === "home" && (
+          {!reducedMotion && (
             <>
               {GROVE_FIREFLIES.map((f, idx) => (
                 <span
@@ -218,12 +216,12 @@ export function AmbientThemeBackdrop({
                     animationDelay: f.delay,
                     backgroundColor:
                       mode === "dark"
-                        ? "rgba(222, 217, 142, 0.78)"
-                        : "rgba(89, 107, 44, 0.45)",
+                        ? "rgba(236, 235, 233, 0.78)"
+                        : "rgba(18, 18, 18, 0.45)",
                     boxShadow:
                       mode === "dark"
-                        ? "0 0 14px rgba(222, 217, 142, 0.65)"
-                        : "0 0 8px rgba(89, 107, 44, 0.3)",
+                        ? "0 0 14px rgba(205, 203, 204, 0.65)"
+                        : "0 0 8px rgba(115, 106, 105, 0.35)",
                   }}
                   className="koma-gpu-layer koma-firefly-float absolute h-1.5 w-1.5 rounded-full"
                 />
@@ -240,8 +238,8 @@ export function AmbientThemeBackdrop({
                     animationDelay: lf.delay,
                     backgroundColor:
                       mode === "dark"
-                        ? "rgba(150, 184, 92, 0.34)"
-                        : "rgba(53, 89, 22, 0.24)",
+                        ? "rgba(205, 203, 204, 0.32)"
+                        : "rgba(115, 106, 105, 0.30)",
                   }}
                   className="koma-gpu-layer koma-leaf-fall absolute -top-6 rounded-tl-full rounded-br-full"
                 />

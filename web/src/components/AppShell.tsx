@@ -391,7 +391,7 @@ export function AppShell({
 
   return (
     <div className="koma-ambient-page relative min-h-dvh flex flex-col bg-[var(--koma-bg)] text-[var(--koma-text)]">
-      <AmbientThemeBackdrop intensity={isHome ? "home" : "subtle"} />
+      <AmbientThemeBackdrop intensity="home" />
       <header className="sticky top-0 z-40 border-b border-[var(--koma-border)] bg-[var(--koma-header-bg)] pt-safe backdrop-blur-md">
         <div className="mx-auto flex h-14 max-w-[1440px] items-center justify-between gap-1.5 md:gap-2.5 px-3 sm:px-6 xl:px-8">
           {/* Brand + Desktop Omnibox Search (`>= md`) */}

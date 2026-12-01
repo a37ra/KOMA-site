@@ -34,12 +34,12 @@ export const PALETTES: PaletteMeta[] = [
   },
   {
     id: "quiet-grove",
-    name: "Quiet Grove",
-    japanese: "草花のまどろみ",
-    subtitle: "Ботанический рассвет, травяной лист и оливковая пастель",
-    subtitleEn: "Botanical dawn, herbal leaf, and olive pastel",
-    recommendedMode: "light",
-    swatches: ["#dfdbd6", "#a6a495", "#c2c08a", "#375a17", "#11201e"],
+    name: "Shadow Flow",
+    japanese: "影の経過",
+    subtitle: "Чёрная тень, каменный серый, серебряный туман и молочный свет",
+    subtitleEn: "Shadow black, stone gray, silver mist, and milk white",
+    recommendedMode: "dark",
+    swatches: ["#121212", "#736a69", "#adacab", "#cdcbcc", "#ecebe9"],
   },
 ];
 
