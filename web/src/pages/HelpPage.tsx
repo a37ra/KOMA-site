@@ -328,10 +328,10 @@ export function HelpPage() {
                 "Official editorial & jam curator account: ",
               )}
               <Link
-                to="/profile/koma_studio"
+                to="/profile/kokoma"
                 className="font-bold text-[var(--koma-accent)] hover:underline"
               >
-                @koma_studio
+                @kokoma
               </Link>
               {tr(
                 ". По вопросам партнёрства, предложений новых тем для джемов или модерации используйте кнопку «Написать в поддержку» или почту ",

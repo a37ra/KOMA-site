@@ -60,16 +60,19 @@ pub fn hash_session_token(raw_token: &str) -> String {
     hex::encode(hasher.finalize())
 }
 
-pub fn build_session_cookie(raw_token: &str) -> HeaderValue {
+pub fn build_session_cookie(raw_token: &str, secure: bool) -> HeaderValue {
     let max_age = SESSION_TTL_DAYS * 86_400;
+    let secure_flag = if secure { "; Secure" } else { "" };
     let cookie = format!(
-        "{SESSION_COOKIE_NAME}={raw_token}; HttpOnly; SameSite=Lax; Path=/; Max-Age={max_age}"
+        "{SESSION_COOKIE_NAME}={raw_token}; HttpOnly; SameSite=Lax; Path=/; Max-Age={max_age}{secure_flag}"
     );
     HeaderValue::from_str(&cookie).unwrap_or_else(|_| HeaderValue::from_static(""))
 }
 
-pub fn clear_session_cookie() -> HeaderValue {
-    let cookie = format!("{SESSION_COOKIE_NAME}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0");
+pub fn clear_session_cookie(secure: bool) -> HeaderValue {
+    let secure_flag = if secure { "; Secure" } else { "" };
+    let cookie =
+        format!("{SESSION_COOKIE_NAME}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0{secure_flag}");
     HeaderValue::from_str(&cookie).unwrap_or_else(|_| HeaderValue::from_static(""))
 }
 

@@ -10,6 +10,7 @@ import {
   ExternalLink,
   Flame,
   ImagePlus,
+  KeyRound,
   Library,
   LogOut,
   Pencil,
@@ -17,6 +18,7 @@ import {
   Search,
   Settings,
   Share2,
+  ShieldCheck,
   Sparkles,
   Trash2,
   User,
@@ -26,10 +28,12 @@ import {
   Zap,
 } from "lucide-react";
 import {
+  changeMyPassword,
   deleteSceneBookmark,
   fetchMyTelegramSub,
   fetchProfile,
   fetchProjects,
+  revokeMyOtherSessions,
   saveMyShowcase,
   saveMyTierList,
   toggleFollowAuthor,
@@ -121,7 +125,7 @@ function normalizeKindTier(raw: string): KindTierRank {
 }
 
 export function ProfilePage() {
-  const { username = "aira_art" } = useParams();
+  const { username = "kokoma" } = useParams();
   const { locale, isEn, tr } = useStudioLocale();
   const me = useAuthStore((s) => s.user);
   const setUser = useAuthStore((s) => s.setUser);
@@ -170,6 +174,12 @@ export function ProfilePage() {
   const [tgChatIdInput, setTgChatIdInput] = useState("");
   const [tgEnabledInput, setTgEnabledInput] = useState(true);
   const [savingTg, setSavingTg] = useState(false);
+
+  const [currPw, setCurrPw] = useState("");
+  const [nextPw, setNextPw] = useState("");
+  const [confirmPw, setConfirmPw] = useState("");
+  const [savingPw, setSavingPw] = useState(false);
+  const [revokingSessions, setRevokingSessions] = useState(false);
 
   const isOwnProfile = Boolean(
     me &&
@@ -2227,6 +2237,169 @@ export function ProfilePage() {
                           )}
                     </Button>
                   </form>
+
+                  {/* Account Security: Password Change & Session Revocation */}
+                  <div className="border-t border-[var(--koma-border)] pt-5 space-y-3">
+                    <div className="flex items-center gap-2.5">
+                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-emerald-500/15 text-emerald-400">
+                        <ShieldCheck className="h-4 w-4" />
+                      </div>
+                      <div>
+                        <h3 className="font-display text-xl font-bold leading-tight">
+                          {tr(
+                            "Безопасность аккаунта и пароль",
+                            "Account Security & Password",
+                          )}
+                        </h3>
+                        <p className="text-[11px] text-[var(--koma-text-muted)]">
+                          {tr(
+                            "Смена пароля автоматически разлогинивает все чужие сессии",
+                            "Changing your password revokes all other active sessions",
+                          )}
+                        </p>
+                      </div>
+                    </div>
+
+                    <form
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        if (nextPw !== confirmPw) {
+                          showNotice(
+                            tr(
+                              "Новый пароль и подтверждение не совпадают.",
+                              "New password and confirmation do not match.",
+                            ),
+                          );
+                          return;
+                        }
+                        setSavingPw(true);
+                        try {
+                          const res = await changeMyPassword({
+                            currentPassword: currPw,
+                            newPassword: nextPw,
+                          });
+                          setCurrPw("");
+                          setNextPw("");
+                          setConfirmPw("");
+                          showNotice(
+                            tr(
+                              `Пароль обновлён! Завершено других сессий: ${res.revokedSessions}`,
+                              `Password updated! Revoked other sessions: ${res.revokedSessions}`,
+                            ),
+                          );
+                        } catch (err) {
+                          showNotice(
+                            err instanceof Error
+                              ? err.message
+                              : tr(
+                                  "Не удалось изменить пароль",
+                                  "Failed to update password",
+                                ),
+                          );
+                        } finally {
+                          setSavingPw(false);
+                        }
+                      }}
+                      className="space-y-2.5"
+                    >
+                      <div>
+                        <label className="block font-semibold mb-1">
+                          {tr("Текущий пароль", "Current Password")}
+                        </label>
+                        <input
+                          type="password"
+                          required
+                          autoComplete="current-password"
+                          value={currPw}
+                          onChange={(e) => setCurrPw(e.target.value)}
+                          placeholder="••••••••"
+                          className="h-9 w-full rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)] px-2.5 text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-semibold mb-1">
+                          {tr(
+                            "Новый пароль (от 8 символов)",
+                            "New Password (min. 8 chars)",
+                          )}
+                        </label>
+                        <input
+                          type="password"
+                          required
+                          minLength={8}
+                          autoComplete="new-password"
+                          value={nextPw}
+                          onChange={(e) => setNextPw(e.target.value)}
+                          placeholder="••••••••"
+                          className="h-9 w-full rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)] px-2.5 text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-semibold mb-1">
+                          {tr(
+                            "Повторите новый пароль",
+                            "Confirm New Password",
+                          )}
+                        </label>
+                        <input
+                          type="password"
+                          required
+                          minLength={8}
+                          autoComplete="new-password"
+                          value={confirmPw}
+                          onChange={(e) => setConfirmPw(e.target.value)}
+                          placeholder="••••••••"
+                          className="h-9 w-full rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)] px-2.5 text-xs"
+                        />
+                      </div>
+                      <Button
+                        type="submit"
+                        size="sm"
+                        variant="plate"
+                        disabled={savingPw}
+                        className="w-full"
+                      >
+                        <KeyRound className="h-3.5 w-3.5" />
+                        {savingPw
+                          ? tr("Обновление...", "Updating...")
+                          : tr("Сменить пароль", "Change Password")}
+                      </Button>
+                    </form>
+
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={revokingSessions}
+                      onClick={async () => {
+                        setRevokingSessions(true);
+                        try {
+                          const res = await revokeMyOtherSessions();
+                          showNotice(
+                            tr(
+                              `Завершено сессий на других устройствах: ${res.revokedSessions}`,
+                              `Revoked sessions on other devices: ${res.revokedSessions}`,
+                            ),
+                          );
+                        } catch (err) {
+                          showNotice(
+                            err instanceof Error
+                              ? err.message
+                              : tr("Ошибка завершения сессий", "Failed to revoke sessions"),
+                          );
+                        } finally {
+                          setRevokingSessions(false);
+                        }
+                      }}
+                      className="w-full"
+                    >
+                      <LogOut className="h-3.5 w-3.5" />
+                      {tr(
+                        "Выйти на всех других устройствах",
+                        "Sign Out on All Other Devices",
+                      )}
+                    </Button>
+                  </div>
                 </div>
               </div>
             )}

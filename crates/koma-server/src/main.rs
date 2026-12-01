@@ -17,7 +17,7 @@ use crate::config::{AppConfig, DbBackendKind};
 use crate::jobs::JobRegistry;
 use crate::repo::{PostgresRepository, ProjectRepository, SqliteRepository};
 use crate::routes::AppState;
-use crate::seed::seed_demo_projects_if_empty;
+use crate::seed::{ensure_curator_admin_account, seed_demo_projects_if_empty};
 use crate::storage::create_storage;
 use axum::extract::DefaultBodyLimit;
 use axum::http::{header, HeaderValue, StatusCode};
@@ -79,6 +79,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     repo.migrate().await?;
 
+    ensure_curator_admin_account(repo.clone())
+        .await
+        .map_err(|e| format!("admin bootstrap failed: {e}"))?;
+
     let storage = create_storage(
         cfg.storage_mode,
         cfg.local_media_dir.clone(),
@@ -136,6 +140,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             post(routes::auth::toggle_follow),
         )
         .route("/api/v1/me/profile", patch(routes::auth::update_my_profile))
+        .route("/api/v1/me/password", post(routes::auth::change_my_password))
+        .route(
+            "/api/v1/me/sessions/revoke-all",
+            post(routes::auth::revoke_my_other_sessions),
+        )
         .route("/api/v1/me/showcase", put(routes::auth::put_my_showcase))
         .route("/api/v1/me/tier-list", put(routes::auth::put_my_tier_list))
         .route(

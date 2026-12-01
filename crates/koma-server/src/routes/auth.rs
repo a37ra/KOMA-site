@@ -37,6 +37,9 @@ pub async fn register(
     Json(req): Json<RegisterRequest>,
 ) -> Result<Response, ApiError> {
     let uname = req.username.trim().trim_start_matches('@').to_lowercase();
+    state
+        .rate_limiter
+        .check_key(&uname, "auth_register", 1_500)?;
     if uname.len() < 3
         || uname.len() > 24
         || !uname
@@ -83,7 +86,8 @@ pub async fn register(
         other => ApiError::Database(other.to_string()),
     })?;
 
-    issue_session_response(&pool, &headers, user, StatusCode::CREATED).await
+    let secure_cookie = state.public_base_url.starts_with("https://");
+    issue_session_response(&pool, &headers, user, StatusCode::CREATED, secure_cookie).await
 }
 
 #[derive(Deserialize)]
@@ -98,6 +102,11 @@ pub async fn login(
     headers: HeaderMap,
     Json(req): Json<LoginRequest>,
 ) -> Result<Response, ApiError> {
+    let login_key = req.login.trim().trim_start_matches('@').to_lowercase();
+    state
+        .rate_limiter
+        .check_key(&login_key, "auth_login", 1_200)?;
+
     let pool = state.repo.db_pool();
     let Some((user, pw_hash_opt)) = db_auth::find_user_for_login(&pool, &req.login)
         .await
@@ -107,6 +116,17 @@ pub async fn login(
             "Неверный логин или пароль.".to_string(),
         ));
     };
+
+    if user.is_banned {
+        let reason = if user.ban_reason.trim().is_empty() {
+            "Нарушение правил сообщества".to_string()
+        } else {
+            user.ban_reason.clone()
+        };
+        return Err(ApiError::Forbidden(format!(
+            "Ваш аккаунт заблокирован модерацией. Причина: {reason}"
+        )));
+    }
 
     let Some(pw_hash) = pw_hash_opt else {
         return Err(ApiError::Unauthorized(
@@ -120,7 +140,8 @@ pub async fn login(
         ));
     }
 
-    issue_session_response(&pool, &headers, user, StatusCode::OK).await
+    let secure_cookie = state.public_base_url.starts_with("https://");
+    issue_session_response(&pool, &headers, user, StatusCode::OK, secure_cookie).await
 }
 
 #[derive(Deserialize)]
@@ -189,7 +210,19 @@ pub async fn oauth_authenticate(
     .await
     .map_err(|e| ApiError::Database(e.to_string()))?;
 
-    issue_session_response(&pool, &headers, user, StatusCode::OK).await
+    if user.is_banned {
+        let reason = if user.ban_reason.trim().is_empty() {
+            "Нарушение правил сообщества".to_string()
+        } else {
+            user.ban_reason.clone()
+        };
+        return Err(ApiError::Forbidden(format!(
+            "Ваш аккаунт заблокирован модерацией. Причина: {reason}"
+        )));
+    }
+
+    let secure_cookie = state.public_base_url.starts_with("https://");
+    issue_session_response(&pool, &headers, user, StatusCode::OK, secure_cookie).await
 }
 
 #[derive(Deserialize, Default)]
@@ -216,7 +249,7 @@ pub async fn demo_login(
         .and_then(|b| b.0.role)
         .unwrap_or_else(|| "author".to_string());
     let target_username = if role == "admin" {
-        "koma_studio"
+        "kokoma"
     } else {
         "aira_art"
     };
@@ -227,7 +260,8 @@ pub async fn demo_login(
         .map_err(|e| ApiError::Database(e.to_string()))?
         .ok_or_else(|| ApiError::NotFound("Демо-аккаунт не найден".to_string()))?;
 
-    issue_session_response(&pool, &headers, user, StatusCode::OK).await
+    let secure_cookie = state.public_base_url.starts_with("https://");
+    issue_session_response(&pool, &headers, user, StatusCode::OK, secure_cookie).await
 }
 
 pub async fn logout(
@@ -238,8 +272,10 @@ pub async fn logout(
         let hash = hash_session_token(&raw);
         let _ = db_auth::delete_session(&state.repo.db_pool(), &hash).await;
     }
+    let secure_cookie = state.public_base_url.starts_with("https://");
     let mut res = StatusCode::NO_CONTENT.into_response();
-    res.headers_mut().insert(SET_COOKIE, clear_session_cookie());
+    res.headers_mut()
+        .insert(SET_COOKIE, clear_session_cookie(secure_cookie));
     Ok(res)
 }
 
@@ -556,11 +592,111 @@ pub async fn mark_my_notifications_read(
     Ok(StatusCode::NO_CONTENT)
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangePasswordRequest {
+    pub current_password: String,
+    pub new_password: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SecurityActionResponse {
+    pub ok: bool,
+    pub revoked_sessions: u64,
+}
+
+pub async fn change_my_password(
+    State(state): State<AppState>,
+    mut req_parts: axum::http::request::Parts,
+    Json(req): Json<ChangePasswordRequest>,
+) -> Result<Json<SecurityActionResponse>, ApiError> {
+    use axum::extract::FromRequestParts;
+    let AuthUser(viewer) = AuthUser::from_request_parts(&mut req_parts, &state).await?;
+    state
+        .rate_limiter
+        .check(viewer.id, "change_password", 2_000)?;
+
+    let pool = state.repo.db_pool();
+    let Some((_, existing_hash)) = db_auth::find_user_for_login(&pool, &viewer.username)
+        .await
+        .map_err(|e| ApiError::Database(e.to_string()))?
+    else {
+        return Err(ApiError::NotFound("Аккаунт не найден".to_string()));
+    };
+
+    if let Some(ref phc) = existing_hash {
+        if !verify_password(&req.current_password, phc) {
+            return Err(ApiError::Unauthorized(
+                "Текущий пароль указан неверно.".to_string(),
+            ));
+        }
+    }
+
+    if req.new_password.chars().count() < 8 {
+        return Err(ApiError::BadRequest(
+            "Новый пароль должен содержать минимум 8 символов.".to_string(),
+        ));
+    }
+    if req.new_password == req.current_password {
+        return Err(ApiError::BadRequest(
+            "Новый пароль должен отличаться от текущего.".to_string(),
+        ));
+    }
+
+    let next_hash = hash_password(&req.new_password)?;
+    db_auth::update_user_password(&pool, viewer.id, &next_hash)
+        .await
+        .map_err(|e| ApiError::Database(e.to_string()))?;
+
+    let keep_hash = extract_raw_token_from_parts(&req_parts).map(|r| hash_session_token(&r));
+    let revoked = db_auth::delete_other_user_sessions(&pool, viewer.id, keep_hash.as_deref())
+        .await
+        .map_err(|e| ApiError::Database(e.to_string()))?;
+
+    let _ = db_auth::notify_user(
+        &pool,
+        viewer.id,
+        "security",
+        "Пароль аккаунта успешно изменён",
+        "Все остальные активные сессии на других устройствах были автоматически завершены.",
+        &format!("/profile/{}", viewer.username),
+    )
+    .await;
+
+    Ok(Json(SecurityActionResponse {
+        ok: true,
+        revoked_sessions: revoked,
+    }))
+}
+
+pub async fn revoke_my_other_sessions(
+    State(state): State<AppState>,
+    mut req_parts: axum::http::request::Parts,
+) -> Result<Json<SecurityActionResponse>, ApiError> {
+    use axum::extract::FromRequestParts;
+    let AuthUser(viewer) = AuthUser::from_request_parts(&mut req_parts, &state).await?;
+    let keep_hash = extract_raw_token_from_parts(&req_parts).map(|r| hash_session_token(&r));
+    let revoked = db_auth::delete_other_user_sessions(
+        &state.repo.db_pool(),
+        viewer.id,
+        keep_hash.as_deref(),
+    )
+    .await
+    .map_err(|e| ApiError::Database(e.to_string()))?;
+
+    Ok(Json(SecurityActionResponse {
+        ok: true,
+        revoked_sessions: revoked,
+    }))
+}
+
 async fn issue_session_response(
     pool: &crate::repo::DbPool,
     headers: &HeaderMap,
     user: UserPublic,
     status: StatusCode,
+    secure_cookie: bool,
 ) -> Result<Response, ApiError> {
     let (raw_token, token_hash) = generate_session_token();
     let ua = headers
@@ -581,6 +717,6 @@ async fn issue_session_response(
     )
         .into_response();
     res.headers_mut()
-        .insert(SET_COOKIE, build_session_cookie(&raw_token));
+        .insert(SET_COOKIE, build_session_cookie(&raw_token, secure_cookie));
     Ok(res)
 }

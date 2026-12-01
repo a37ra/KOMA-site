@@ -25,12 +25,15 @@ export interface GuestSceneBookmark {
 }
 
 interface ReadingProgressState {
+  ownerUserId: string | null;
   bookmarks: Record<string, ReadingBookmark>;
   discoveredEndings: Record<string, Record<string, { chapterSlug: string; nodeTitle: string }>>;
   sceneBookmarks: GuestSceneBookmark[];
   guestSaveSlots: Record<string, SaveSlotDto[]>;
   unlockedStoryAchievements: Record<string, true>;
 
+  setOwnerUserId: (userId: string | null) => void;
+  clearAllLocalProgress: () => void;
   saveProgress: (entry: Omit<ReadingBookmark, "updatedAt">) => void;
   pruneMissingProjects: (validSlugs: string[]) => void;
   markStoryAchievementSeen: (projectSlug: string, achId: string) => boolean;
@@ -72,11 +75,24 @@ interface ReadingProgressState {
 export const useReadingProgressStore = create<ReadingProgressState>()(
   persist(
     (set, get) => ({
+      ownerUserId: null,
       bookmarks: {},
       discoveredEndings: {},
       sceneBookmarks: [],
       guestSaveSlots: {},
       unlockedStoryAchievements: {},
+
+      setOwnerUserId: (userId) => set({ ownerUserId: userId }),
+
+      clearAllLocalProgress: () =>
+        set({
+          ownerUserId: null,
+          bookmarks: {},
+          discoveredEndings: {},
+          sceneBookmarks: [],
+          guestSaveSlots: {},
+          unlockedStoryAchievements: {},
+        }),
 
       markStoryAchievementSeen: (projectSlug, achId) => {
         const key = `${projectSlug}::${achId}`;
@@ -102,7 +118,10 @@ export const useReadingProgressStore = create<ReadingProgressState>()(
 
       pruneMissingProjects: (validSlugs) =>
         set((state) => {
-          if (validSlugs.length === 0) return state;
+          if (validSlugs.length === 0) {
+            if (Object.keys(state.bookmarks).length === 0) return state;
+            return { bookmarks: {} };
+          }
           const validSet = new Set(validSlugs);
           let changed = false;
           const nextBookmarks: Record<string, ReadingBookmark> = {};

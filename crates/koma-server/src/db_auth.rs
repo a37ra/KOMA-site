@@ -16,6 +16,8 @@ struct TextUserRow {
     banner_url: Option<String>,
     social_links_json: String,
     is_admin: i64,
+    is_banned: i64,
+    ban_reason: String,
     followers_count: i64,
     created_at: String,
 }
@@ -31,15 +33,17 @@ fn parse_user_row(r: TextUserRow) -> Result<(UserPublic, Option<String>), RepoEr
         banner_url: r.banner_url,
         social_links: serde_json::from_str(&r.social_links_json).unwrap_or_default(),
         is_admin: r.is_admin != 0,
+        is_banned: r.is_banned != 0,
+        ban_reason: r.ban_reason,
         followers_count: r.followers_count,
         created_at: DateTime::parse_from_rfc3339(&r.created_at)?.with_timezone(&Utc),
     };
     Ok((user, r.password_hash))
 }
 
-const SQLITE_USER_SELECT: &str = "SELECT u.id, u.username, u.email, u.password_hash, u.display_name, u.bio, u.avatar_url, u.banner_url, u.social_links_json, u.is_admin, (SELECT COUNT(*) FROM author_follows f WHERE f.author_id = u.id) AS followers_count, u.created_at FROM users u";
+const SQLITE_USER_SELECT: &str = "SELECT u.id, u.username, u.email, u.password_hash, u.display_name, u.bio, u.avatar_url, u.banner_url, u.social_links_json, u.is_admin, COALESCE(u.is_banned, 0) AS is_banned, COALESCE(u.ban_reason, '') AS ban_reason, (SELECT COUNT(*) FROM author_follows f WHERE f.author_id = u.id) AS followers_count, u.created_at FROM users u";
 
-const PG_USER_SELECT: &str = "SELECT u.id::text AS id, u.username, u.email, u.password_hash, u.display_name, u.bio, u.avatar_url, u.banner_url, u.social_links_json::text AS social_links_json, CASE WHEN u.is_admin THEN 1::bigint ELSE 0::bigint END AS is_admin, (SELECT COUNT(*)::bigint FROM author_follows f WHERE f.author_id = u.id) AS followers_count, to_char(u.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS created_at FROM users u";
+const PG_USER_SELECT: &str = "SELECT u.id::text AS id, u.username, u.email, u.password_hash, u.display_name, u.bio, u.avatar_url, u.banner_url, u.social_links_json::text AS social_links_json, CASE WHEN u.is_admin THEN 1::bigint ELSE 0::bigint END AS is_admin, CASE WHEN COALESCE(u.is_banned, FALSE) THEN 1::bigint ELSE 0::bigint END AS is_banned, COALESCE(u.ban_reason, '') AS ban_reason, (SELECT COUNT(*)::bigint FROM author_follows f WHERE f.author_id = u.id) AS followers_count, to_char(u.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS created_at FROM users u";
 
 pub async fn get_user_by_username(
     pool: &DbPool,
@@ -180,6 +184,8 @@ pub async fn create_user(
         banner_url: banner_url.map(|s| s.to_string()),
         social_links: social_links.clone(),
         is_admin,
+        is_banned: false,
+        ban_reason: String::new(),
         followers_count: 0,
         created_at: now,
     })
@@ -345,7 +351,14 @@ pub async fn get_user_by_session_hash(
         .fetch_optional(p)
         .await?,
     };
-    Ok(row.map(parse_user_row).transpose()?.map(|(u, _)| u))
+    let Some((user, _)) = row.map(parse_user_row).transpose()? else {
+        return Ok(None);
+    };
+    if user.is_banned {
+        let _ = delete_session(pool, token_hash).await;
+        return Ok(None);
+    }
+    Ok(Some(user))
 }
 
 pub async fn delete_session(pool: &DbPool, token_hash: &str) -> Result<(), RepoError> {
@@ -359,6 +372,77 @@ pub async fn delete_session(pool: &DbPool, token_hash: &str) -> Result<(), RepoE
         DbPool::Postgres(p) => {
             sqlx::query("DELETE FROM auth_sessions WHERE token_hash = $1")
                 .bind(token_hash)
+                .execute(p)
+                .await?;
+        }
+    }
+    Ok(())
+}
+
+pub async fn delete_all_user_sessions(pool: &DbPool, user_id: Uuid) -> Result<u64, RepoError> {
+    let affected = match pool {
+        DbPool::Sqlite(s) => sqlx::query("DELETE FROM auth_sessions WHERE user_id = ?")
+            .bind(user_id.to_string())
+            .execute(s)
+            .await?
+            .rows_affected(),
+        DbPool::Postgres(p) => sqlx::query("DELETE FROM auth_sessions WHERE user_id = $1")
+            .bind(user_id)
+            .execute(p)
+            .await?
+            .rows_affected(),
+    };
+    Ok(affected)
+}
+
+pub async fn delete_other_user_sessions(
+    pool: &DbPool,
+    user_id: Uuid,
+    keep_token_hash: Option<&str>,
+) -> Result<u64, RepoError> {
+    let Some(keep) = keep_token_hash else {
+        return delete_all_user_sessions(pool, user_id).await;
+    };
+    let affected = match pool {
+        DbPool::Sqlite(s) => {
+            sqlx::query("DELETE FROM auth_sessions WHERE user_id = ? AND token_hash != ?")
+                .bind(user_id.to_string())
+                .bind(keep)
+                .execute(s)
+                .await?
+                .rows_affected()
+        }
+        DbPool::Postgres(p) => {
+            sqlx::query("DELETE FROM auth_sessions WHERE user_id = $1 AND token_hash != $2")
+                .bind(user_id)
+                .bind(keep)
+                .execute(p)
+                .await?
+                .rows_affected()
+        }
+    };
+    Ok(affected)
+}
+
+pub async fn update_user_password(
+    pool: &DbPool,
+    user_id: Uuid,
+    new_password_hash: &str,
+) -> Result<(), RepoError> {
+    let now_str = Utc::now().to_rfc3339();
+    match pool {
+        DbPool::Sqlite(s) => {
+            sqlx::query("UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?")
+                .bind(new_password_hash)
+                .bind(&now_str)
+                .bind(user_id.to_string())
+                .execute(s)
+                .await?;
+        }
+        DbPool::Postgres(p) => {
+            sqlx::query("UPDATE users SET password_hash = $1, updated_at = NOW() WHERE id = $2")
+                .bind(new_password_hash)
+                .bind(user_id)
                 .execute(p)
                 .await?;
         }

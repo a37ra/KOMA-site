@@ -4,7 +4,7 @@ services:
     runtime: docker
     plan: free
     region: frankfurt
-    healthCheckPath: /api/health
+    healthCheckPath: /api/v1/health
     envVars:
       - key: HOST
         value: 0.0.0.0
@@ -15,6 +15,8 @@ services:
       - key: LOCAL_MEDIA_DIR
         value: ./data/media
       - key: DEMO_MODE
-        value: "true"
+        value: "false"
       - key: OAUTH_MOCK_MODE
-        value: "true"
+        value: "false"
+      - key: ADMIN_INITIAL_PASSWORD
+        generateValue: true

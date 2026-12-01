@@ -84,15 +84,15 @@ impl AppConfig {
                 .unwrap_or_else(|_| "./benchmarks/latest-report.json".to_string()),
         );
 
-        // DEMO_MODE (or alias DEMO_AUTH) controls quick passwordless showcase login & automatic demo seed (set DEMO_MODE=false in production)
+        // DEMO_MODE (or alias DEMO_AUTH) controls quick passwordless showcase login & automatic demo seed (disabled by default in production)
         let demo_mode = env::var("DEMO_MODE")
             .or_else(|_| env::var("DEMO_AUTH"))
-            .map(|v| !matches!(v.trim().to_lowercase().as_str(), "0" | "false" | "no" | "off"))
-            .unwrap_or(true);
+            .map(|v| matches!(v.trim().to_lowercase().as_str(), "1" | "true" | "yes" | "on"))
+            .unwrap_or(false);
 
         let oauth_mock_mode = env::var("OAUTH_MOCK_MODE")
-            .map(|v| !matches!(v.trim().to_lowercase().as_str(), "0" | "false" | "no" | "off"))
-            .unwrap_or(demo_mode);
+            .map(|v| matches!(v.trim().to_lowercase().as_str(), "1" | "true" | "yes" | "on"))
+            .unwrap_or(false);
 
         let lan_base_url = detect_lan_ipv4().map(|ip| format!("http://{ip}:{port}"));
 

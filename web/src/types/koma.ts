@@ -756,6 +756,8 @@ export interface UserPublic {
   bannerUrl?: string | null;
   socialLinks: SocialLinks;
   isAdmin: boolean;
+  isBanned?: boolean;
+  banReason?: string;
   followersCount: number;
   createdAt: string;
 }

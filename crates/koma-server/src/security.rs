@@ -6,16 +6,18 @@ use uuid::Uuid;
 use crate::error::ApiError;
 use crate::models::SocialLinks;
 
-/// Lightweight in-memory per-user cooldown limiter preventing vote/collab/comment/upload spam.
+/// Lightweight in-memory per-user and per-key cooldown limiter preventing brute-force & spam.
 #[derive(Default)]
 pub struct RateLimiter {
     buckets: Mutex<HashMap<(Uuid, &'static str), Instant>>,
+    key_buckets: Mutex<HashMap<(String, &'static str), Instant>>,
 }
 
 impl RateLimiter {
     pub fn new() -> Self {
         Self {
             buckets: Mutex::new(HashMap::new()),
+            key_buckets: Mutex::new(HashMap::new()),
         }
     }
 
@@ -35,7 +37,33 @@ impl RateLimiter {
         if let Some(&prev) = map.get(&key) {
             if now.duration_since(prev) < Duration::from_millis(min_interval_ms) {
                 return Err(ApiError::BadRequest(
-                    "Слишком частые запросы — подождите секунду и попробуйте снова.".to_string(),
+                    "Слишком частые запросы - подождите секунду и попробуйте снова.".to_string(),
+                ));
+            }
+        }
+        map.insert(key, now);
+        Ok(())
+    }
+
+    pub fn check_key(
+        &self,
+        raw_key: &str,
+        action: &'static str,
+        min_interval_ms: u64,
+    ) -> Result<(), ApiError> {
+        let now = Instant::now();
+        let normalized = raw_key.trim().to_lowercase();
+        let mut map = self.key_buckets.lock().unwrap_or_else(|e| e.into_inner());
+        if map.len() > 10_000 {
+            let cutoff = Duration::from_secs(300);
+            map.retain(|_, ts| now.duration_since(*ts) < cutoff);
+        }
+        let key = (normalized, action);
+        if let Some(&prev) = map.get(&key) {
+            if now.duration_since(prev) < Duration::from_millis(min_interval_ms) {
+                return Err(ApiError::BadRequest(
+                    "Слишком много попыток подряд - подождите пару секунд и попробуйте снова."
+                        .to_string(),
                 ));
             }
         }

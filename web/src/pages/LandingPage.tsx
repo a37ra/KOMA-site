@@ -834,7 +834,49 @@ export function LandingPage({
                 onMouseLeave={() => setHeroPaused(false)}
               >
                 {!activeHero ? (
-                  <div className="min-h-[340px] md:min-h-[420px] w-full rounded-2xl koma-skeleton border border-[var(--koma-border)]" />
+                  loading ? (
+                    <div className="min-h-[340px] md:min-h-[420px] w-full rounded-2xl koma-skeleton border border-[var(--koma-border)]" />
+                  ) : (
+                    <div className="relative flex min-h-[340px] md:min-h-[420px] w-full flex-col justify-between overflow-hidden rounded-2xl border border-[var(--koma-border-strong)] bg-gradient-to-br from-[var(--koma-surface-elevated)] via-[var(--koma-surface)] to-[var(--koma-bg)] p-6 sm:p-10 shadow-xl">
+                      <div className="pointer-events-none absolute -right-16 -top-16 h-64 w-64 rounded-full bg-[var(--koma-accent)]/12 blur-3xl" />
+                      <div className="relative z-10 space-y-3 max-w-xl">
+                        <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--koma-accent)]/15 border border-[var(--koma-accent)]/35 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-[var(--koma-accent)]">
+                          <Sparkles className="h-3 w-3" />
+                          {locale === "en" ? "Ready for Real Releases" : "Витрина открыта"}
+                        </span>
+                        <h1 className="font-display text-3xl sm:text-5xl font-bold leading-tight text-[var(--koma-text)]">
+                          {locale === "en"
+                            ? "Publish the first manga, webtoon, or visual novel on KOMA"
+                            : "Загрузите первое произведение в каталог KOMA"}
+                        </h1>
+                        <p className="text-xs sm:text-sm leading-relaxed text-[var(--koma-text-muted)]">
+                          {locale === "en"
+                            ? "All demo placeholders have been cleared. Upload your real manga pages, vertical webtoon strips, or interactive chapters in Author Studio - they will immediately take center stage here."
+                            : "Тестовые тайтлы очищены. Загрузите реальные главы манги, манхвы или визуальной новеллы через Кабинет автора - опубликованные работы сразу появятся на главной витрине."}
+                        </p>
+                      </div>
+                      <div className="relative z-10 flex flex-wrap items-center gap-3 pt-4">
+                        <Link
+                          to="/author"
+                          className="inline-flex h-11 items-center gap-2 rounded-full bg-[var(--koma-accent)] px-6 text-xs font-bold text-white shadow-lg transition-transform hover:scale-[1.02] hover:brightness-110"
+                        >
+                          <Sparkles className="h-3.5 w-3.5" />
+                          <span>
+                            {locale === "en" ? "Open Author Hub" : "Открыть кабинет автора"}
+                          </span>
+                        </Link>
+                        <Link
+                          to="/help"
+                          className="inline-flex h-11 items-center gap-2 rounded-full border border-[var(--koma-border-strong)] bg-[var(--koma-bg)]/80 px-5 text-xs font-semibold text-[var(--koma-text)] hover:border-[var(--koma-accent)] transition-colors"
+                        >
+                          <span>
+                            {locale === "en" ? "Community Rules" : "Правила публикации"}
+                          </span>
+                          <ArrowRight className="h-3.5 w-3.5" />
+                        </Link>
+                      </div>
+                    </div>
+                  )
                 ) : (
                   <div className="relative flex w-full flex-col justify-between overflow-hidden rounded-2xl border border-[var(--koma-border-strong)] bg-[#0c131d] text-white shadow-2xl">
                     {/* Ambient Blurred Backdrop (Softened top-down mask on < md so cover colors breathe, desktop 90deg mask on >= md) */}

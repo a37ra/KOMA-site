@@ -521,12 +521,17 @@ impl ProjectRepository for SqliteRepository {
         ))
         .execute(&self.pool)
         .await?;
+        sqlx::raw_sql(include_str!(
+            "../migrations/sqlite/0008_admin_security_and_comment_votes.sql"
+        ))
+        .execute(&self.pool)
+        .await?;
 
         // Idempotent upgrades for older SQLite DBs
         for stmt in [
             "ALTER TABLE projects ADD COLUMN is_featured INTEGER NOT NULL DEFAULT 0",
             "ALTER TABLE projects ADD COLUMN author_id TEXT",
-            "ALTER TABLE projects ADD COLUMN author_username TEXT NOT NULL DEFAULT 'koma_studio'",
+            "ALTER TABLE projects ADD COLUMN author_username TEXT NOT NULL DEFAULT 'kokoma'",
             "ALTER TABLE projects ADD COLUMN release_status TEXT NOT NULL DEFAULT 'ongoing'",
             "ALTER TABLE projects ADD COLUMN age_rating TEXT NOT NULL DEFAULT '12+'",
             "ALTER TABLE projects ADD COLUMN estimated_minutes INTEGER NOT NULL DEFAULT 15",
@@ -540,6 +545,9 @@ impl ProjectRepository for SqliteRepository {
             "ALTER TABLE chapters ADD COLUMN preview_token TEXT NOT NULL DEFAULT ''",
             "ALTER TABLE media_assets ADD COLUMN asset_kind TEXT NOT NULL DEFAULT 'image'",
             "ALTER TABLE media_assets ADD COLUMN audio_url TEXT",
+            "ALTER TABLE users ADD COLUMN is_banned INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE users ADD COLUMN ban_reason TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE users ADD COLUMN banned_at TEXT",
         ] {
             let _ = sqlx::query(stmt).execute(&self.pool).await;
         }
@@ -1197,10 +1205,15 @@ impl ProjectRepository for PostgresRepository {
         ))
         .execute(&self.pool)
         .await?;
+        sqlx::raw_sql(include_str!(
+            "../migrations/postgres/0008_admin_security_and_comment_votes.sql"
+        ))
+        .execute(&self.pool)
+        .await?;
         for stmt in [
             "ALTER TABLE projects ADD COLUMN IF NOT EXISTS is_featured BOOLEAN NOT NULL DEFAULT FALSE",
             "ALTER TABLE projects ADD COLUMN IF NOT EXISTS author_id UUID REFERENCES users(id) ON DELETE SET NULL",
-            "ALTER TABLE projects ADD COLUMN IF NOT EXISTS author_username TEXT NOT NULL DEFAULT 'koma_studio'",
+            "ALTER TABLE projects ADD COLUMN IF NOT EXISTS author_username TEXT NOT NULL DEFAULT 'kokoma'",
             "ALTER TABLE projects ADD COLUMN IF NOT EXISTS release_status TEXT NOT NULL DEFAULT 'ongoing'",
             "ALTER TABLE projects ADD COLUMN IF NOT EXISTS age_rating TEXT NOT NULL DEFAULT '12+'",
             "ALTER TABLE projects ADD COLUMN IF NOT EXISTS estimated_minutes INTEGER NOT NULL DEFAULT 15",

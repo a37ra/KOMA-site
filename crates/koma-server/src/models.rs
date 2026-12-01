@@ -40,6 +40,10 @@ pub struct UserPublic {
     pub banner_url: Option<String>,
     pub social_links: SocialLinks,
     pub is_admin: bool,
+    #[serde(default)]
+    pub is_banned: bool,
+    #[serde(default)]
+    pub ban_reason: String,
     pub followers_count: i64,
     pub created_at: DateTime<Utc>,
 }

@@ -408,6 +408,152 @@ async fn normalize_existing_data(pool: &crate::repo::DbPool) {
     }
 }
 
+pub async fn ensure_curator_admin_account(repo: Arc<dyn ProjectRepository>) -> Result<(), String> {
+    let pool = repo.db_pool();
+
+    // Migrate legacy @koma_studio username to @kokoma if present
+    match &pool {
+        crate::repo::DbPool::Sqlite(s) => {
+            let has_kokoma: Option<String> = sqlx::query_scalar(
+                "SELECT id FROM users WHERE lower(username) = 'kokoma'",
+            )
+            .fetch_optional(s)
+            .await
+            .map_err(|e| e.to_string())?;
+            if has_kokoma.is_none() {
+                let _ = sqlx::query(
+                    "UPDATE users SET username = 'kokoma', is_admin = 1 WHERE lower(username) = 'koma_studio'",
+                )
+                .execute(s)
+                .await;
+            }
+            let _ = sqlx::query(
+                "UPDATE projects SET author_username = 'kokoma' WHERE lower(author_username) = 'koma_studio'",
+            )
+            .execute(s)
+            .await;
+            let _ = sqlx::query(
+                "UPDATE comic_jams SET host_username = 'kokoma' WHERE lower(host_username) = 'koma_studio'",
+            )
+            .execute(s)
+            .await;
+        }
+        crate::repo::DbPool::Postgres(p) => {
+            let has_kokoma: Option<String> = sqlx::query_scalar(
+                "SELECT id::text FROM users WHERE lower(username) = 'kokoma'",
+            )
+            .fetch_optional(p)
+            .await
+            .map_err(|e| e.to_string())?;
+            if has_kokoma.is_none() {
+                let _ = sqlx::query(
+                    "UPDATE users SET username = 'kokoma', is_admin = TRUE WHERE lower(username) = 'koma_studio'",
+                )
+                .execute(p)
+                .await;
+            }
+            let _ = sqlx::query(
+                "UPDATE projects SET author_username = 'kokoma' WHERE lower(author_username) = 'koma_studio'",
+            )
+            .execute(p)
+            .await;
+            let _ = sqlx::query(
+                "UPDATE comic_jams SET host_username = 'kokoma' WHERE lower(host_username) = 'koma_studio'",
+            )
+            .execute(p)
+            .await;
+        }
+    }
+
+    let admin_email = std::env::var("ADMIN_EMAIL")
+        .ok()
+        .map(|v| v.trim().to_lowercase())
+        .filter(|v| v.contains('@'))
+        .unwrap_or_else(|| "kokoma@koma.app".to_string());
+
+    let env_pw = std::env::var("ADMIN_INITIAL_PASSWORD")
+        .ok()
+        .map(|v| v.trim().to_string())
+        .filter(|v| v.chars().count() >= 8);
+
+    let force_reset = std::env::var("ADMIN_RESET_PASSWORD")
+        .map(|v| matches!(v.trim().to_lowercase().as_str(), "1" | "true" | "yes" | "on"))
+        .unwrap_or(false);
+
+    if let Some((existing, existing_hash)) = db_auth::find_user_for_login(&pool, "kokoma")
+        .await
+        .map_err(|e| e.to_string())?
+    {
+        // Ensure @kokoma always retains admin rights and cannot stay banned
+        match &pool {
+            crate::repo::DbPool::Sqlite(s) => {
+                let _ = sqlx::query(
+                    "UPDATE users SET is_admin = 1, is_banned = 0, ban_reason = '' WHERE id = ?",
+                )
+                .bind(existing.id.to_string())
+                .execute(s)
+                .await;
+            }
+            crate::repo::DbPool::Postgres(p) => {
+                let _ = sqlx::query(
+                    "UPDATE users SET is_admin = TRUE, is_banned = FALSE, ban_reason = '' WHERE id = $1",
+                )
+                .bind(existing.id)
+                .execute(p)
+                .await;
+            }
+        }
+
+        if let Some(ref pw) = env_pw {
+            if force_reset || existing_hash.is_none() {
+                let hashed = hash_password(pw).map_err(|e| e.to_string())?;
+                db_auth::update_user_password(&pool, existing.id, &hashed)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                info!("Updated password for curator admin account @kokoma from ADMIN_INITIAL_PASSWORD.");
+            }
+        }
+        return Ok(());
+    }
+
+    // Bootstrap fresh @kokoma curator/admin account
+    let generated_fallback;
+    let initial_plain = match env_pw {
+        Some(ref pw) => pw.as_str(),
+        None => {
+            use rand_core::{OsRng, RngCore};
+            let mut raw = [0u8; 12];
+            OsRng.fill_bytes(&mut raw);
+            generated_fallback = format!("Koma#{}", hex::encode(raw));
+            tracing::warn!(
+                "ADMIN_INITIAL_PASSWORD was not set; created @kokoma with one-time generated password: {}",
+                generated_fallback
+            );
+            generated_fallback.as_str()
+        }
+    };
+
+    let pw_hash = hash_password(initial_plain).map_err(|e| e.to_string())?;
+    db_auth::create_user(
+        &pool,
+        Uuid::new_v4(),
+        "kokoma",
+        &admin_email,
+        Some(&pw_hash),
+        "Редакция KOMA",
+        "Официальный кураторский аккаунт редакции, модерации и проведения комикс-джемов KOMA.",
+        None,
+        None,
+        &SocialLinks::default(),
+        true,
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+
+    info!("Bootstrapped official curator & admin account @kokoma ({admin_email}).");
+    Ok(())
+}
+
 pub async fn seed_demo_projects_if_empty(
     repo: Arc<dyn ProjectRepository>,
     storage: Arc<dyn StorageBackend>,
@@ -449,28 +595,27 @@ pub async fn seed_demo_projects_if_empty(
     .await
     .map_err(|e| e.to_string())?;
 
-    let studio_admin = db_auth::create_user(
-        &pool,
-        Uuid::new_v4(),
-        "koma_studio",
-        "studio@koma.app",
-        Some(&demo_pw),
-        "Редакция KOMA",
-        "Кураторская команда интерактивных комиксов, манги и экспериментальных новелл.",
-        None,
-        None,
-        &SocialLinks {
-            boosty: Some("https://boosty.to/koma_editorial".to_string()),
-            tribute: Some("https://t.me/tribute/app?startapp=s_koma_editorial".to_string()),
-            donationalerts: Some("https://www.donationalerts.com/r/koma_editorial".to_string()),
-            telegram: Some("https://t.me/koma_editorial".to_string()),
-            github: Some("https://github.com/koma-engine".to_string()),
-            ..SocialLinks::default()
-        },
-        true,
-    )
-    .await
-    .map_err(|e| e.to_string())?;
+    let studio_admin = match db_auth::get_user_by_username(&pool, "kokoma")
+        .await
+        .map_err(|e| e.to_string())?
+    {
+        Some(existing) => existing,
+        None => db_auth::create_user(
+            &pool,
+            Uuid::new_v4(),
+            "kokoma",
+            "kokoma@koma.app",
+            Some(&demo_pw),
+            "Редакция KOMA",
+            "Кураторская команда интерактивных комиксов, манги и экспериментальных новелл.",
+            None,
+            None,
+            &SocialLinks::default(),
+            true,
+        )
+        .await
+        .map_err(|e| e.to_string())?,
+    };
 
     let _ = db_reader::grant_achievement(&pool, aira.id, "world_architect").await;
     let _ = db_reader::grant_achievement(&pool, aira.id, "ending_hunter").await;

@@ -58,13 +58,29 @@ async function mergeGuestDataAfterLogin(): Promise<void> {
   }
 }
 
-const envAllowsDemo = import.meta.env.VITE_DEMO_MODE !== "false";
+function syncLocalProgressOwner(nextUser: UserPublic | null): boolean {
+  const store = useReadingProgressStore.getState();
+  if (!nextUser) {
+    return false;
+  }
+  if (store.ownerUserId && store.ownerUserId !== nextUser.id) {
+    // Switched from a different user account on the same device: prevent cross-account data bleed
+    store.clearAllLocalProgress();
+    useReadingProgressStore.getState().setOwnerUserId(nextUser.id);
+    return false;
+  }
+  const wasGuest = store.ownerUserId === null;
+  store.setOwnerUserId(nextUser.id);
+  return wasGuest;
+}
+
+const envAllowsDemo = import.meta.env.VITE_DEMO_MODE === "true";
 
 export const useAuthStore = create<AuthState>((set, get) => ({
   user: null,
   unreadNotifications: 0,
-  demoMode: envAllowsDemo,
-  oauthMockMode: envAllowsDemo,
+  demoMode: false,
+  oauthMockMode: false,
   lanBaseUrl: null,
   currentStreak: 0,
   initialized: false,
@@ -84,6 +100,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   refreshMe: async () => {
     try {
       const res = await fetchMe();
+      syncLocalProgressOwner(res.user);
       set({
         user: res.user,
         unreadNotifications: res.unreadNotifications,
@@ -100,24 +117,33 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   login: async (login, password) => {
     const res = await loginAccount({ login, password });
+    const shouldMergeGuest = syncLocalProgressOwner(res.user);
     set({ user: res.user, authModalOpen: false });
-    await mergeGuestDataAfterLogin();
+    if (shouldMergeGuest) {
+      await mergeGuestDataAfterLogin();
+    }
     void get().refreshMe();
     return res.user;
   },
 
   demoLogin: async (role = "author") => {
     const res = await demoLoginAccount(role);
+    const shouldMergeGuest = syncLocalProgressOwner(res.user);
     set({ user: res.user, authModalOpen: false });
-    await mergeGuestDataAfterLogin();
+    if (shouldMergeGuest) {
+      await mergeGuestDataAfterLogin();
+    }
     void get().refreshMe();
     return res.user;
   },
 
   register: async (payload) => {
     const res = await registerAccount(payload);
+    const shouldMergeGuest = syncLocalProgressOwner(res.user);
     set({ user: res.user, authModalOpen: false });
-    await mergeGuestDataAfterLogin();
+    if (shouldMergeGuest) {
+      await mergeGuestDataAfterLogin();
+    }
     void get().refreshMe();
     return res.user;
   },
@@ -127,14 +153,18 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       provider,
       customUsername ? { username: customUsername } : undefined,
     );
+    const shouldMergeGuest = syncLocalProgressOwner(res.user);
     set({ user: res.user, authModalOpen: false });
-    await mergeGuestDataAfterLogin();
+    if (shouldMergeGuest) {
+      await mergeGuestDataAfterLogin();
+    }
     void get().refreshMe();
     return res.user;
   },
 
   logout: async () => {
     await logoutAccount();
+    useReadingProgressStore.getState().clearAllLocalProgress();
     set({
       user: null,
       unreadNotifications: 0,

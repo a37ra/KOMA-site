@@ -230,6 +230,25 @@ export async function updateMyProfile(payload: {
   });
 }
 
+export async function changeMyPassword(payload: {
+  currentPassword: string;
+  newPassword: string;
+}): Promise<{ ok: boolean; revokedSessions: number }> {
+  return requestJson("/api/v1/me/password", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function revokeMyOtherSessions(): Promise<{
+  ok: boolean;
+  revokedSessions: number;
+}> {
+  return requestJson("/api/v1/me/sessions/revoke-all", {
+    method: "POST",
+  });
+}
+
 export async function toggleFollowAuthor(
   username: string,
 ): Promise<{ isFollowing: boolean; followersCount: number }> {

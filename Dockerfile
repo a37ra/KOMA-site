@@ -74,8 +74,8 @@ ENV PORT=3000
 ENV DATABASE_URL=sqlite://data/koma.db?mode=rwc
 ENV STORAGE_MODE=local
 ENV LOCAL_MEDIA_DIR=./data/media
-ENV DEMO_MODE=true
-ENV OAUTH_MOCK_MODE=true
+ENV DEMO_MODE=false
+ENV OAUTH_MOCK_MODE=false
 
 EXPOSE 3000
 
