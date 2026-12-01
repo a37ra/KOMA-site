@@ -495,7 +495,58 @@ pub fn validate_graph(graph: &StoryGraph) -> ValidationReport {
         }
     }
 
+    // 10. Detect declared/mutated variables that are never checked in any condition
+    if !graph.variables.is_empty() {
+        let mut checked_vars: HashSet<&str> = HashSet::new();
+        for node in &graph.nodes {
+            for layer in &node.layers {
+                if let Some(cond) = &layer.visible_if {
+                    collect_condition_vars(cond, &mut checked_vars);
+                }
+            }
+            for trigger in &node.viewport_triggers {
+                if let Some(cond) = &trigger.condition {
+                    collect_condition_vars(cond, &mut checked_vars);
+                }
+            }
+        }
+        for (_, edge) in &valid_edges {
+            if let Some(cond) = &edge.condition {
+                collect_condition_vars(cond, &mut checked_vars);
+            }
+        }
+        for var_name in graph.variables.keys() {
+            if !checked_vars.contains(var_name.as_str()) {
+                diagnostics.push(Diagnostic {
+                    code: "UNUSED_VARIABLE".to_string(),
+                    severity: Severity::Warning,
+                    message: format!(
+                        "Variable '{var_name}' is declared/set, but never checked in any condition."
+                    ),
+                    node_ids: Vec::new(),
+                    edge_ids: Vec::new(),
+                });
+            }
+        }
+    }
+
     ValidationReport::from_parts(stats, diagnostics)
+}
+
+fn collect_condition_vars<'a>(cond: &'a Condition, out: &mut HashSet<&'a str>) {
+    match cond {
+        Condition::Compare { var, .. } => {
+            out.insert(var.as_str());
+        }
+        Condition::And { conditions } | Condition::Or { conditions } => {
+            for c in conditions {
+                collect_condition_vars(c, out);
+            }
+        }
+        Condition::Not { condition } => {
+            collect_condition_vars(condition, out);
+        }
+    }
 }
 
 #[derive(Clone, Copy)]

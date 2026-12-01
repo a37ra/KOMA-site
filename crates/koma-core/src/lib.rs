@@ -16,7 +16,7 @@ pub use schema::{
     HotspotRect, ImageFormat, ImageVariant, Layer, LayerContent, LocalizedChoice,
     LocalizedDialogue, NodeAchievement, NodeKind, PuzzleClueRect, RenderMode, SceneEffect,
     SceneNode, ScenePuzzle, SceneSprite, SpriteKeyframe, StateAction, StateValue, StoryEdge,
-    StoryGraph, TileSlice, TriggerEffect, ValueType, VariableDef, ViewportTrigger,
+    StoryGraph, TileSlice, TriggerEffect, ValueType, VariableDef, ViewportTrigger, WeatherParams,
 };
 pub use validator::{
     validate_graph, validate_graph_json_str, Diagnostic, GraphStats, Severity, ValidationReport,

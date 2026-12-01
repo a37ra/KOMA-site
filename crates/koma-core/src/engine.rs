@@ -2,7 +2,7 @@ use crate::schema::{
     BubblePreset, CharacterDef, CompareOp, Condition, DialogueBoxTheme, Dimensions, EdgeTrigger,
     EditorPosition, GraphLocalePack, GuidedFrameRect, HotspotRect, Layer, LayerContent,
     NodeAchievement, NodeKind, RenderMode, SceneEffect, SceneNode, ScenePuzzle, SceneSprite,
-    SpriteKeyframe, StateAction, StateValue, StoryEdge, StoryGraph, TriggerEffect,
+    SpriteKeyframe, StateAction, StateValue, StoryEdge, StoryGraph, TriggerEffect, WeatherParams,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -154,6 +154,18 @@ pub struct RuntimeSnapshot {
     pub guided_frames: Vec<GuidedFrameRect>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub weather_effect: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weather_params: Option<WeatherParams>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_advance_ms: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub typing_speed_cps: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice_blip_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bg_fit: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage_aspect: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub strip_bg_color: Option<String>,
     #[serde(default)]
@@ -475,6 +487,12 @@ impl RuntimeSession {
             bubble_presets: self.graph.bubble_presets.clone(),
             guided_frames: node.guided_frames.clone(),
             weather_effect: node.weather_effect.clone(),
+            weather_params: node.weather_params.clone(),
+            auto_advance_ms: node.auto_advance_ms,
+            typing_speed_cps: node.typing_speed_cps,
+            voice_blip_url: node.voice_blip_url.clone(),
+            bg_fit: node.bg_fit.clone(),
+            stage_aspect: self.graph.stage_aspect.clone(),
             strip_bg_color: node.strip_bg_color.clone(),
             progressive_reveal: node.progressive_reveal,
             comic_submode: self.graph.comic_submode.clone(),

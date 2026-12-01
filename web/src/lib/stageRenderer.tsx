@@ -308,6 +308,47 @@ export function findCharacterDef(
   return characters.find((c) => c.name.trim().toLowerCase() === clean);
 }
 
+function escapeXml(raw: string): string {
+  return raw
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&apos;");
+}
+
+/**
+ * Generates an instant vector VN character bust placeholder silhouette (Placeholders mode)
+ * tinted with the character's color and labeled with `Name: Emotion` until real art is uploaded.
+ */
+export function buildPlaceholderSpriteDataUrl(
+  characterName: string,
+  emotion?: string,
+  accentHex?: string,
+): string {
+  const safeHex =
+    accentHex && /^#[0-9a-fA-F]{3,6}$/.test(accentHex.trim())
+      ? accentHex.trim()
+      : "#38bdf8";
+  const nameLabel = escapeXml((characterName || "Персонаж").slice(0, 22));
+  const emoLabel = escapeXml((emotion || "Нейтральный").slice(0, 22));
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 760" width="420" height="760">
+    <defs>
+      <linearGradient id="sil" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="${safeHex}" stop-opacity="0.78"/>
+        <stop offset="55%" stop-color="#1e293b" stop-opacity="0.92"/>
+        <stop offset="100%" stop-color="#090d16" stop-opacity="0.96"/>
+      </linearGradient>
+    </defs>
+    <path d="M210 78 C258 78 292 116 292 168 C292 214 265 252 232 264 L244 294 C318 312 368 370 382 468 L396 760 L24 760 L38 468 C52 370 102 312 176 294 L188 264 C155 252 128 214 128 168 C128 116 162 78 210 78 Z" fill="url(#sil)" stroke="${safeHex}" stroke-width="3" stroke-opacity="0.75"/>
+    <circle cx="210" cy="166" r="64" fill="${safeHex}" fill-opacity="0.16"/>
+    <rect x="46" y="420" width="328" height="78" rx="14" fill="#090d16" fill-opacity="0.88" stroke="${safeHex}" stroke-width="2"/>
+    <text x="210" y="452" text-anchor="middle" fill="#ffffff" font-family="system-ui, sans-serif" font-size="22" font-weight="700">${nameLabel}</text>
+    <text x="210" y="481" text-anchor="middle" fill="${safeHex}" font-family="monospace, sans-serif" font-size="16" font-weight="600">[${emoLabel}]</text>
+  </svg>`;
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+}
+
 export function resolveSpriteVisualUrl(
   sp: SceneSprite,
   characters: CharacterDef[] | undefined,
@@ -323,19 +364,114 @@ export function resolveSpriteVisualUrl(
     Boolean(activeSpeakerLower) &&
     sp.characterName.trim().toLowerCase() === activeSpeakerLower;
 
+  const effectiveEmotion =
+    isSpeaking && activeSpeakerEmotion ? activeSpeakerEmotion : sp.emotion;
+
   if (charDef) {
     if (
       isSpeaking &&
       activeSpeakerEmotion &&
-      charDef.emotions[activeSpeakerEmotion]
+      charDef.emotions[activeSpeakerEmotion] &&
+      charDef.emotions[activeSpeakerEmotion] !== "placeholder"
     ) {
       return charDef.emotions[activeSpeakerEmotion];
     }
-    if (sp.emotion && charDef.emotions[sp.emotion]) {
+    if (
+      sp.emotion &&
+      charDef.emotions[sp.emotion] &&
+      charDef.emotions[sp.emotion] !== "placeholder"
+    ) {
       return charDef.emotions[sp.emotion];
     }
+    const firstReal = Object.values(charDef.emotions).find(
+      (u) => Boolean(u && u !== "placeholder"),
+    );
+    if ((!sp.imageUrl || sp.imageUrl === "placeholder") && firstReal) {
+      return firstReal;
+    }
+  }
+  if (!sp.imageUrl || sp.imageUrl === "placeholder") {
+    return buildPlaceholderSpriteDataUrl(
+      charDef?.name || sp.characterName,
+      effectiveEmotion,
+      charDef?.color,
+    );
   }
   return sp.imageUrl;
+}
+
+export function getSpriteMotionPresetProps(motion: string | undefined) {
+  switch (motion) {
+    case "fadeIn":
+      return {
+        initial: { opacity: 0, scale: 0.98 },
+        animate: { opacity: 1, scale: 1 },
+        transition: { duration: 0.45, ease: "easeOut" as const },
+      };
+    case "fadeOut":
+      return {
+        initial: { opacity: 1 },
+        animate: { opacity: 0 },
+        transition: { duration: 0.5, ease: "easeInOut" as const },
+      };
+    case "enterLeft":
+      return {
+        initial: { opacity: 0, x: -72 },
+        animate: { opacity: 1, x: 0 },
+        transition: { duration: 0.46, ease: "easeOut" as const },
+      };
+    case "enterRight":
+      return {
+        initial: { opacity: 0, x: 72 },
+        animate: { opacity: 1, x: 0 },
+        transition: { duration: 0.46, ease: "easeOut" as const },
+      };
+    case "slideUp":
+      return {
+        initial: { opacity: 0, y: 56 },
+        animate: { opacity: 1, y: 0 },
+        transition: { duration: 0.46, ease: "easeOut" as const },
+      };
+    case "hop":
+      return {
+        initial: { y: 0 },
+        animate: { y: [0, -22, 0, -8, 0] },
+        transition: { duration: 0.52 },
+      };
+    case "doubleJump":
+      return {
+        initial: { y: 0 },
+        animate: { y: [0, -24, 0, -24, 0] },
+        transition: { duration: 0.64 },
+      };
+    case "tremble":
+      return {
+        animate: { x: [0, -5, 5, -4, 4, -2, 2, 0] },
+        transition: { duration: 0.44 },
+      };
+    case "nod":
+      return {
+        animate: { y: [0, 10, 0, 6, 0] },
+        transition: { duration: 0.48 },
+      };
+    case "leanIn":
+      return {
+        initial: { scale: 0.95 },
+        animate: { scale: 1.06 },
+        transition: { duration: 0.38, ease: "easeOut" as const },
+      };
+    case "idleBreathing":
+      return {
+        animate: { y: [0, -4, 0], scale: [1, 1.012, 1] },
+        transition: {
+          duration: 3.4,
+          repeat: Infinity,
+          ease: "easeInOut" as const,
+        },
+      };
+    default:
+      return {};
+  }
 }
 
 export function pickContrastingInk(hexColor: string): string {

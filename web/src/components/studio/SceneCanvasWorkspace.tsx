@@ -25,6 +25,7 @@ import {
   VolumeX,
 } from "lucide-react";
 import { CoverThumbnail, pickBestUrl } from "@/components/TiledArtwork";
+import { WeatherAtmosphereCanvas } from "@/components/vn/WeatherAtmosphereCanvas";
 import { Button } from "@/components/ui/Button";
 import { readerAudio } from "@/lib/readerAudio";
 import {
@@ -33,6 +34,7 @@ import {
   formatEmotionLabel,
   getBaseSpritePose,
   getMaxTimelineDuration,
+  getSpriteMotionPresetProps,
   interpolateKeyframes,
   resolveSpriteVisualUrl,
   StyledNovelDialogueBox,
@@ -303,14 +305,49 @@ export function SceneCanvasWorkspace({
     activeDialogueLayer?.content.speaker,
   );
 
-  // Typewriter reveal during live `▶ Проиграть`
+  // Typewriter reveal + live voice blip playback during `▶ Проиграть`
   const fullActiveText = activeDialogueLayer?.content.text ?? "";
   const displayedDialogueText = useMemo(() => {
     if (!isPlayingAnim) return fullActiveText;
-    const cps = activeDialogueLayer?.content.typingSpeedCps ?? 48;
+    const cps =
+      activeDialogueLayer?.content.typingSpeedCps ?? node.typingSpeedCps ?? 48;
+    if (cps === 0) return fullActiveText;
     const count = Math.min(fullActiveText.length, Math.floor(playhead * cps));
     return fullActiveText.slice(0, count);
-  }, [isPlayingAnim, fullActiveText, activeDialogueLayer, playhead]);
+  }, [
+    isPlayingAnim,
+    fullActiveText,
+    activeDialogueLayer,
+    node.typingSpeedCps,
+    playhead,
+  ]);
+
+  const prevPreviewTypedRef = useRef(0);
+  useEffect(() => {
+    if (!isPlayingAnim) {
+      prevPreviewTypedRef.current = 0;
+      return;
+    }
+    const len = displayedDialogueText.length;
+    if (len > prevPreviewTypedRef.current) {
+      const ch = displayedDialogueText[len - 1];
+      const pitch =
+        activeDialogueLayer?.content.voicePitch ??
+        activeSpeakerChar?.voicePitch;
+      const blipUrl =
+        activeSpeakerChar?.voiceBlipUrl || node.voiceBlipUrl;
+      if ((pitch || blipUrl) && pitch !== "none" && ch && ch.trim().length > 0) {
+        readerAudio.playVoiceBlip(pitch, blipUrl, true);
+      }
+      prevPreviewTypedRef.current = len;
+    }
+  }, [
+    isPlayingAnim,
+    displayedDialogueText,
+    activeDialogueLayer,
+    activeSpeakerChar,
+    node.voiceBlipUrl,
+  ]);
 
   const sortedSprites = useMemo(() => {
     return [...(node.sprites ?? [])]
@@ -1199,12 +1236,34 @@ export function SceneCanvasWorkspace({
                   transition={{ duration: maxSceneTimelineSec, ease: "linear" }}
                   className="h-full w-full"
                 >
-                  <CoverThumbnail
-                    url={artUrl}
-                    thumbhash={artTile.thumbhash}
-                    alt={node.title}
-                    className="pointer-events-none h-full w-full"
-                  />
+                  {node.bgFit === "containBlur" && artUrl ? (
+                    <div className="relative h-full w-full overflow-hidden bg-[#070b12]">
+                      <img
+                        src={artUrl}
+                        alt=""
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover blur-2xl brightness-50 saturate-125"
+                      />
+                      <img
+                        src={artUrl}
+                        alt={node.title}
+                        className="pointer-events-none relative z-1 h-full w-full object-contain"
+                      />
+                    </div>
+                  ) : node.bgFit === "contain" && artUrl ? (
+                    <img
+                      src={artUrl}
+                      alt={node.title}
+                      className="pointer-events-none h-full w-full bg-[#070b12] object-contain"
+                    />
+                  ) : (
+                    <CoverThumbnail
+                      url={artUrl}
+                      thumbhash={artTile.thumbhash}
+                      alt={node.title}
+                      className="pointer-events-none h-full w-full"
+                    />
+                  )}
                 </motion.div>
               ) : (
                 <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 bg-gradient-to-br from-[#131d2e] via-[#0b111c] to-[#1a1224] px-4 text-center text-white/45">
@@ -1241,51 +1300,9 @@ export function SceneCanvasWorkspace({
                 const flipFactor = sp.flipX ? -1 : 1;
 
                 // Live Prod Entrance / Emotion Motion when `isPlayingAnim` is running!
-                const liveMotionProps = (() => {
-                  if (!isPlayingAnim) return {};
-                  switch (sp.motion) {
-                    case "enterLeft":
-                      return {
-                        initial: { opacity: 0, x: -90 },
-                        animate: { opacity: 1, x: 0 },
-                        transition: { duration: 0.48, ease: "easeOut" as const },
-                      };
-                    case "enterRight":
-                      return {
-                        initial: { opacity: 0, x: 90 },
-                        animate: { opacity: 1, x: 0 },
-                        transition: { duration: 0.48, ease: "easeOut" as const },
-                      };
-                    case "hop":
-                      return {
-                        initial: { y: 0 },
-                        animate: { y: [0, -22, 0, -9, 0] },
-                        transition: { duration: 0.52 },
-                      };
-                    case "tremble":
-                      return {
-                        animate: { x: [0, -5, 5, -4, 4, 0] },
-                        transition: { duration: 0.42 },
-                      };
-                    case "leanIn":
-                      return {
-                        initial: { scale: 0.94 },
-                        animate: { scale: 1.06 },
-                        transition: { duration: 0.38 },
-                      };
-                    case "idleBreathing":
-                      return {
-                        animate: { y: [0, -4, 0], scale: [1, 1.012, 1] },
-                        transition: {
-                          duration: 3.2,
-                          repeat: Infinity,
-                          ease: "easeInOut" as const,
-                        },
-                      };
-                    default:
-                      return {};
-                  }
-                })();
+                const liveMotionProps = isPlayingAnim
+                  ? getSpriteMotionPresetProps(sp.motion)
+                  : {};
 
                 return (
                   <div
@@ -1371,36 +1388,12 @@ export function SceneCanvasWorkspace({
             </div>
           </motion.div>
 
-          {/* Weather Overlay during Live Preview */}
+          {/* Live 60fps Weather & Atmosphere Canvas */}
           {node.weatherEffect && node.weatherEffect !== "none" && (
-            <div className="pointer-events-none absolute inset-0 z-18 overflow-hidden">
-              {Array.from({ length: node.weatherEffect === "rain" ? 20 : 14 }).map(
-                (_, i) => (
-                  <motion.span
-                    key={i}
-                    initial={{ y: "-10%", opacity: 0.6 }}
-                    animate={{
-                      y: "110%",
-                      x: node.weatherEffect === "rain" ? -20 : i % 2 === 0 ? 12 : -12,
-                    }}
-                    transition={{
-                      duration: node.weatherEffect === "rain" ? 0.8 : 3.2,
-                      delay: (i % 6) * 0.25,
-                      repeat: Infinity,
-                      ease: "linear",
-                    }}
-                    style={{ left: `${(i * 43) % 100}%`, top: 0 }}
-                    className={
-                      node.weatherEffect === "rain"
-                        ? "absolute h-9 w-[1.5px] rotate-[14deg] bg-sky-200/45"
-                        : node.weatherEffect === "sparks"
-                          ? "absolute h-1.5 w-1.5 rounded-full bg-amber-300/80"
-                          : "absolute h-2 w-2 rounded-full bg-white/70"
-                    }
-                  />
-                ),
-              )}
-            </div>
+            <WeatherAtmosphereCanvas
+              kind={node.weatherEffect}
+              params={node.weatherParams}
+            />
           )}
 
           {/* Guided View Panels */}

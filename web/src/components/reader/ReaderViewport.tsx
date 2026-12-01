@@ -20,8 +20,9 @@ import {
   Search,
   Smartphone,
 } from "lucide-react";
-import { TiledArtwork } from "@/components/TiledArtwork";
+import { TiledArtwork, pickBestUrl } from "@/components/TiledArtwork";
 import { VirtualizedTileStrip } from "@/components/reader/VirtualizedTileStrip";
+import { WeatherAtmosphereCanvas } from "@/components/vn/WeatherAtmosphereCanvas";
 import { Button } from "@/components/ui/Button";
 import { useLocaleStore } from "@/lib/i18n";
 import { readerAudio } from "@/lib/readerAudio";
@@ -30,6 +31,7 @@ import {
   findCharacterDef,
   getBaseSpritePose,
   getMaxTimelineDuration,
+  getSpriteMotionPresetProps,
   interpolateKeyframes,
   resolveSpriteVisualUrl,
   StyledNovelDialogueBox,
@@ -74,6 +76,7 @@ interface ReaderViewportProps {
   onToggleHud?: () => void;
   onScrollProgress?: (pct: number) => void;
   embedded?: boolean;
+  allowAudio?: boolean;
 }
 
 type GpuTransformMap = Record<
@@ -210,9 +213,11 @@ export function ReaderViewport({
   onToggleHud,
   onScrollProgress,
   embedded = false,
+  allowAudio,
 }: ReaderViewportProps) {
   const settings = useReaderSettingsStore();
   const isEn = useLocaleStore((s) => s.locale) === "en";
+  const audioEnabled = allowAudio ?? !embedded;
 
   // ALL HOOKS STRICTLY ABOVE ANY CONDITIONAL EARLY RETURN
   const effectiveMode: RenderMode = useMemo(() => {
@@ -488,6 +493,7 @@ export function ReaderViewport({
 
   useEffect(() => {
     if (
+      !audioEnabled ||
       effectiveMode === "mangaPagedRtl" ||
       effectiveMode === "comicPagedLtr" ||
       effectiveMode === "manhwaScroll"
@@ -515,7 +521,7 @@ export function ReaderViewport({
         al.content.endSec,
       );
     }
-  }, [effectiveMode, snapshot.currentNodeId, snapshot.visibleLayers]);
+  }, [audioEnabled, effectiveMode, snapshot.currentNodeId, snapshot.visibleLayers]);
 
   useEffect(() => {
     return () => {
@@ -586,9 +592,28 @@ export function ReaderViewport({
 
   const primaryNovel = novelDialogues[safeNovelIdx];
   const fullNovelText = primaryNovel?.content.text ?? "";
-  const typingCps = primaryNovel?.content.typingSpeedCps ?? 55;
-  const voicePitch = primaryNovel?.content.voicePitch;
+  const speakerDefForNovel = useMemo(
+    () =>
+      findCharacterDef(
+        snapshot.characters,
+        undefined,
+        primaryNovel?.content.speaker,
+      ),
+    [snapshot.characters, primaryNovel?.content.speaker],
+  );
+  const typingCps =
+    primaryNovel?.content.typingSpeedCps ?? snapshot.typingSpeedCps ?? 52;
+  const voicePitch =
+    primaryNovel?.content.voicePitch ?? speakerDefForNovel?.voicePitch;
+  const voiceBlipUrl =
+    speakerDefForNovel?.voiceBlipUrl || snapshot.voiceBlipUrl;
   const [typedChars, setTypedChars] = useState(fullNovelText.length);
+
+  useEffect(() => {
+    if (audioEnabled && voiceBlipUrl) {
+      readerAudio.preloadCustomBlip(voiceBlipUrl);
+    }
+  }, [audioEnabled, voiceBlipUrl]);
 
   useEffect(() => {
     if (!fullNovelText) {
@@ -596,6 +621,7 @@ export function ReaderViewport({
       return;
     }
     if (
+      typingCps === 0 ||
       settings.reducedMotion ||
       (effectiveMode !== "visualNovel" && effectiveMode !== "hybridComic")
     ) {
@@ -603,7 +629,7 @@ export function ReaderViewport({
       return;
     }
     setTypedChars(0);
-    const intervalMs = Math.max(12, Math.round(1000 / Math.max(15, typingCps)));
+    const intervalMs = Math.max(10, Math.round(1000 / Math.max(8, typingCps)));
     const timer = window.setInterval(() => {
       setTypedChars((prev) => {
         if (prev >= fullNovelText.length) {
@@ -611,20 +637,27 @@ export function ReaderViewport({
           return prev;
         }
         const nextChar = fullNovelText[prev];
-        if (!embedded && voicePitch && nextChar && nextChar.trim().length > 0) {
-          readerAudio.playVoiceBlip(voicePitch);
+        if (
+          audioEnabled &&
+          (voicePitch || voiceBlipUrl) &&
+          voicePitch !== "none" &&
+          nextChar &&
+          nextChar.trim().length > 0
+        ) {
+          readerAudio.playVoiceBlip(voicePitch, voiceBlipUrl);
         }
         return prev + 1;
       });
     }, intervalMs);
     return () => window.clearInterval(timer);
   }, [
-    embedded,
+    audioEnabled,
     snapshot.currentNodeId,
     safeNovelIdx,
     fullNovelText,
     typingCps,
     voicePitch,
+    voiceBlipUrl,
     effectiveMode,
     settings.reducedMotion,
   ]);
@@ -655,6 +688,31 @@ export function ReaderViewport({
     snapshot.availableChoices.length,
     onAdvanceNext,
     onGoNextChapter,
+  ]);
+
+  // Automatic Cutscene Timer (`autoAdvanceMs` — advances without player input!)
+  const autoAdvanceMs = snapshot.autoAdvanceMs ?? 0;
+  const canAutoCutsceneAdvance =
+    autoAdvanceMs > 0 &&
+    !isTyping &&
+    (hasMoreNovelLines ||
+      ((snapshot.canAdvanceNext || Boolean(onGoNextChapter)) &&
+        snapshot.availableChoices.length === 0 &&
+        snapshot.kind !== "puzzle"));
+
+  useEffect(() => {
+    if (!canAutoCutsceneAdvance) return;
+    const delayMs = Math.max(250, autoAdvanceMs);
+    const tid = window.setTimeout(() => {
+      handleSceneAdvance();
+    }, delayMs);
+    return () => window.clearTimeout(tid);
+  }, [
+    canAutoCutsceneAdvance,
+    autoAdvanceMs,
+    snapshot.currentNodeId,
+    safeNovelIdx,
+    handleSceneAdvance,
   ]);
 
   const handleSceneStepBack = useCallback(() => {
@@ -1803,15 +1861,51 @@ export function ReaderViewport({
           animate={sceneMotion.animate}
           exit={sceneMotion.exit}
           transition={sceneMotion.transition}
-          className={`koma-gpu-layer relative overflow-hidden border border-[var(--koma-border-strong)] bg-[#0b1017] shadow-2xl ${
-            landscapeFullscreen ? "mx-auto w-full max-w-5xl" : ""
+          className={`koma-gpu-layer relative mx-auto w-full overflow-hidden rounded-lg border border-[var(--koma-border-strong)] bg-[#070b12] shadow-2xl ${
+            landscapeFullscreen ? "max-w-5xl" : ""
           }`}
           style={
-            settings.brightness < 100
-              ? { filter: `brightness(${settings.brightness}%)` }
-              : undefined
+            effectiveMode === "visualNovel"
+              ? {
+                  aspectRatio:
+                    snapshot.stageAspect === "16:10"
+                      ? "16 / 10"
+                      : snapshot.stageAspect === "4:3"
+                        ? "4 / 3"
+                        : "16 / 9",
+                  maxWidth: landscapeFullscreen
+                    ? undefined
+                    : snapshot.stageAspect === "4:3"
+                      ? "min(100%, calc(78dvh * 1.3333))"
+                      : snapshot.stageAspect === "16:10"
+                        ? "min(100%, calc(78dvh * 1.6))"
+                        : "min(100%, calc(78dvh * 1.7778))",
+                  ...(settings.brightness < 100
+                    ? { filter: `brightness(${settings.brightness}%)` }
+                    : {}),
+                }
+              : settings.brightness < 100
+                ? { filter: `brightness(${settings.brightness}%)` }
+                : undefined
           }
         >
+          {/* Subtle Cutscene Auto-Advance Progress Indicator */}
+          {canAutoCutsceneAdvance && (
+            <div className="pointer-events-none absolute inset-x-0 top-0 z-35 h-1 bg-black/40 overflow-hidden">
+              <motion.div
+                key={`cutscene-${snapshot.currentNodeId}-${safeNovelIdx}`}
+                initial={{ scaleX: 0 }}
+                animate={{ scaleX: 1 }}
+                transition={{
+                  duration: Math.max(0.25, autoAdvanceMs / 1000),
+                  ease: "linear",
+                }}
+                style={{ transformOrigin: "left center" }}
+                className="h-full w-full bg-[var(--koma-accent)] shadow-[0_0_10px_var(--koma-accent)]"
+              />
+            </div>
+          )}
+
           {/* White Flash Effect Overlay */}
           {snapshot.sceneEffect === "flashWhite" && !settings.reducedMotion && (
             <motion.div
@@ -1834,18 +1928,34 @@ export function ReaderViewport({
                   }
                 : undefined
             }
-            className="relative"
+            className={
+              effectiveMode === "visualNovel" ? "absolute inset-0" : "relative"
+            }
           >
-            {/* Layer 1: Background Artwork (+ Ken Burns / ZoomIn) */}
+            {/* Layer 1: Background Artwork (+ Ken Burns / ZoomIn + Fixed-Stage Smart Fit) */}
             <div
               onClick={() => {
                 if (progressiveActive && !allPanelsRevealed) {
                   setRevealedPanelsCount((c) => c + 1);
                   return;
                 }
+                if (
+                  effectiveMode === "visualNovel" &&
+                  snapshot.availableChoices.length === 0 &&
+                  snapshot.kind !== "puzzle"
+                ) {
+                  handleSceneAdvance();
+                  return;
+                }
                 if (!embedded && backdropTile) onToggleHud?.();
               }}
-              className={backdropTile ? "cursor-pointer overflow-hidden" : ""}
+              className={`${
+                effectiveMode === "visualNovel"
+                  ? "absolute inset-0 cursor-pointer overflow-hidden"
+                  : backdropTile
+                    ? "cursor-pointer overflow-hidden"
+                    : ""
+              }`}
             >
               {backdropTile ? (
                 <motion.div
@@ -1865,14 +1975,75 @@ export function ReaderViewport({
                       ? { duration: 12, ease: "linear" }
                       : { duration: 1.4, ease: "easeOut" }
                   }
+                  className={
+                    effectiveMode === "visualNovel"
+                      ? "relative h-full w-full"
+                      : undefined
+                  }
                 >
-                  <TiledArtwork
-                    tile={backdropTile}
-                    priority
-                    sizes="(max-width: 768px) 100vw, 1024px"
-                    alt={snapshot.title}
-                  />
+                  {effectiveMode === "visualNovel" ? (
+                    (() => {
+                      const bgUrl = pickBestUrl(backdropTile, 1600);
+                      const fitMode =
+                        snapshot.bgFit ||
+                        tiledLayers[0]?.content.objectFit ||
+                        "cover";
+                      if (fitMode === "containBlur") {
+                        return (
+                          <div className="relative h-full w-full overflow-hidden bg-[#070b12]">
+                            <img
+                              src={bgUrl}
+                              alt=""
+                              aria-hidden="true"
+                              className="pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover blur-2xl brightness-50 saturate-125 select-none"
+                            />
+                            <img
+                              src={bgUrl}
+                              alt={snapshot.title}
+                              className="pointer-events-none relative z-1 h-full w-full object-contain select-none"
+                            />
+                          </div>
+                        );
+                      }
+                      if (fitMode === "contain") {
+                        return (
+                          <img
+                            src={bgUrl}
+                            alt={snapshot.title}
+                            className="pointer-events-none h-full w-full bg-[#070b12] object-contain select-none"
+                          />
+                        );
+                      }
+                      return (
+                        <img
+                          src={bgUrl}
+                          alt={snapshot.title}
+                          className="pointer-events-none h-full w-full object-cover object-center select-none"
+                        />
+                      );
+                    })()
+                  ) : (
+                    <TiledArtwork
+                      tile={backdropTile}
+                      priority
+                      sizes="(max-width: 768px) 100vw, 1024px"
+                      alt={snapshot.title}
+                    />
+                  )}
                 </motion.div>
+              ) : effectiveMode === "visualNovel" ? (
+                <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 bg-gradient-to-br from-[#121c2d] via-[#090e18] to-[#1a1126] px-6 text-center select-none">
+                  <span className="rounded-md border border-white/15 bg-black/45 px-2.5 py-0.5 font-mono-tech text-[10px] uppercase tracking-[0.2em] text-white/60">
+                    {snapshot.title}
+                  </span>
+                  {studioUrl && (
+                    <span className="text-[11px] text-white/35">
+                      {isEn
+                        ? "Placeholder backdrop · fixed stage window"
+                        : "Заглушка фона · фиксированное окно сцены"}
+                    </span>
+                  )}
+                </div>
               ) : (
                 <EmptyDraftPageCard
                   studioUrl={studioUrl}
@@ -1881,7 +2052,7 @@ export function ReaderViewport({
               )}
             </div>
 
-            {/* Layer 2: VN & Hybrid Character Sprites (Freeform + Keyframes + Emotion Swaps) */}
+            {/* Layer 2: VN & Hybrid Character Sprites (Freeform + Keyframes + Smooth Emotion Crossfade) */}
             {sortedSprites.map((sp, spOrderIdx) => (
               <SceneSpriteActor
                 key={sp.id}
@@ -1890,16 +2061,18 @@ export function ReaderViewport({
                 characters={snapshot.characters}
                 activeSpeakerLower={activeSpeakerLower}
                 activeSpeakerEmotion={activeSpeakerEmotion}
+                isTypingLine={isTyping}
                 animTime={animTime}
                 reducedMotion={settings.reducedMotion}
               />
             ))}
           </div>
 
-          {/* Atmospheric Weather & Film Grain Overlay */}
+          {/* Atmospheric 60fps Weather, Fog, Petals, Sunbeams, Lightning & Film Grain */}
           {snapshot.weatherEffect && snapshot.weatherEffect !== "none" && (
-            <WeatherParticlesOverlay
+            <WeatherAtmosphereCanvas
               kind={snapshot.weatherEffect}
+              params={snapshot.weatherParams}
               reduced={settings.reducedMotion}
             />
           )}
@@ -2078,6 +2251,7 @@ function SceneSpriteActor({
   characters,
   activeSpeakerLower,
   activeSpeakerEmotion,
+  isTypingLine = false,
   animTime,
   reducedMotion,
 }: {
@@ -2086,6 +2260,7 @@ function SceneSpriteActor({
   characters?: CharacterDef[];
   activeSpeakerLower?: string;
   activeSpeakerEmotion?: string;
+  isTypingLine?: boolean;
   animTime: number;
   reducedMotion: boolean;
 }) {
@@ -2107,53 +2282,44 @@ function SceneSpriteActor({
   );
   const flipFactor = sprite.flipX ? -1 : 1;
 
+  // Smooth crossfade between previous and new emotion PNG when emotion changes
+  const [prevUrl, setPrevUrl] = useState<string | null>(null);
+  const lastUrlRef = useRef(visualUrl);
+  useEffect(() => {
+    if (lastUrlRef.current !== visualUrl) {
+      setPrevUrl(lastUrlRef.current);
+      lastUrlRef.current = visualUrl;
+      const tid = window.setTimeout(() => setPrevUrl(null), 240);
+      return () => window.clearTimeout(tid);
+    }
+  }, [visualUrl]);
+
   const motionAnim = useMemo(() => {
     if (reducedMotion || (sprite.keyframes && sprite.keyframes.length > 0)) {
       return {};
     }
-    switch (sprite.motion) {
-      case "enterLeft":
-        return {
-          initial: { opacity: 0, x: -45 },
-          animate: { opacity: 1, x: 0 },
-          transition: { duration: 0.42 },
-        };
-      case "enterRight":
-        return {
-          initial: { opacity: 0, x: 45 },
-          animate: { opacity: 1, x: 0 },
-          transition: { duration: 0.42 },
-        };
-      case "hop":
-        return {
-          initial: { y: 0 },
-          animate: { y: [0, -18, 0, -7, 0] },
-          transition: { duration: 0.5 },
-        };
-      case "tremble":
-        return {
-          animate: { x: [0, -4, 4, -3, 3, 0] },
-          transition: { duration: 0.38 },
-        };
-      case "leanIn":
-        return {
-          initial: { scale: 0.96 },
-          animate: { scale: 1.05 },
-          transition: { duration: 0.35 },
-        };
-      case "idleBreathing":
-        return {
-          animate: { y: [0, -4, 0], scale: [1, 1.012, 1] },
-          transition: {
-            duration: 3.6,
-            repeat: Infinity,
-            ease: "easeInOut" as const,
-          },
-        };
-      default:
-        return {};
+    if (
+      isSpeaking &&
+      isTypingLine &&
+      (!sprite.motion || sprite.motion === "idleBreathing")
+    ) {
+      return {
+        animate: { y: [0, -2.5, 0], scale: [1, 1.008, 1] },
+        transition: {
+          duration: 0.28,
+          repeat: Infinity,
+          ease: "easeInOut" as const,
+        },
+      };
     }
-  }, [reducedMotion, sprite.motion, sprite.keyframes]);
+    return getSpriteMotionPresetProps(sprite.motion);
+  }, [reducedMotion, sprite.motion, sprite.keyframes, isSpeaking, isTypingLine]);
+
+  const filterClass = dim
+    ? "brightness-[0.65]"
+    : isSpeaking
+      ? "brightness-105 drop-shadow-[0_12px_26px_rgba(0,0,0,0.68)]"
+      : "";
 
   return (
     <div
@@ -2167,104 +2333,28 @@ function SceneSpriteActor({
       }}
       className="pointer-events-none absolute h-[84%] w-max"
     >
-      <motion.img
-        src={visualUrl}
-        alt={sprite.characterName}
-        {...motionAnim}
-        className={`h-full w-auto max-w-none object-contain object-bottom transition-[filter] duration-300 ${
-          dim
-            ? "brightness-[0.65]"
-            : isSpeaking
-              ? "brightness-105 drop-shadow-[0_12px_26px_rgba(0,0,0,0.68)]"
-              : ""
-        }`}
-      />
-    </div>
-  );
-}
-
-function WeatherParticlesOverlay({
-  kind,
-  reduced,
-}: {
-  kind: string;
-  reduced: boolean;
-}) {
-  if (reduced) return null;
-
-  if (kind === "filmGrain") {
-    return (
-      <div
-        className="pointer-events-none absolute inset-0 z-18 opacity-20 mix-blend-overlay"
-        style={{
-          backgroundImage:
-            "radial-gradient(rgba(255,255,255,0.35) 1px, transparent 0)",
-          backgroundSize: "3px 3px",
-        }}
-      />
-    );
-  }
-
-  const count = kind === "rain" ? 24 : 18;
-  return (
-    <div className="pointer-events-none absolute inset-0 z-18 overflow-hidden">
-      {Array.from({ length: count }).map((_, i) => {
-        const leftPct = (i * 41) % 100;
-        const dur = kind === "rain" ? 0.75 + (i % 4) * 0.15 : 3.4 + (i % 5) * 0.7;
-        const delay = (i % 7) * 0.3;
-
-        if (kind === "rain") {
-          return (
-            <motion.span
-              key={i}
-              initial={{ y: "-15%", opacity: 0.55 }}
-              animate={{ y: "115%", x: -24 }}
-              transition={{
-                duration: dur,
-                delay,
-                repeat: Infinity,
-                ease: "linear",
-              }}
-              style={{ left: `${leftPct}%`, top: 0 }}
-              className="absolute h-10 w-[1.5px] rotate-[14deg] bg-sky-200/40"
-            />
-          );
-        }
-
-        if (kind === "sparks") {
-          return (
-            <motion.span
-              key={i}
-              initial={{ y: "105%", opacity: 0 }}
-              animate={{ y: "-10%", opacity: [0, 0.85, 0] }}
-              transition={{
-                duration: dur,
-                delay,
-                repeat: Infinity,
-                ease: "easeOut",
-              }}
-              style={{ left: `${leftPct}%`, bottom: 0 }}
-              className="absolute h-1.5 w-1.5 rounded-full bg-amber-300/80 shadow-[0_0_8px_rgba(251,191,36,0.9)]"
-            />
-          );
-        }
-
-        return (
-          <motion.span
-            key={i}
-            initial={{ y: "-8%", opacity: 0.75 }}
-            animate={{ y: "108%", x: i % 2 === 0 ? 16 : -16 }}
-            transition={{
-              duration: dur,
-              delay,
-              repeat: Infinity,
-              ease: "linear",
-            }}
-            style={{ left: `${leftPct}%`, top: 0 }}
-            className="absolute h-2 w-2 rounded-full bg-white/70 blur-[0.4px]"
+      <motion.div {...motionAnim} className="relative h-full w-max">
+        {prevUrl && !reducedMotion && (
+          <motion.img
+            key={`prev-${prevUrl}`}
+            src={prevUrl}
+            alt=""
+            initial={{ opacity: 1 }}
+            animate={{ opacity: 0 }}
+            transition={{ duration: 0.22, ease: "easeOut" }}
+            className={`pointer-events-none absolute inset-0 h-full w-auto max-w-none object-contain object-bottom ${filterClass}`}
           />
-        );
-      })}
+        )}
+        <motion.img
+          key={`curr-${visualUrl}`}
+          src={visualUrl}
+          alt={sprite.characterName}
+          initial={prevUrl && !reducedMotion ? { opacity: 0 } : false}
+          animate={{ opacity: 1 }}
+          transition={{ duration: 0.22, ease: "easeOut" }}
+          className={`h-full w-auto max-w-none object-contain object-bottom transition-[filter] duration-300 ${filterClass}`}
+        />
+      </motion.div>
     </div>
   );
 }

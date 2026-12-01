@@ -43,6 +43,7 @@ import {
 } from "@/components/AchievementIcon";
 import { InteractiveStagePreview } from "@/components/studio/InteractiveStagePreview";
 import { Button } from "@/components/ui/Button";
+import { uploadAudioAsset } from "@/lib/api";
 import { readerAudio } from "@/lib/readerAudio";
 import {
   DEFAULT_BUBBLE_STYLE,
@@ -337,9 +338,8 @@ export function SceneInspector({
 
   const spawnCharacterFromRoster = (charDef: CharacterDef) => {
     if (isSpriteCapReached) return;
-    const firstEmo = Object.keys(charDef.emotions)[0];
-    const imgUrl = firstEmo ? charDef.emotions[firstEmo] : "";
-    if (!imgUrl) return;
+    const firstEmo = Object.keys(charDef.emotions)[0] || "Нейтральный";
+    const imgUrl = charDef.emotions[firstEmo] || "placeholder";
     const existing = node.sprites ?? [];
     const defaultX =
       existing.length === 0 ? 0.5 : existing.length === 1 ? 0.24 : 0.76;
@@ -355,6 +355,39 @@ export function SceneInspector({
       characterName: charDef.name,
       emotion: firstEmo,
       imageUrl: imgUrl,
+      slot: nextSlot,
+      x: defaultX,
+      y: 1.0,
+      scale: 1.0,
+      rotation: 0,
+      opacity: 1.0,
+      zOrder: existing.length,
+      motion: "idleBreathing",
+    };
+    onChange({ ...node, sprites: [...existing, newSp] });
+  };
+
+  const spawnQuickPlaceholderSprite = () => {
+    if (isSpriteCapReached) return;
+    const existing = node.sprites ?? [];
+    const nextSlot: SpriteSlot =
+      existing.length === 0
+        ? "center"
+        : existing.length === 1
+          ? "left"
+          : "right";
+    const defaultX =
+      nextSlot === "left" ? 0.24 : nextSlot === "right" ? 0.76 : 0.5;
+    const fallbackName =
+      characters[existing.length]?.name ||
+      allSpeakerNames[existing.length] ||
+      `${tr("Персонаж", "Character")} ${existing.length + 1}`;
+    const newSp: SceneSprite = {
+      id: `sp-${Math.random().toString(36).slice(2, 6)}`,
+      characterId: characters[existing.length]?.id,
+      characterName: fallbackName,
+      emotion: "Нейтральный",
+      imageUrl: "placeholder",
       slot: nextSlot,
       x: defaultX,
       y: 1.0,
@@ -521,15 +554,32 @@ export function SceneInspector({
   // ==========================================================================
   // DIALOGUE & BUBBLES CARDS (STRICTLY FOR VISUAL NOVEL & HYBRID COMIC ONLY!)
   // ==========================================================================
+  const sceneWordCount = dialogueLayers.reduce((acc, l) => {
+    if (l.content.type !== "dialogue") return acc;
+    const w = l.content.text.trim().split(/\s+/).filter(Boolean).length;
+    return acc + w;
+  }, 0);
+  const sceneReadSec = Math.max(2, Math.round((sceneWordCount / 180) * 60));
+
   const renderDialogueCards = () => (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-1.5">
-        <span className="font-semibold text-xs text-[var(--koma-text)]">
-          {tr(
-            `Реплики сцены (${dialogueLayers.length})`,
-            `Scene dialogue (${dialogueLayers.length})`,
+        <div className="space-y-0.5">
+          <span className="font-semibold text-xs text-[var(--koma-text)]">
+            {tr(
+              `Реплики сцены (${dialogueLayers.length})`,
+              `Scene dialogue (${dialogueLayers.length})`,
+            )}
+          </span>
+          {dialogueLayers.length > 0 && (
+            <div className="font-mono-tech text-[10px] text-[var(--koma-text-muted)]">
+              {tr(
+                `${sceneWordCount} слов · ~${sceneReadSec} сек чтения`,
+                `${sceneWordCount} words · ~${sceneReadSec}s read`,
+              )}
+            </div>
           )}
-        </span>
+        </div>
 
         <div className="flex flex-wrap items-center gap-1">
           {onOpenDialogueStyle && (
@@ -571,6 +621,133 @@ export function SceneInspector({
             <Plus className="h-3 w-3" />
             {tr("Реплика", "Line")}
           </Button>
+        </div>
+      </div>
+
+      {/* Scene-Wide Typewriter Speed & Custom Typewriter Sound Sample */}
+      <div className="rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)] p-2.5 space-y-2 text-[11px]">
+        <div className="flex items-center justify-between gap-2">
+          <span className="font-semibold text-[var(--koma-text)]">
+            {tr("Скорость печати в этой сцене", "Scene typing speed")}:{" "}
+            <span className="font-mono-tech text-[var(--koma-accent)]">
+              {node.typingSpeedCps === 0
+                ? tr("Мгновенно", "Instant")
+                : `${node.typingSpeedCps ?? 48} ${tr("симв/с", "cps")}`}
+            </span>
+          </span>
+          <button
+            type="button"
+            onClick={() =>
+              onChange({
+                ...node,
+                typingSpeedCps: node.typingSpeedCps === 0 ? 48 : 0,
+              })
+            }
+            className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold cursor-pointer ${
+              node.typingSpeedCps === 0
+                ? "border-[var(--koma-accent)] bg-[var(--koma-accent)]/15 text-[var(--koma-accent)]"
+                : "border-[var(--koma-border)] text-[var(--koma-text-muted)] hover:text-[var(--koma-text)]"
+            }`}
+          >
+            {tr("Мгновенно", "Instant")}
+          </button>
+        </div>
+
+        {(node.typingSpeedCps ?? 48) > 0 && (
+          <input
+            type="range"
+            min={12}
+            max={120}
+            step={4}
+            value={node.typingSpeedCps ?? 48}
+            onChange={(e) => {
+              const nextCps = Number(e.target.value);
+              onChange({
+                ...node,
+                typingSpeedCps: nextCps,
+                layers: node.layers.map((l) =>
+                  l.content.type === "dialogue"
+                    ? {
+                        ...l,
+                        content: { ...l.content, typingSpeedCps: nextCps },
+                      }
+                    : l,
+                ),
+              });
+            }}
+            className="w-full accent-[var(--koma-accent)]"
+          />
+        )}
+
+        <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1 border-t border-[var(--koma-border)]/60">
+          <span className="text-[10px] text-[var(--koma-text-muted)]">
+            {node.voiceBlipUrl
+              ? tr("Свой звук машинки загружен", "Custom typewriter SFX set")
+              : tr("Свой звук печатной машинки (.wav/.mp3):", "Custom typewriter SFX (.wav/.mp3):")}
+          </span>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() =>
+                readerAudio.previewVoiceSample(
+                  node.voiceBlipUrl ? "custom" : "typewriter",
+                  node.voiceBlipUrl,
+                )
+              }
+              title={tr("Прослушать звук печати", "Audition typewriter sound")}
+              className="inline-flex h-6 items-center gap-1 rounded border border-[var(--koma-border)] bg-[var(--koma-surface)] px-2 text-[10px] font-semibold hover:border-[var(--koma-accent)] cursor-pointer"
+            >
+              <Volume2 className="h-3 w-3 text-[var(--koma-accent)]" />
+              {tr("Тест", "Test")}
+            </button>
+            <label className="inline-flex h-6 cursor-pointer items-center gap-1 rounded border border-[var(--koma-border-strong)] bg-[var(--koma-surface)] px-2 text-[10px] font-semibold text-[var(--koma-accent)] hover:border-[var(--koma-accent)]">
+              <Upload className="h-2.5 w-2.5" />
+              <span>{tr("Загрузить звук", "Upload SFX")}</span>
+              <input
+                type="file"
+                accept="audio/wav,audio/mpeg,audio/ogg,.wav,.mp3,.ogg"
+                onChange={async (e) => {
+                  const f = e.target.files?.[0];
+                  e.target.value = "";
+                  if (!f) return;
+                  try {
+                    const res = await uploadAudioAsset(f);
+                    if (res.audioUrl) {
+                      readerAudio.preloadCustomBlip(res.audioUrl);
+                      onChange({
+                        ...node,
+                        voiceBlipUrl: res.audioUrl,
+                        layers: node.layers.map((l) =>
+                          l.content.type === "dialogue" &&
+                          l.content.style === "novelBox" &&
+                          !l.content.voicePitch
+                            ? {
+                                ...l,
+                                content: { ...l.content, voicePitch: "custom" },
+                              }
+                            : l,
+                        ),
+                      });
+                      readerAudio.previewVoiceSample("custom", res.audioUrl);
+                    }
+                  } catch {
+                    // ignore
+                  }
+                }}
+                className="hidden"
+              />
+            </label>
+            {node.voiceBlipUrl && (
+              <button
+                type="button"
+                onClick={() => onChange({ ...node, voiceBlipUrl: undefined })}
+                title={tr("Сбросить свой звук", "Clear custom SFX")}
+                className="p-1 text-[var(--koma-text-muted)] hover:text-rose-400 cursor-pointer"
+              >
+                <Trash2 className="h-3 w-3" />
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
@@ -756,11 +933,30 @@ export function SceneInspector({
             </div>
 
             <div className="space-y-1">
+              {allSpeakerNames.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1 pb-0.5">
+                  {allSpeakerNames.slice(0, 6).map((spName) => (
+                    <button
+                      key={spName}
+                      type="button"
+                      onClick={() => patchDlg({ speaker: spName })}
+                      className={`rounded px-1.5 py-0.2 text-[9px] font-semibold cursor-pointer ${
+                        dlg.speaker === spName
+                          ? "bg-[var(--koma-accent)] text-white"
+                          : "border border-[var(--koma-border)] bg-[var(--koma-surface)] text-[var(--koma-text-muted)] hover:text-[var(--koma-text)]"
+                      }`}
+                    >
+                      @{spName}
+                    </button>
+                  ))}
+                </div>
+              )}
               <textarea
                 ref={(el) => {
                   dlgTextareaRefs.current[layer.id] = el;
                 }}
                 rows={2}
+                spellCheck
                 value={dlg.text}
                 onChange={(e) => patchDlg({ text: e.target.value })}
                 onKeyDown={(e) => {
@@ -769,13 +965,25 @@ export function SceneInspector({
                     appendNewDialogueLayer(dlg.speaker);
                   }
                 }}
-                className="w-full rounded border border-[var(--koma-border)] bg-[var(--koma-surface)] px-2 py-1.5 text-xs focus:border-[var(--koma-accent)] focus:outline-none"
+                className={`w-full rounded border bg-[var(--koma-surface)] px-2 py-1.5 text-xs focus:border-[var(--koma-accent)] focus:outline-none ${
+                  dlg.text.length > 185 || dlg.text.split("\n").length > 3
+                    ? "border-amber-500/60"
+                    : "border-[var(--koma-border)]"
+                }`}
               />
+              {(dlg.text.length > 185 || dlg.text.split("\n").length > 3) && (
+                <div className="text-[10px] text-amber-300/90">
+                  {tr(
+                    `Длинная реплика (${dlg.text.length} симв.) — в окне новеллы лучше держать до 3 строк (Ctrl+Enter разобьёт на две).`,
+                    `Long line (${dlg.text.length} chars) — consider splitting across two lines with Ctrl+Enter.`,
+                  )}
+                </div>
+              )}
               <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10px] text-[var(--koma-text-muted)]">
                 <span>
                   {tr("Ctrl+Enter — новая реплика", "Ctrl+Enter — next line")}
                 </span>
-                <div className="flex items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-1">
                   {varEntries.length > 0 && !layer.visibleIf && (
                     <button
                       type="button"
@@ -797,31 +1005,91 @@ export function SceneInspector({
                     </button>
                   )}
                   {dlg.style === "novelBox" && (
-                    <select
-                      value={dlg.voicePitch ?? "none"}
-                      onChange={(e) =>
-                        patchDlg({
-                          voicePitch:
+                    <>
+                      <select
+                        value={
+                          String(
+                            dlg.typingSpeedCps ?? node.typingSpeedCps ?? 48,
+                          )
+                        }
+                        onChange={(e) =>
+                          patchDlg({
+                            typingSpeedCps: Number(e.target.value),
+                          })
+                        }
+                        title={tr(
+                          "Скорость вывода текста этой реплики",
+                          "Typing speed for this line",
+                        )}
+                        className="rounded border border-[var(--koma-border)] bg-[var(--koma-surface)] px-1 py-0.5 text-[10px]"
+                      >
+                        <option value="22">{tr("Медленно (22)", "Slow (22)")}</option>
+                        <option value="48">{tr("Обычно (48)", "Normal (48)")}</option>
+                        <option value="85">{tr("Быстро (85)", "Fast (85)")}</option>
+                        <option value="0">{tr("Мгновенно", "Instant")}</option>
+                      </select>
+
+                      <select
+                        value={dlg.voicePitch ?? "none"}
+                        onChange={(e) => {
+                          const nextVal =
                             e.target.value === "none"
                               ? undefined
-                              : e.target.value,
-                        })
-                      }
-                      className="rounded border border-[var(--koma-border)] bg-[var(--koma-surface)] px-1.5 py-0.5 text-[10px]"
-                    >
-                      <option value="none">
-                        {tr("Без звука печати", "No voice blip")}
-                      </option>
-                      <option value="soft">
-                        {tr("Мягкий тембр", "Soft pitch")}
-                      </option>
-                      <option value="bright">
-                        {tr("Звонкий тембр", "Bright pitch")}
-                      </option>
-                      <option value="deep">
-                        {tr("Низкий тембр", "Deep pitch")}
-                      </option>
-                    </select>
+                              : e.target.value;
+                          patchDlg({ voicePitch: nextVal });
+                          if (nextVal) {
+                            readerAudio.previewVoiceSample(
+                              nextVal,
+                              matchedChar?.voiceBlipUrl || node.voiceBlipUrl,
+                            );
+                          }
+                        }}
+                        className="rounded border border-[var(--koma-border)] bg-[var(--koma-surface)] px-1.5 py-0.5 text-[10px]"
+                      >
+                        <option value="none">
+                          {tr("Без звука печати", "No voice blip")}
+                        </option>
+                        <option value="typewriter">
+                          {tr("Печатная машинка", "Typewriter click")}
+                        </option>
+                        <option value="soft">
+                          {tr("Мягкий тембр", "Soft pitch")}
+                        </option>
+                        <option value="bright">
+                          {tr("Звонкий тембр", "Bright pitch")}
+                        </option>
+                        <option value="deep">
+                          {tr("Низкий тембр", "Deep pitch")}
+                        </option>
+                        <option value="retro">
+                          {tr("Ретро 8-bit", "Retro 8-bit")}
+                        </option>
+                        <option value="whisper">
+                          {tr("Шёпот", "Whisper")}
+                        </option>
+                        {(node.voiceBlipUrl || matchedChar?.voiceBlipUrl) && (
+                          <option value="custom">
+                            {tr("Свой звук (.wav/.mp3)", "Custom uploaded SFX")}
+                          </option>
+                        )}
+                      </select>
+
+                      {dlg.voicePitch && dlg.voicePitch !== "none" && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            readerAudio.previewVoiceSample(
+                              dlg.voicePitch,
+                              matchedChar?.voiceBlipUrl || node.voiceBlipUrl,
+                            )
+                          }
+                          title={tr("Прослушать", "Preview sound")}
+                          className="rounded border border-[var(--koma-border)] bg-[var(--koma-surface)] p-0.5 text-[var(--koma-accent)] hover:border-[var(--koma-accent)] cursor-pointer"
+                        >
+                          <Volume2 className="h-3 w-3" />
+                        </button>
+                      )}
+                    </>
                   )}
                 </div>
               </div>
@@ -1898,7 +2166,7 @@ export function SceneInspector({
             <div>
               <label className="flex items-center gap-1.5 text-[11px] font-semibold mb-1">
                 <CloudRain className="h-3 w-3 text-[var(--koma-accent)]" />
-                {tr("Погода и частицы", "Weather & particles")}
+                {tr("Погода и атмосфера", "Weather & atmosphere")}
               </label>
               <select
                 value={(node.weatherEffect as WeatherEffect) ?? "none"}
@@ -1913,10 +2181,277 @@ export function SceneInspector({
               >
                 <option value="none">{tr("Без частиц", "None")}</option>
                 <option value="rain">{tr("Косой дождь", "Slanted rain")}</option>
+                <option value="lightning">{tr("Гроза со вспышками молнии", "Thunderstorm & lightning")}</option>
                 <option value="snow">{tr("Падающий снег", "Falling snow")}</option>
+                <option value="fog">{tr("Туман / дымка", "Drifting fog")}</option>
+                <option value="petals">{tr("Лепестки сакуры", "Falling petals")}</option>
+                <option value="sunbeams">{tr("Пыль в лучах солнца", "Dust in sunbeams")}</option>
                 <option value="sparks">{tr("Искры / светлячки", "Sparks / fireflies")}</option>
-                <option value="filmGrain">{tr("Зерно киноплёнки", "Film grain")}</option>
+                <option value="filmGrain">{tr("Зерно киноплёнки", "Cinema film grain")}</option>
               </select>
+            </div>
+          </div>
+
+          {/* Detailed Particle Customizer (visible whenever an atmosphere preset is active) */}
+          {node.weatherEffect && node.weatherEffect !== "none" && (
+            <div className="rounded-lg border border-sky-500/30 bg-[var(--koma-bg)] p-2.5 space-y-2 text-[11px]">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-sky-300">
+                  {tr("Настройки частиц и атмосферы", "Particle & atmosphere tuning")}
+                </span>
+                {node.weatherParams && (
+                  <button
+                    type="button"
+                    onClick={() => onChange({ ...node, weatherParams: undefined })}
+                    className="text-[10px] text-[var(--koma-text-muted)] hover:text-[var(--koma-text)] cursor-pointer"
+                  >
+                    {tr("Сбросить", "Reset")}
+                  </button>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 text-[10px]">
+                <label className="space-y-0.5">
+                  <div className="flex justify-between text-[var(--koma-text-muted)]">
+                    <span>{tr("Плотность", "Density")}</span>
+                    <span>{Math.round((node.weatherParams?.intensity ?? 1) * 100)}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={20}
+                    max={220}
+                    step={10}
+                    value={Math.round((node.weatherParams?.intensity ?? 1) * 100)}
+                    onChange={(e) =>
+                      onChange({
+                        ...node,
+                        weatherParams: {
+                          ...(node.weatherParams ?? {}),
+                          intensity: Number(e.target.value) / 100,
+                        },
+                      })
+                    }
+                    className="w-full accent-[var(--koma-accent)]"
+                  />
+                </label>
+
+                <label className="space-y-0.5">
+                  <div className="flex justify-between text-[var(--koma-text-muted)]">
+                    <span>{tr("Скорость", "Speed")}</span>
+                    <span>{(node.weatherParams?.speed ?? 1).toFixed(1)}x</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={25}
+                    max={250}
+                    step={15}
+                    value={Math.round((node.weatherParams?.speed ?? 1) * 100)}
+                    onChange={(e) =>
+                      onChange({
+                        ...node,
+                        weatherParams: {
+                          ...(node.weatherParams ?? {}),
+                          speed: Number(e.target.value) / 100,
+                        },
+                      })
+                    }
+                    className="w-full accent-[var(--koma-accent)]"
+                  />
+                </label>
+
+                {node.weatherEffect !== "filmGrain" && (
+                  <label className="space-y-0.5">
+                    <div className="flex justify-between text-[var(--koma-text-muted)]">
+                      <span>{tr("Ветер / наклон", "Wind")}</span>
+                      <span>{(node.weatherParams?.wind ?? 0).toFixed(1)}</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={-120}
+                      max={120}
+                      step={10}
+                      value={Math.round((node.weatherParams?.wind ?? 0) * 100)}
+                      onChange={(e) =>
+                        onChange({
+                          ...node,
+                          weatherParams: {
+                            ...(node.weatherParams ?? {}),
+                            wind: Number(e.target.value) / 100,
+                          },
+                        })
+                      }
+                      className="w-full accent-[var(--koma-accent)]"
+                    />
+                  </label>
+                )}
+
+                <label className="space-y-0.5">
+                  <div className="flex justify-between text-[var(--koma-text-muted)]">
+                    <span>{tr("Яркость", "Opacity")}</span>
+                    <span>{Math.round((node.weatherParams?.opacity ?? 0.85) * 100)}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={15}
+                    max={100}
+                    step={5}
+                    value={Math.round((node.weatherParams?.opacity ?? 0.85) * 100)}
+                    onChange={(e) =>
+                      onChange({
+                        ...node,
+                        weatherParams: {
+                          ...(node.weatherParams ?? {}),
+                          opacity: Number(e.target.value) / 100,
+                        },
+                      })
+                    }
+                    className="w-full accent-[var(--koma-accent)]"
+                  />
+                </label>
+              </div>
+
+              {node.weatherEffect !== "filmGrain" && (
+                <div className="flex items-center justify-between gap-2 pt-1 border-t border-[var(--koma-border)]/60 text-[10px]">
+                  <label className="inline-flex items-center gap-1.5 text-[var(--koma-text-muted)]">
+                    <span>{tr("Размер:", "Size:")}</span>
+                    <input
+                      type="range"
+                      min={50}
+                      max={200}
+                      step={10}
+                      value={Math.round((node.weatherParams?.scale ?? 1) * 100)}
+                      onChange={(e) =>
+                        onChange({
+                          ...node,
+                          weatherParams: {
+                            ...(node.weatherParams ?? {}),
+                            scale: Number(e.target.value) / 100,
+                          },
+                        })
+                      }
+                      className="w-20 accent-[var(--koma-accent)]"
+                    />
+                  </label>
+
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                    <span className="text-[var(--koma-text-muted)]">
+                      {tr("Оттенок:", "Tint:")}
+                    </span>
+                    <input
+                      type="color"
+                      value={node.weatherParams?.tint || "#bae0ff"}
+                      onChange={(e) =>
+                        onChange({
+                          ...node,
+                          weatherParams: {
+                            ...(node.weatherParams ?? {}),
+                            tint: e.target.value,
+                          },
+                        })
+                      }
+                      className="h-5 w-6 cursor-pointer rounded border border-[var(--koma-border)] bg-transparent p-0"
+                    />
+                  </label>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Fixed-Window Background Fit & Auto-Advance Cutscene Controls */}
+          <div className="rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)] p-2.5 space-y-2.5 text-[11px]">
+            <div>
+              <label className="block font-semibold mb-1">
+                {tr(
+                  "Посадка картинки в фиксированное окно 16:9",
+                  "Artwork fit inside fixed 16:9 window",
+                )}
+              </label>
+              <select
+                value={node.bgFit ?? "cover"}
+                onChange={(e) =>
+                  onChange({
+                    ...node,
+                    bgFit: e.target.value === "cover" ? undefined : e.target.value,
+                  })
+                }
+                className="w-full rounded-md border border-[var(--koma-border)] bg-[var(--koma-surface)] px-2 py-1 text-xs"
+              >
+                <option value="cover">
+                  {tr("Заполнить окно 16:9 без полей (Cover)", "Fill 16:9 window (Cover)")}
+                </option>
+                <option value="containBlur">
+                  {tr("Вписать целиком + размытый арт сзади (для CG)", "Fit full art + blurred backdrop (CG)")}
+                </option>
+                <option value="contain">
+                  {tr("Вписать целиком на чёрном фоне", "Letterbox on black")}
+                </option>
+              </select>
+            </div>
+
+            <div className="border-t border-[var(--koma-border)]/70 pt-2 space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold">
+                  {tr("Катсцена (автопереход без клика игрока)", "Cutscene auto-advance")}
+                </span>
+                <span className="font-mono-tech text-[10px] text-[var(--koma-accent)]">
+                  {node.autoAdvanceMs
+                    ? `${(node.autoAdvanceMs / 1000).toFixed(1)} ${tr("сек", "s")}`
+                    : tr("Выкл", "Off")}
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1">
+                {[
+                  [0, tr("По клику", "On click")],
+                  [1500, "1.5 с"],
+                  [2000, "2.0 с"],
+                  [3000, "3.0 с"],
+                  [5000, "5.0 с"],
+                ].map(([ms, lbl]) => {
+                  const active = (node.autoAdvanceMs ?? 0) === ms;
+                  return (
+                    <button
+                      key={String(ms)}
+                      type="button"
+                      onClick={() =>
+                        onChange({
+                          ...node,
+                          autoAdvanceMs: Number(ms) > 0 ? Number(ms) : undefined,
+                        })
+                      }
+                      className={`rounded border px-2 py-0.5 text-[10px] font-semibold cursor-pointer ${
+                        active
+                          ? "border-[var(--koma-accent)] bg-[var(--koma-accent)]/20 text-[var(--koma-accent)]"
+                          : "border-[var(--koma-border)] bg-[var(--koma-surface)] text-[var(--koma-text-muted)] hover:text-[var(--koma-text)]"
+                      }`}
+                    >
+                      {lbl}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {(node.autoAdvanceMs ?? 0) > 0 && (
+                <div className="flex items-center gap-2 pt-0.5 text-[10px]">
+                  <input
+                    type="range"
+                    min={500}
+                    max={12000}
+                    step={250}
+                    value={node.autoAdvanceMs ?? 2000}
+                    onChange={(e) =>
+                      onChange({
+                        ...node,
+                        autoAdvanceMs: Number(e.target.value),
+                      })
+                    }
+                    className="flex-1 accent-[var(--koma-accent)]"
+                  />
+                  <span className="font-mono-tech text-[var(--koma-text-muted)]">
+                    {((node.autoAdvanceMs ?? 2000) / 1000).toFixed(2)}s
+                  </span>
+                </div>
+              )}
             </div>
           </div>
 
@@ -1935,6 +2470,21 @@ export function SceneInspector({
               {tr("Персонажи на сцене", "Characters on stage")} (
               {currentSpriteCount}/{MAX_SPRITES_PER_SCENE})
             </span>
+
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                disabled={isSpriteCapReached}
+                onClick={spawnQuickPlaceholderSprite}
+                title={tr(
+                  "Поставить силуэт-заглушку до того, как художник нарисует спрайт",
+                  "Place a character silhouette placeholder before final art is ready",
+                )}
+                className="inline-flex items-center gap-1 rounded border border-[var(--koma-border)] bg-[var(--koma-bg)] px-2 py-1 text-[10px] font-semibold text-[var(--koma-text-muted)] hover:border-[var(--koma-accent)] hover:text-[var(--koma-text)] disabled:opacity-40 cursor-pointer"
+              >
+                <UserPlus className="h-3 w-3 text-[var(--koma-accent)]" />
+                <span>{tr("Заглушка", "Placeholder")}</span>
+              </button>
 
             {onUploadSpriteImage && (
               <label
@@ -2006,20 +2556,19 @@ export function SceneInspector({
                 />
               </label>
             )}
+            </div>
           </div>
 
-          {characters.some((c) => Object.keys(c.emotions).length > 0) && (
+          {characters.length > 0 && (
             <div className="rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)] p-2 space-y-1.5">
               <div className="text-[10px] font-semibold text-[var(--koma-text-muted)]">
                 {tr(
-                  "Добавить из картотеки персонажей:",
-                  "Add from character roster:",
+                  "Добавить из картотеки персонажей (включая заглушки):",
+                  "Add from character roster (including placeholders):",
                 )}
               </div>
               <div className="flex flex-wrap gap-1">
-                {characters
-                  .filter((c) => Object.keys(c.emotions).length > 0)
-                  .map((c) => (
+                {characters.map((c) => (
                     <button
                       key={c.id}
                       type="button"
@@ -2173,20 +2722,35 @@ export function SceneInspector({
                         <option value="idleBreathing">
                           {tr("Дыхание (живой)", "Idle breathing")}
                         </option>
+                        <option value="fadeIn">
+                          {tr("Плавное появление", "Smooth fade in")}
+                        </option>
+                        <option value="fadeOut">
+                          {tr("Плавное исчезновение", "Smooth fade out")}
+                        </option>
                         <option value="enterLeft">
-                          {tr("Выход слева", "Enter from left")}
+                          {tr("Выезд слева", "Enter from left")}
                         </option>
                         <option value="enterRight">
-                          {tr("Выход справа", "Enter from right")}
+                          {tr("Выезд справа", "Enter from right")}
+                        </option>
+                        <option value="slideUp">
+                          {tr("Выезд снизу", "Slide up")}
                         </option>
                         <option value="hop">
-                          {tr("Прыжок (эмоция)", "Hop (emotion)")}
+                          {tr("Подпрыгивание (испуг)", "Startled hop")}
+                        </option>
+                        <option value="doubleJump">
+                          {tr("Двойной прыжок (радость)", "Excited double jump")}
                         </option>
                         <option value="tremble">
-                          {tr("Дрожь (страх/гнев)", "Tremble")}
+                          {tr("Дрожь (шок / гнев)", "Tremble")}
+                        </option>
+                        <option value="nod">
+                          {tr("Кивок согласия", "Nod")}
                         </option>
                         <option value="leanIn">
-                          {tr("Шаг ближе", "Lean in")}
+                          {tr("Шаг ближе (крупный план)", "Step closer")}
                         </option>
                         <option value="none">
                           {tr("Статично", "Static")}

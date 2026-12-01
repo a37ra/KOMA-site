@@ -202,8 +202,29 @@ pub struct CharacterDef {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice_pitch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice_blip_url: Option<String>,
     #[serde(default)]
     pub emotions: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct WeatherParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub intensity: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speed: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wind: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opacity: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scale: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tint: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -561,6 +582,16 @@ pub struct SceneNode {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub weather_effect: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weather_params: Option<WeatherParams>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_advance_ms: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub typing_speed_cps: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice_blip_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bg_fit: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub strip_bg_color: Option<String>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub progressive_reveal: bool,
@@ -646,6 +677,8 @@ pub struct StoryGraph {
     pub render_mode: RenderMode,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub comic_submode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage_aspect: Option<String>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub cover_spread_offset: bool,
     #[serde(default, skip_serializing_if = "is_false")]

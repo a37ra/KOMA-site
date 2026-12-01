@@ -15,8 +15,9 @@ import {
   ExternalLink,
   FastForward,
   GitBranch,
-  Heart,
   History,
+  Images,
+  Lock,
   Maximize2,
   MessageSquare,
   QrCode,
@@ -83,6 +84,15 @@ import {
   recordMatureConfirmation,
 } from "@/components/SafetyAndSupportModals";
 import { ReaderViewport } from "@/components/reader/ReaderViewport";
+import { pickBestUrl } from "@/components/TiledArtwork";
+import { UserAvatar } from "@/components/UserAvatar";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/Dialog";
 import {
   BacklogModal,
   BranchMapModal,
@@ -164,6 +174,8 @@ export function ReaderPage() {
   const [backlogOpen, setBacklogOpen] = useState(false);
   const [branchMapOpen, setBranchMapOpen] = useState(false);
   const [savesOpen, setSavesOpen] = useState(false);
+  const [cgGalleryOpen, setCgGalleryOpen] = useState(false);
+  const [zoomedCgUrl, setZoomedCgUrl] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
   const [ageGateOpen, setAgeGateOpen] = useState(false);
@@ -929,6 +941,14 @@ export function ReaderPage() {
                   >
                     <Save className="h-4 w-4" />
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => setCgGalleryOpen(true)}
+                    title={isEn ? "Unlocked CG Gallery" : "Галерея открытых иллюстраций (CG)"}
+                    className="hidden sm:inline-flex h-8 w-8 items-center justify-center rounded-lg text-white/75 hover:bg-white/10 hover:text-white cursor-pointer"
+                  >
+                    <Images className="h-4 w-4" />
+                  </button>
                 </>
               )}
 
@@ -1246,17 +1266,11 @@ export function ReaderPage() {
                 {/* 2. Author Direct Support Plate (Boosty / Tribute / DonationAlerts / Kaspi / Ko-fi / Telegram) */}
                 <div className="rounded-xl border border-[var(--koma-border-strong)] bg-[var(--koma-surface)] p-4 sm:p-5 flex flex-col gap-3.5 sm:flex-row sm:items-center sm:justify-between">
                   <div className="flex items-center gap-3 min-w-0">
-                    {detail.authorAvatarUrl ? (
-                      <img
-                        src={detail.authorAvatarUrl}
-                        alt={detail.project.authorName}
-                        className="h-11 w-11 shrink-0 rounded-lg border border-[var(--koma-border)] object-cover"
-                      />
-                    ) : (
-                      <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)] text-[var(--koma-accent)]">
-                        <Heart className="h-4 w-4" />
-                      </div>
-                    )}
+                    <UserAvatar
+                      src={detail.authorAvatarUrl}
+                      name={detail.project.authorName}
+                      className="h-11 w-11 shrink-0 rounded-lg border border-[var(--koma-border)]"
+                    />
                     <div className="min-w-0">
                       <Link
                         to={`/profile/${detail.project.authorUsername}`}
@@ -1464,9 +1478,14 @@ export function ReaderPage() {
                               <div className="flex flex-wrap items-center gap-2">
                                 <Link
                                   to={`/profile/${c.username}`}
-                                  className="font-bold hover:text-[var(--koma-accent)]"
+                                  className="inline-flex items-center gap-1.5 font-bold hover:text-[var(--koma-accent)]"
                                 >
-                                  {c.displayName}{" "}
+                                  <UserAvatar
+                                    src={c.avatarUrl}
+                                    name={c.displayName}
+                                    className="h-5 w-5 rounded-full shrink-0"
+                                  />
+                                  <span>{c.displayName}</span>
                                   <span className="font-normal text-[var(--koma-text-muted)]">
                                     @{c.username}
                                   </span>
@@ -1547,6 +1566,118 @@ export function ReaderPage() {
         onLoadSlot={handleLoadSlot}
         onDeleteSlot={handleDeleteSlot}
       />
+
+      <Dialog
+        open={cgGalleryOpen}
+        onOpenChange={(v) => {
+          setCgGalleryOpen(v);
+          if (!v) setZoomedCgUrl(null);
+        }}
+      >
+        <DialogContent className="max-w-3xl">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Images className="h-4 w-4 text-[var(--koma-accent)]" />
+              {isEn ? "Unlocked CG & Scene Gallery" : "Галерея открытых иллюстраций (CG)"}
+            </DialogTitle>
+            <DialogDescription>
+              {isEn
+                ? "Illustrations unlock automatically as you visit scenes and secret routes."
+                : "Иллюстрации и фоны открываются по мере прохождения сцен и скрытых веток."}
+            </DialogDescription>
+          </DialogHeader>
+
+          {zoomedCgUrl ? (
+            <div className="space-y-3">
+              <div className="overflow-hidden rounded-xl border border-white/20 bg-black">
+                <img
+                  src={zoomedCgUrl}
+                  alt="CG"
+                  className="max-h-[68dvh] w-full object-contain"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => setZoomedCgUrl(null)}
+                className="rounded-lg border border-[var(--koma-border-strong)] bg-[var(--koma-surface)] px-3 py-1.5 text-xs font-semibold cursor-pointer"
+              >
+                ← {isEn ? "Back to gallery" : "Назад к сетке"}
+              </button>
+            </div>
+          ) : (
+            (() => {
+              const visitedSet = new Set([
+                ...(snapshot?.visitedNodes ?? []),
+                ...Array.from(allPreviouslyVisitedRef.current),
+              ]);
+              const seenUrls = new Set<string>();
+              const items: Array<{
+                id: string;
+                title: string;
+                url: string;
+                unlocked: boolean;
+              }> = [];
+              for (const n of chapter?.storyGraph.nodes ?? []) {
+                const art = n.layers.find((l) => l.content.type === "tiledImage");
+                if (!art || art.content.type !== "tiledImage") continue;
+                const tile = art.content.tiles[0];
+                if (!tile) continue;
+                const url = pickBestUrl(tile, 1600);
+                if (!url || seenUrls.has(url)) continue;
+                seenUrls.add(url);
+                items.push({
+                  id: n.id,
+                  title: n.title,
+                  url,
+                  unlocked: visitedSet.has(n.id),
+                });
+              }
+
+              if (items.length === 0) {
+                return (
+                  <p className="py-8 text-center text-xs text-[var(--koma-text-muted)]">
+                    {isEn ? "No CG illustrations in this chapter yet." : "В этой главе пока нет иллюстраций."}
+                  </p>
+                );
+              }
+
+              return (
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 max-h-[65dvh] overflow-y-auto pr-1">
+                  {items.map((cg) =>
+                    cg.unlocked ? (
+                      <button
+                        key={cg.id}
+                        type="button"
+                        onClick={() => setZoomedCgUrl(cg.url)}
+                        className="group overflow-hidden rounded-xl border border-[var(--koma-border-strong)] bg-[#090d16] text-left hover:border-[var(--koma-accent)] cursor-pointer"
+                      >
+                        <div className="aspect-video w-full overflow-hidden bg-black">
+                          <img
+                            src={cg.url}
+                            alt={cg.title}
+                            className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                          />
+                        </div>
+                        <div className="truncate px-2.5 py-1.5 text-[11px] font-semibold">
+                          {cg.title}
+                        </div>
+                      </button>
+                    ) : (
+                      <div
+                        key={cg.id}
+                        className="flex aspect-video flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-[var(--koma-border)] bg-[var(--koma-bg)] p-3 text-center text-[11px] text-[var(--koma-text-muted)]"
+                      >
+                        <Lock className="h-4 w-4 opacity-55" />
+                        <span>{isEn ? "Locked CG" : "Ещё не открыто"}</span>
+                      </div>
+                    ),
+                  )}
+                </div>
+              );
+            })()
+          )}
+        </DialogContent>
+      </Dialog>
 
       <ReaderSettingsModal
         open={settingsOpen}

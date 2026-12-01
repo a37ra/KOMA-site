@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   FileText,
   Palette,
@@ -8,13 +8,19 @@ import {
   Upload,
   UserPlus,
   Users,
+  Volume2,
 } from "lucide-react";
+import { uploadAudioAsset } from "@/lib/api";
+import { readerAudio } from "@/lib/readerAudio";
 import {
   DEFAULT_BUBBLE_STYLE,
   DEFAULT_DIALOGUE_THEME,
+  findCharacterDef,
   formatEmotionLabel,
+  getBaseSpritePose,
   MAX_SPRITES_PER_SCENE,
   pickContrastingInk,
+  resolveSpriteVisualUrl,
   STANDARD_EMOTIONS,
   StyledNovelDialogueBox,
   StyledSpeechBubbleContent,
@@ -37,6 +43,7 @@ import type {
   DialogueBoxTheme,
   DialogueStyle,
   Layer,
+  SceneNode,
 } from "@/types/koma";
 
 const SPEAKER_SWATCHES = [
@@ -729,16 +736,24 @@ export function BatchDialogueImportModal({
   open,
   onOpenChange,
   defaultStyle,
+  characters = [],
+  previewNode,
+  dialogueTheme,
   onImportLayers,
 }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
   defaultStyle: DialogueStyle;
+  characters?: CharacterDef[];
+  previewNode?: SceneNode | null;
+  dialogueTheme?: DialogueBoxTheme;
   onImportLayers: (newLayers: Layer[], replaceExisting: boolean) => void;
 }) {
-  const { tr } = useStudioLocale();
+  const { tr, locale } = useStudioLocale();
   const [scriptText, setScriptText] = useState("");
   const [replaceExisting, setReplaceExisting] = useState(true);
+  const [activeLineIdx, setActiveLineIdx] = useState(0);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const parsedLines = useMemo(() => {
     return scriptText
@@ -764,96 +779,310 @@ export function BatchDialogueImportModal({
       });
   }, [scriptText]);
 
+  const wordCount = useMemo(() => {
+    return parsedLines.reduce(
+      (acc, l) => acc + l.text.split(/\s+/).filter(Boolean).length,
+      0,
+    );
+  }, [parsedLines]);
+
+  const longLinesCount = useMemo(
+    () => parsedLines.filter((l) => l.text.length > 185).length,
+    [parsedLines],
+  );
+
+  const previewItem =
+    parsedLines[Math.min(activeLineIdx, Math.max(0, parsedLines.length - 1))] ??
+    parsedLines[parsedLines.length - 1];
+
+  const previewBgUrl = useMemo(() => {
+    if (!previewNode) return undefined;
+    const art = previewNode.layers.find((l) => l.content.type === "tiledImage");
+    if (art?.content.type !== "tiledImage") return undefined;
+    return art.content.tiles[0]?.variants[0]?.url;
+  }, [previewNode]);
+
+  const insertSpeakerTag = (name: string, emo?: string) => {
+    const tag = emo ? `${name} [${emo}]: ` : `${name}: `;
+    const el = textareaRef.current;
+    if (!el) {
+      setScriptText((prev) => (prev ? `${prev}\n${tag}` : tag));
+      return;
+    }
+    const start = el.selectionStart ?? scriptText.length;
+    const prefix =
+      start > 0 && scriptText[start - 1] !== "\n" ? "\n" : "";
+    const next =
+      scriptText.slice(0, start) + prefix + tag + scriptText.slice(start);
+    setScriptText(next);
+    requestAnimationFrame(() => {
+      el.focus();
+      const pos = start + prefix.length + tag.length;
+      el.setSelectionRange(pos, pos);
+    });
+  };
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-lg">
+      <DialogContent className="max-w-4xl">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <FileText className="h-4 w-4 text-[var(--koma-accent)]" />
-            {tr("Быстрый ввод диалога списком", "Batch Script Import")}
+            {tr(
+              "Гибридный редактор сценария + живой предпросмотр",
+              "Hybrid Script Editor & Live Stage Preview",
+            )}
           </DialogTitle>
           <DialogDescription>
             {tr(
-              "Каждая строка станет отдельной репликой. Формат: Имя: реплика или Имя [Улыбка]: реплика. Строки без двоеточия станут авторским нарративом.",
-              "Each line becomes a dialogue step. Format: Name: line or Name [Smile]: line. Lines without a colon become narration.",
+              "Печатайте диалоги сплошным текстом: Имя: реплика или Имя [Эмоция]: реплика. Справа сразу видно персонажей и помещается ли текст в окно новеллы.",
+              "Write script freely: Name: line or Name [Emotion]: line. Live stage preview on the right shows character poses and textbox fit.",
             )}
           </DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-3 text-xs">
-          <textarea
-            rows={8}
-            value={scriptText}
-            onChange={(e) => setScriptText(e.target.value)}
-            placeholder={tr(
-              "Сиори [Улыбка]: Посмотри на воду у старой опоры.\nСмотритель: Там отражаются ночные созвездия...\nВетер тихо качнул провода над куполом.",
-              "Shiori [Улыбка]: Look at the water near the old pillar.\nKeeper: Night constellations are reflected there...\nA quiet wind swayed the cables overhead.",
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 text-xs">
+          <div className="lg:col-span-7 space-y-2.5">
+            {characters.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1 rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)] p-2">
+                <span className="text-[10px] font-semibold text-[var(--koma-text-muted)] mr-1">
+                  {tr("Быстрая вставка (@):", "Quick insert (@):")}
+                </span>
+                {characters.map((ch) => (
+                  <div key={ch.id} className="inline-flex items-center gap-0.5">
+                    <button
+                      type="button"
+                      onClick={() => insertSpeakerTag(ch.name)}
+                      className="rounded border border-[var(--koma-border-strong)] bg-[var(--koma-surface)] px-2 py-0.5 text-[10px] font-bold hover:border-[var(--koma-accent)] cursor-pointer"
+                    >
+                      @{ch.name}
+                    </button>
+                    {Object.keys(ch.emotions ?? {})
+                      .slice(0, 3)
+                      .map((emo) => (
+                        <button
+                          key={emo}
+                          type="button"
+                          onClick={() => insertSpeakerTag(ch.name, emo)}
+                          className="rounded bg-[var(--koma-surface)] px-1.5 py-0.5 text-[9px] text-[var(--koma-accent)] hover:bg-[var(--koma-accent)]/15 cursor-pointer"
+                        >
+                          [{formatEmotionLabel(emo, locale)}]
+                        </button>
+                      ))}
+                  </div>
+                ))}
+              </div>
             )}
-            className="w-full rounded-lg border border-[var(--koma-border-strong)] bg-[var(--koma-bg)] p-3 font-sans text-xs leading-relaxed focus:border-[var(--koma-accent)] focus:outline-none"
-          />
 
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <label className="inline-flex items-center gap-2 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={replaceExisting}
-                onChange={(e) => setReplaceExisting(e.target.checked)}
-                className="h-3.5 w-3.5 accent-[var(--koma-accent)]"
-              />
-              <span>
-                {tr(
-                  "Заменить текущие реплики этой сцены",
-                  "Replace existing lines in this scene",
-                )}
+            <textarea
+              ref={textareaRef}
+              rows={10}
+              spellCheck
+              value={scriptText}
+              onChange={(e) => {
+                setScriptText(e.target.value);
+                const upto = e.target.value.slice(0, e.target.selectionStart ?? 0);
+                const nonEmptyBefore = upto
+                  .split(/\r?\n/)
+                  .map((x) => x.trim())
+                  .filter(Boolean).length;
+                setActiveLineIdx(Math.max(0, nonEmptyBefore - 1));
+              }}
+              onClick={(e) => {
+                const target = e.currentTarget;
+                const upto = target.value.slice(0, target.selectionStart ?? 0);
+                const nonEmptyBefore = upto
+                  .split(/\r?\n/)
+                  .map((x) => x.trim())
+                  .filter(Boolean).length;
+                setActiveLineIdx(Math.max(0, nonEmptyBefore - 1));
+              }}
+              placeholder={tr(
+                "Сиори [Улыбка]: Посмотри на воду у старой опоры.\nСмотритель: Там отражаются ночные созвездия...\nВетер тихо качнул провода над куполом.",
+                "Shiori [Улыбка]: Look at the water near the old pillar.\nKeeper: Night constellations are reflected there...\nA quiet wind swayed the cables overhead.",
+              )}
+              className="w-full rounded-lg border border-[var(--koma-border-strong)] bg-[var(--koma-bg)] p-3 font-sans text-xs leading-relaxed focus:border-[var(--koma-accent)] focus:outline-none"
+            />
+
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+              <label className="inline-flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={replaceExisting}
+                  onChange={(e) => setReplaceExisting(e.target.checked)}
+                  className="h-3.5 w-3.5 accent-[var(--koma-accent)]"
+                />
+                <span>
+                  {tr(
+                    "Заменить текущие реплики этой сцены",
+                    "Replace existing lines in this scene",
+                  )}
+                </span>
+              </label>
+
+              <span className="font-mono-tech text-[10px] text-[var(--koma-accent-soft)]">
+                {tr("Реплик:", "Lines:")} {parsedLines.length} ·{" "}
+                {tr("Слов:", "Words:")} {wordCount} (~
+                {Math.max(1, Math.round((wordCount / 180) * 60))}s)
               </span>
-            </label>
+            </div>
 
-            <span className="font-mono-tech text-[11px] text-[var(--koma-accent-soft)]">
-              {tr("Распознано реплик:", "Parsed lines:")} {parsedLines.length}
-            </span>
+            {longLinesCount > 0 && (
+              <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-200">
+                {tr(
+                  `Внимание: ${longLinesCount} репл. длиннее 3–4 строк (>185 симв.) — лучше разбить на отдельные строки.`,
+                  `Note: ${longLinesCount} line(s) exceed 3–4 textbox rows (>185 chars) — consider splitting.`,
+                )}
+              </div>
+            )}
           </div>
 
-          <div className="flex justify-end gap-2 pt-1">
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => onOpenChange(false)}
-            >
-              {tr("Отмена", "Cancel")}
-            </Button>
-            <Button
-              size="sm"
-              variant="plate"
-              disabled={parsedLines.length === 0}
-              onClick={() => {
-                const built: Layer[] = parsedLines.map((item, i) => ({
-                  id: `dlg-${Date.now().toString(36)}-${i}`,
-                  zIndex: 2 + i,
-                  content: {
-                    type: "dialogue",
-                    speaker: item.speaker,
-                    speakerEmotion: item.emotion,
-                    text: item.text,
-                    style: item.speaker
-                      ? defaultStyle
-                      : defaultStyle === "novelBox"
-                        ? "novelBox"
-                        : "narrationBox",
-                    anchorX: 0.5,
-                    anchorY:
-                      defaultStyle === "novelBox"
-                        ? 0.84
-                        : Math.min(0.85, 0.22 + (i % 3) * 0.24),
-                    typingSpeedCps: 48,
-                  },
-                }));
-                onImportLayers(built, replaceExisting);
-                setScriptText("");
-                onOpenChange(false);
-              }}
-            >
-              {tr("Нарезать на реплики", "Import Lines")} ({parsedLines.length})
-            </Button>
+          {/* Live 16:9 Side-by-Side Stage & Textbox Fit Preview */}
+          <div className="lg:col-span-5 flex flex-col justify-between gap-3">
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-[10px] font-mono-tech uppercase tracking-wider text-[var(--koma-text-muted)]">
+                <span>{tr("Живой предпросмотр окна 16:9", "Live 16:9 stage preview")}</span>
+                {parsedLines.length > 0 && (
+                  <span>
+                    #{Math.min(activeLineIdx + 1, parsedLines.length)} /{" "}
+                    {parsedLines.length}
+                  </span>
+                )}
+              </div>
+
+              <div className="relative aspect-video w-full overflow-hidden rounded-xl border border-white/20 bg-[#080c14] shadow-xl">
+                {previewBgUrl ? (
+                  <img
+                    src={previewBgUrl}
+                    alt=""
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  <div className="h-full w-full bg-gradient-to-br from-[#131d2f] via-[#090e18] to-[#1a1126]" />
+                )}
+
+                {(previewNode?.sprites ?? []).map((sp, idx) => {
+                  const pose = getBaseSpritePose(sp);
+                  const activeLower = previewItem?.speaker?.trim().toLowerCase();
+                  const isSpk =
+                    Boolean(activeLower) &&
+                    sp.characterName.trim().toLowerCase() === activeLower;
+                  const src = resolveSpriteVisualUrl(
+                    sp,
+                    characters,
+                    activeLower,
+                    previewItem?.emotion,
+                  );
+                  return (
+                    <img
+                      key={sp.id}
+                      src={src}
+                      alt={sp.characterName}
+                      style={{
+                        left: `${(pose.x * 100).toFixed(1)}%`,
+                        bottom: `${((1 - pose.y) * 100).toFixed(1)}%`,
+                        zIndex: 10 + idx,
+                        transform: `translateX(-50%) scale(${pose.scale})`,
+                        transformOrigin: "bottom center",
+                      }}
+                      className={`pointer-events-none absolute h-[84%] w-auto max-w-none object-contain object-bottom ${
+                        activeLower && !isSpk ? "brightness-[0.65]" : ""
+                      }`}
+                    />
+                  );
+                })}
+
+                <StyledNovelDialogueBox
+                  compactPreview
+                  speaker={previewItem?.speaker}
+                  text={
+                    previewItem?.text ||
+                    tr(
+                      "Начните печатать реплику слева — здесь сразу отобразится окно диалога...",
+                      "Start typing on the left to preview how the line fits...",
+                    )
+                  }
+                  theme={dialogueTheme ?? DEFAULT_DIALOGUE_THEME}
+                  speakerColorOverride={
+                    findCharacterDef(characters, undefined, previewItem?.speaker)
+                      ?.color
+                  }
+                />
+              </div>
+
+              {parsedLines.length > 1 && (
+                <div className="flex flex-wrap gap-1 pt-1 max-h-24 overflow-y-auto">
+                  {parsedLines.map((pl, idx) => (
+                    <button
+                      key={idx}
+                      type="button"
+                      onClick={() => setActiveLineIdx(idx)}
+                      className={`rounded border px-2 py-0.5 text-[10px] truncate max-w-[150px] cursor-pointer ${
+                        idx === activeLineIdx
+                          ? "border-[var(--koma-accent)] bg-[var(--koma-accent)]/20 text-[var(--koma-accent)]"
+                          : "border-[var(--koma-border)] bg-[var(--koma-bg)] text-[var(--koma-text-muted)]"
+                      }`}
+                    >
+                      {idx + 1}. {pl.speaker ? `${pl.speaker}: ` : ""}
+                      {pl.text.slice(0, 18)}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-[var(--koma-border)]">
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => onOpenChange(false)}
+              >
+                {tr("Отмена", "Cancel")}
+              </Button>
+              <Button
+                size="sm"
+                variant="plate"
+                disabled={parsedLines.length === 0}
+                onClick={() => {
+                  const built: Layer[] = parsedLines.map((item, i) => {
+                    const cDef = findCharacterDef(
+                      characters,
+                      undefined,
+                      item.speaker,
+                    );
+                    return {
+                      id: `dlg-${Date.now().toString(36)}-${i}`,
+                      zIndex: 2 + i,
+                      content: {
+                        type: "dialogue",
+                        speaker: item.speaker,
+                        speakerEmotion: item.emotion,
+                        text: item.text,
+                        style: item.speaker
+                          ? defaultStyle
+                          : defaultStyle === "novelBox"
+                            ? "novelBox"
+                            : "narrationBox",
+                        anchorX: 0.5,
+                        anchorY:
+                          defaultStyle === "novelBox"
+                            ? 0.84
+                            : Math.min(0.85, 0.22 + (i % 3) * 0.24),
+                        typingSpeedCps: previewNode?.typingSpeedCps ?? 48,
+                        voicePitch:
+                          cDef?.voicePitch ||
+                          (cDef?.voiceBlipUrl ? "custom" : undefined),
+                      },
+                    };
+                  });
+                  onImportLayers(built, replaceExisting);
+                  setScriptText("");
+                  onOpenChange(false);
+                }}
+              >
+                {tr("Нарезать на реплики", "Import Lines")} ({parsedLines.length})
+              </Button>
+            </div>
           </div>
         </div>
       </DialogContent>
@@ -959,7 +1188,7 @@ export function CharacterRosterSidebarSection({
                   </div>
                 </button>
 
-                {onSpawnCharacterIntoScene && firstThumb && (
+                {onSpawnCharacterIntoScene && (
                   <button
                     type="button"
                     disabled={spriteLimitReached}
@@ -967,11 +1196,15 @@ export function CharacterRosterSidebarSection({
                     title={
                       spriteLimitReached
                         ? tr("Лимит 20 спрайтов на сцену", "Max 20 sprites per scene")
-                        : tr("Поставить персонажа на текущую сцену", "Add character to scene")
+                        : firstThumb
+                          ? tr("Поставить персонажа на текущую сцену", "Add character to scene")
+                          : tr("Поставить силуэт-заглушку персонажа на сцену", "Place silhouette placeholder on stage")
                     }
                     className="rounded border border-[var(--koma-border-strong)] bg-[var(--koma-surface)] px-2 py-1 text-[10px] font-bold text-[var(--koma-accent)] hover:border-[var(--koma-accent)] disabled:opacity-40 cursor-pointer"
                   >
-                    {tr("+ В сцену", "+ Stage")}
+                    {firstThumb
+                      ? tr("+ В сцену", "+ Stage")
+                      : tr("+ Заглушка", "+ Stub")}
                   </button>
                 )}
 
@@ -1016,6 +1249,84 @@ export function CharacterRosterSidebarSection({
                         title={tr("Выбрать любой свой оттенок плашки", "Pick custom color")}
                         className="h-5 w-6 cursor-pointer bg-transparent"
                       />
+                    </div>
+                  </div>
+
+                  {/* Character Default Typewriter Voice & Custom SFX */}
+                  <div className="flex flex-wrap items-center justify-between gap-1.5 rounded border border-[var(--koma-border)] bg-[var(--koma-surface)] px-2 py-1.5 text-[10px]">
+                    <span className="text-[var(--koma-text-muted)]">
+                      {tr("Голос / машинка:", "Voice blip:")}
+                    </span>
+                    <div className="flex items-center gap-1">
+                      <select
+                        value={ch.voicePitch ?? "none"}
+                        onChange={(e) => {
+                          const v =
+                            e.target.value === "none"
+                              ? undefined
+                              : e.target.value;
+                          patchChar({ voicePitch: v });
+                          if (v) {
+                            readerAudio.previewVoiceSample(v, ch.voiceBlipUrl);
+                          }
+                        }}
+                        className="rounded border border-[var(--koma-border)] bg-[var(--koma-bg)] px-1 py-0.5 text-[10px]"
+                      >
+                        <option value="none">{tr("По умолчанию", "Default")}</option>
+                        <option value="typewriter">{tr("Машинка", "Typewriter")}</option>
+                        <option value="soft">{tr("Мягкий", "Soft")}</option>
+                        <option value="bright">{tr("Звонкий", "Bright")}</option>
+                        <option value="deep">{tr("Низкий", "Deep")}</option>
+                        <option value="retro">{tr("Ретро", "Retro")}</option>
+                        <option value="whisper">{tr("Шёпот", "Whisper")}</option>
+                        {ch.voiceBlipUrl && (
+                          <option value="custom">{tr("Свой файл", "Custom SFX")}</option>
+                        )}
+                      </select>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          readerAudio.previewVoiceSample(
+                            ch.voicePitch || "typewriter",
+                            ch.voiceBlipUrl,
+                          )
+                        }
+                        title={tr("Прослушать тембр персонажа", "Audition character voice")}
+                        className="rounded border border-[var(--koma-border)] bg-[var(--koma-bg)] p-1 text-[var(--koma-accent)] cursor-pointer"
+                      >
+                        <Volume2 className="h-2.5 w-2.5" />
+                      </button>
+
+                      <label
+                        title={tr("Загрузить свой звук печати для этого героя", "Upload custom voice blip (.wav/.mp3)")}
+                        className="cursor-pointer rounded border border-[var(--koma-border)] bg-[var(--koma-bg)] px-1.5 py-0.5 font-semibold text-[var(--koma-accent)] hover:border-[var(--koma-accent)]"
+                      >
+                        <Upload className="inline h-2.5 w-2.5" />
+                        <input
+                          type="file"
+                          accept="audio/wav,audio/mpeg,audio/ogg,.wav,.mp3,.ogg"
+                          onChange={async (e) => {
+                            const f = e.target.files?.[0];
+                            e.target.value = "";
+                            if (!f) return;
+                            try {
+                              const res = await uploadAudioAsset(f);
+                              if (res.audioUrl) {
+                                readerAudio.preloadCustomBlip(res.audioUrl);
+                                patchChar({
+                                  voiceBlipUrl: res.audioUrl,
+                                  voicePitch: "custom",
+                                });
+                                readerAudio.previewVoiceSample("custom", res.audioUrl);
+                              }
+                            } catch {
+                              // ignore
+                            }
+                          }}
+                          className="hidden"
+                        />
+                      </label>
                     </div>
                   </div>
 

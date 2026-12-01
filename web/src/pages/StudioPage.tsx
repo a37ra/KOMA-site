@@ -16,6 +16,7 @@ import {
 import {
   AlertCircle,
   AlertTriangle,
+  Archive,
   ArrowDown,
   ArrowLeft,
   ArrowRight,
@@ -112,6 +113,10 @@ import {
   MediaLibraryModal,
 } from "@/components/studio/StudioMediaAndBulkModal";
 import { StudioPlaytestModal } from "@/components/studio/StudioPlaytestModal";
+import {
+  VNProductionModal,
+  type LocalGraphSnapshot,
+} from "@/components/studio/VNProductionModal";
 import { CoverThumbnail, pickBestUrl } from "@/components/TiledArtwork";
 import { VirtualizedTileStrip } from "@/components/reader/VirtualizedTileStrip";
 import { AuthModal } from "@/components/AuthModal";
@@ -155,6 +160,8 @@ const HUMAN_DIAGNOSTICS_RU: Record<string, string> = {
   MISSING_ENTRY_NODE: "Не выбрана стартовая сцена главы.",
   UNDECLARED_VARIABLE: "В условии используется несуществующая переменная.",
   VARIABLE_TYPE_MISMATCH: "Несовпадение типа переменной в условии или действии.",
+  UNUSED_VARIABLE:
+    "Переменная задана в памяти, но нигде не проверяется в условиях.",
 };
 
 const HUMAN_DIAGNOSTICS_EN: Record<string, string> = {
@@ -168,6 +175,8 @@ const HUMAN_DIAGNOSTICS_EN: Record<string, string> = {
   MISSING_ENTRY_NODE: "Chapter entry scene is missing.",
   UNDECLARED_VARIABLE: "Condition references an undeclared variable.",
   VARIABLE_TYPE_MISMATCH: "Variable type mismatch in condition or action.",
+  UNUSED_VARIABLE:
+    "Variable is declared/modified, but never checked in any condition.",
 };
 
 function formatEdgeLabel(edge: StoryEdge, locale: "ru" | "en"): string {
@@ -374,6 +383,12 @@ function StudioWorkspace() {
   );
   const [bulkOpen, setBulkOpen] = useState(false);
   const [mediaLibOpen, setMediaLibOpen] = useState(false);
+  const [prodModalOpen, setProdModalOpen] = useState(false);
+  const [localSnapshots, setLocalSnapshots] = useState<LocalGraphSnapshot[]>([]);
+  const [offlineRecoveryDraft, setOfflineRecoveryDraft] = useState<{
+    savedAt: string;
+    graph: StoryGraph;
+  } | null>(null);
   const [pendingFormatSwitch, setPendingFormatSwitch] =
     useState<RenderMode | null>(null);
   const [dropActive, setDropActive] = useState(false);
@@ -477,14 +492,86 @@ function StudioWorkspace() {
         );
         if (seq === saveSeqRef.current) {
           setAutosaveLabel(tr("Черновик сохранён", "Draft saved"));
+          try {
+            localStorage.setItem(
+              `koma_studio_synced_${detail.project.slug}_${chapter.slug}`,
+              JSON.stringify(graphToSave),
+            );
+          } catch {
+            // ignore quota
+          }
         }
       } catch {
         if (seq === saveSeqRef.current) {
-          setAutosaveLabel(tr("Ошибка автосейва", "Autosave failed"));
+          setAutosaveLabel(
+            tr(
+              "Офлайн: сохранено локально в браузере",
+              "Offline: cached locally in browser",
+            ),
+          );
         }
       }
     },
     [detail, chapter, tr],
+  );
+
+  // Ironclad Local Browser Cache: persists every edit in localStorage within 250ms against tab crash / offline drop
+  useEffect(() => {
+    if (!hydratedOnceRef.current || !canManage || !detail || !chapter) return;
+    const tid = window.setTimeout(() => {
+      try {
+        localStorage.setItem(
+          `koma_studio_draft_${detail.project.slug}_${chapter.slug}`,
+          JSON.stringify({
+            savedAt: new Date().toISOString(),
+            graph: latestGraphRef.current,
+          }),
+        );
+      } catch {
+        // ignore storage quota
+      }
+    }, 250);
+    return () => window.clearTimeout(tid);
+  }, [currentGraph, canManage, detail, chapter]);
+
+  const countGraphWords = useCallback((g: StoryGraph) => {
+    let w = 0;
+    for (const n of g.nodes) {
+      for (const l of n.layers) {
+        if (l.content.type === "dialogue") {
+          w += l.content.text.trim().split(/\s+/).filter(Boolean).length;
+        }
+      }
+    }
+    return w;
+  }, []);
+
+  const createLocalSnapshot = useCallback(
+    (label: string, graphOverride?: StoryGraph) => {
+      if (!detail || !chapter) return;
+      const g = structuredClone(graphOverride ?? latestGraphRef.current);
+      const item: LocalGraphSnapshot = {
+        id: `snap-${Date.now().toString(36)}`,
+        label,
+        createdAt: new Date().toISOString(),
+        nodeCount: g.nodes.length,
+        wordCount: countGraphWords(g),
+        graph: g,
+      };
+      setLocalSnapshots((prev) => {
+        const next = [item, ...prev].slice(0, 12);
+        try {
+          localStorage.setItem(
+            `koma_studio_snaps_${detail.project.slug}_${chapter.slug}`,
+            JSON.stringify(next),
+          );
+        } catch {
+          // ignore quota
+        }
+        return next;
+      });
+    },
+    [detail, chapter, countGraphWords],
   );
 
   const scheduleAutosave = useCallback(() => {
@@ -670,6 +757,43 @@ function StudioWorkspace() {
           ? tr("Черновик загружен", "Draft loaded")
           : tr("Сохранено", "Saved"),
       );
+      if (slug) {
+        try {
+          const rawSnaps = localStorage.getItem(
+            `koma_studio_snaps_${slug}_${ch.slug}`,
+          );
+          setLocalSnapshots(rawSnaps ? JSON.parse(rawSnaps) : []);
+
+          const rawOffline = localStorage.getItem(
+            `koma_studio_draft_${slug}_${ch.slug}`,
+          );
+          const rawSynced = localStorage.getItem(
+            `koma_studio_synced_${slug}_${ch.slug}`,
+          );
+          if (rawOffline) {
+            const parsed = JSON.parse(rawOffline) as {
+              savedAt: string;
+              graph: StoryGraph;
+            };
+            const serverStr = JSON.stringify(g);
+            const offlineStr = JSON.stringify(parsed.graph);
+            if (
+              offlineStr !== serverStr &&
+              offlineStr !== rawSynced &&
+              Array.isArray(parsed.graph?.nodes) &&
+              parsed.graph.nodes.length > 0
+            ) {
+              setOfflineRecoveryDraft(parsed);
+            } else {
+              setOfflineRecoveryDraft(null);
+            }
+          } else {
+            setOfflineRecoveryDraft(null);
+          }
+        } catch {
+          setOfflineRecoveryDraft(null);
+        }
+      }
       window.setTimeout(() => {
         hydratedOnceRef.current = true;
         if (g.renderMode === "visualNovel" || g.renderMode === "hybridComic") {
@@ -1205,6 +1329,11 @@ function StudioWorkspace() {
       const defaultStyle =
         renderMode === "hybridComic" ? "speechBubble" : "novelBox";
 
+      const lastVoicePitch =
+        lastDlg?.content.type === "dialogue"
+          ? lastDlg.content.voicePitch
+          : undefined;
+
       const freshDialogueLayer: Layer = {
         id: `dlg-${Math.random().toString(36).slice(2, 6)}`,
         zIndex: clonedBgLayers.length + 1,
@@ -1218,7 +1347,8 @@ function StudioWorkspace() {
           style: defaultStyle,
           anchorX: 0.5,
           anchorY: defaultStyle === "speechBubble" ? 0.25 : 0.84,
-          typingSpeedCps: 46,
+          typingSpeedCps: srcNode.typingSpeedCps ?? 48,
+          voicePitch: lastVoicePitch,
         },
       };
 
@@ -1237,6 +1367,12 @@ function StudioWorkspace() {
         group: srcNode.group,
         dimensions: srcNode.dimensions,
         weatherEffect: srcNode.weatherEffect,
+        weatherParams: srcNode.weatherParams
+          ? structuredClone(srcNode.weatherParams)
+          : undefined,
+        typingSpeedCps: srcNode.typingSpeedCps,
+        voiceBlipUrl: srcNode.voiceBlipUrl,
+        bgFit: srcNode.bgFit,
         stripBgColor: srcNode.stripBgColor,
         sprites: clonedSprites,
         editorPos: pos,
@@ -2678,9 +2814,10 @@ function StudioWorkspace() {
                       );
                       return;
                     }
-                    const firstEmo = Object.keys(charDef.emotions)[0];
-                    const imgUrl = firstEmo ? charDef.emotions[firstEmo] : "";
-                    if (!imgUrl) return;
+                    const firstEmo =
+                      Object.keys(charDef.emotions)[0] || "Нейтральный";
+                    const imgUrl =
+                      charDef.emotions[firstEmo] || "placeholder";
                     updateSceneNode(selectedNode.id, (sn) => {
                       const existing = sn.sprites ?? [];
                       if (existing.length >= MAX_SPRITES_PER_SCENE) return sn;
@@ -4059,15 +4196,34 @@ function StudioWorkspace() {
           )}
 
           {canManage && (
-            <Button
-              size="icon"
-              variant="ghost"
-              className="h-8 w-8 hidden md:inline-flex"
-              onClick={() => setMediaLibOpen(true)}
-              title={tr("Медиатека проекта", "Project media library")}
-            >
-              <FolderOpen className="h-3.5 w-3.5" />
-            </Button>
+            <>
+              <Button
+                size="icon"
+                variant="ghost"
+                className="h-8 w-8 hidden md:inline-flex"
+                onClick={() => setMediaLibOpen(true)}
+                title={tr("Медиатека проекта", "Project media library")}
+              >
+                <FolderOpen className="h-3.5 w-3.5" />
+              </Button>
+              {!isLinearFormat && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-8 px-2.5 text-xs hidden sm:inline-flex"
+                  onClick={() => setProdModalOpen(true)}
+                  title={tr(
+                    "Экспорт HTML5 / Ren'Py, CSV-локализация, массовая замена и откат версий",
+                    "HTML5 / Ren'Py export, CSV localization, mass replace & version history",
+                  )}
+                >
+                  <Archive className="h-3.5 w-3.5 text-[var(--koma-accent)]" />
+                  <span className="hidden lg:inline">
+                    {tr("Экспорт / Тулзы", "Export / Tools")}
+                  </span>
+                </Button>
+              )}
+            </>
           )}
 
           <Popover>
@@ -4208,7 +4364,12 @@ function StudioWorkspace() {
               <Button
                 size="sm"
                 variant="outline"
-                onClick={handleSave}
+                onClick={() => {
+                  createLocalSnapshot(
+                    tr("Ручное сохранение", "Manual save"),
+                  );
+                  void handleSave();
+                }}
                 disabled={saving}
               >
                 <Save className="h-3.5 w-3.5" />
@@ -4247,6 +4408,59 @@ function StudioWorkspace() {
           </Button>
         </div>
       </header>
+
+      {offlineRecoveryDraft && canManage && (
+        <div className="z-25 flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/40 bg-amber-500/15 px-3 py-1.5 text-xs text-amber-100">
+          <span>
+            {tr(
+              `Найден более свежий локальный черновик в кэше браузера (${new Date(offlineRecoveryDraft.savedAt).toLocaleTimeString()}). Восстановить?`,
+              `Newer offline draft found in browser cache (${new Date(offlineRecoveryDraft.savedAt).toLocaleTimeString()}). Restore it?`,
+            )}
+          </span>
+          <div className="flex items-center gap-1.5">
+            <Button
+              size="sm"
+              variant="plate"
+              className="h-7 px-2.5 text-[11px]"
+              onClick={() => {
+                pushHistoryBeforeMutation();
+                applyAtomicGraph(offlineRecoveryDraft.graph);
+                void flushDraftAutosave(offlineRecoveryDraft.graph);
+                setOfflineRecoveryDraft(null);
+                showMessage(
+                  "ok",
+                  tr(
+                    "Локальный черновик восстановлен!",
+                    "Offline draft restored!",
+                  ),
+                );
+              }}
+            >
+              {tr("Восстановить", "Restore")}
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              className="h-7 px-2 text-[11px]"
+              onClick={() => {
+                if (detail && chapter) {
+                  try {
+                    localStorage.setItem(
+                      `koma_studio_synced_${detail.project.slug}_${chapter.slug}`,
+                      JSON.stringify(offlineRecoveryDraft.graph),
+                    );
+                  } catch {
+                    // ignore
+                  }
+                }
+                setOfflineRecoveryDraft(null);
+              }}
+            >
+              {tr("Скрыть", "Dismiss")}
+            </Button>
+          </div>
+        </div>
+      )}
 
       {/* ======================================================================
           MAIN STUDIO BODY (3-PANE ON DESKTOP, CLEAN TABBED VIEWS ON MOBILE!)
@@ -4605,6 +4819,9 @@ function StudioWorkspace() {
         defaultStyle={
           renderMode === "visualNovel" ? "novelBox" : "speechBubble"
         }
+        characters={characters}
+        previewNode={selectedNode}
+        dialogueTheme={dialogueTheme}
         onImportLayers={(newLayers, replaceExisting) => {
           if (!selectedNodeId) return;
           updateSceneNode(selectedNodeId, (sn) => ({
@@ -4625,6 +4842,43 @@ function StudioWorkspace() {
           );
         }}
       />
+
+      {detail && chapter && (
+        <VNProductionModal
+          open={prodModalOpen}
+          onOpenChange={setProdModalOpen}
+          projectTitle={detail.project.title}
+          chapterTitle={chapter.title}
+          graph={currentGraph}
+          snapshots={localSnapshots}
+          onApplyGraph={(nextGraph, notice) => {
+            createLocalSnapshot(
+              tr("Автоточка перед массовым изменением", "Auto-checkpoint before batch edit"),
+            );
+            pushHistoryBeforeMutation();
+            applyAtomicGraph(nextGraph);
+            void flushDraftAutosave(nextGraph);
+            showMessage("ok", notice);
+          }}
+          onCreateSnapshot={(label) => {
+            createLocalSnapshot(label);
+            showMessage(
+              "ok",
+              tr("Контрольная точка сохранена!", "Checkpoint saved!"),
+            );
+          }}
+          onRestoreSnapshot={(snap) => {
+            pushHistoryBeforeMutation();
+            applyAtomicGraph(snap.graph);
+            void flushDraftAutosave(snap.graph);
+            setProdModalOpen(false);
+            showMessage(
+              "ok",
+              tr(`Откат к точке «${snap.label}» выполнен.`, `Restored '${snap.label}'.`),
+            );
+          }}
+        />
+      )}
 
       {detail && (
         <>

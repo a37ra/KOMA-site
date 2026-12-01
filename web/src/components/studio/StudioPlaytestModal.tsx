@@ -207,6 +207,7 @@ export function StudioPlaytestModal({
           ) : snapshot ? (
             <ReaderViewport
               embedded
+              allowAudio
               snapshot={snapshot}
               chapterGraph={graph}
               onAdvanceNext={() => {

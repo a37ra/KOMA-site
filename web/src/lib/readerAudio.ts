@@ -41,6 +41,8 @@ class ReaderAudioController {
   private sfxVol = 0.75;
   private gestureBound = false;
   private audioCtx: AudioContext | null = null;
+  private customBlipBuffers = new Map<string, AudioBuffer>();
+  private loadingBlipUrls = new Set<string>();
   private lastBlipAt = 0;
   private sceneTimers: number[] = [];
 
@@ -329,52 +331,219 @@ class ReaderAudioController {
     }
   }
 
-  playVoiceBlip(pitch?: string) {
-    if (!pitch || pitch === "none" || this.muted || this.sfxVol <= 0.02) return;
+  private getOrCreateAudioContext(): AudioContext | null {
+    if (typeof window === "undefined") return null;
+    const Ctx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext })
+        .webkitAudioContext;
+    if (!Ctx) return null;
+    if (!this.audioCtx) {
+      this.audioCtx = new Ctx();
+    }
+    if (this.audioCtx.state === "suspended") {
+      void this.audioCtx.resume();
+    }
+    return this.audioCtx;
+  }
+
+  preloadCustomBlip(url?: string) {
+    if (!url || typeof window === "undefined") return;
+    const clean = url.trim();
+    if (
+      !clean ||
+      this.customBlipBuffers.has(clean) ||
+      this.loadingBlipUrls.has(clean)
+    ) {
+      return;
+    }
+    const ctx = this.getOrCreateAudioContext();
+    if (!ctx) return;
+    this.loadingBlipUrls.add(clean);
+    fetch(clean)
+      .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error("404"))))
+      .then((buf) => ctx.decodeAudioData(buf))
+      .then((decoded) => {
+        this.customBlipBuffers.set(clean, decoded);
+      })
+      .catch(() => {
+        // Fallback to HTMLAudioElement or synth if decoding fails
+      })
+      .finally(() => {
+        this.loadingBlipUrls.delete(clean);
+      });
+  }
+
+  /**
+   * Plays a crisp typewriter / voice blip per character.
+   * Supports presets (`typewriter`, `soft`, `bright`, `deep`, `retro`, `whisper`)
+   * AND custom uploaded audio URLs (`customUrl` or `pitch` starting with `/` or `http`).
+   */
+  playVoiceBlip(pitch?: string, customUrl?: string, forceAudible = false) {
+    const resolvedUrl =
+      customUrl?.trim() ||
+      (pitch &&
+      (pitch.startsWith("/") ||
+        pitch.startsWith("http://") ||
+        pitch.startsWith("https://"))
+        ? pitch.trim()
+        : "");
+
+    if (!resolvedUrl && (!pitch || pitch === "none")) return;
+    if (!forceAudible && (this.muted || this.sfxVol <= 0.02)) return;
     if (typeof window === "undefined") return;
+
     const nowMs = performance.now();
-    if (nowMs - this.lastBlipAt < 46) return;
+    const minGap = pitch === "typewriter" ? 34 : 40;
+    if (!forceAudible && nowMs - this.lastBlipAt < minGap) return;
     this.lastBlipAt = nowMs;
 
+    const effectiveVol = forceAudible ? Math.max(0.65, this.sfxVol) : this.sfxVol;
+
+    // 1. Custom uploaded typewriter / voice sample
+    if (resolvedUrl) {
+      const ctx = this.getOrCreateAudioContext();
+      const cached = this.customBlipBuffers.get(resolvedUrl);
+      if (ctx && cached) {
+        try {
+          const src = ctx.createBufferSource();
+          const gain = ctx.createGain();
+          src.buffer = cached;
+          src.playbackRate.value = 0.97 + Math.random() * 0.06;
+          gain.gain.value = Math.min(0.6, 0.38 * effectiveVol);
+          src.connect(gain);
+          gain.connect(ctx.destination);
+          src.start(0, 0, Math.min(cached.duration, 0.22));
+          return;
+        } catch {
+          // fall through to HTMLAudio
+        }
+      } else {
+        this.preloadCustomBlip(resolvedUrl);
+      }
+      try {
+        const el = new Audio(resolvedUrl);
+        el.volume = Math.min(0.7, 0.42 * effectiveVol);
+        el.playbackRate = 0.97 + Math.random() * 0.06;
+        el.play().catch(() => {});
+      } catch {
+        // ignore
+      }
+      return;
+    }
+
+    // 2. Crisp procedural WebAudio synthesizer presets
     try {
-      const Ctx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext?: typeof AudioContext })
-          .webkitAudioContext;
-      if (!Ctx) return;
-      if (!this.audioCtx) {
-        this.audioCtx = new Ctx();
-      }
-      if (this.audioCtx.state === "suspended") {
-        void this.audioCtx.resume();
-      }
-      const ctx = this.audioCtx;
+      const ctx = this.getOrCreateAudioContext();
+      if (!ctx) return;
       const t0 = ctx.currentTime;
+
+      if (pitch === "typewriter") {
+        // Authentic mechanical typewriter key strike: short filtered noise click + woody body thud
+        const noiseLen = Math.floor(ctx.sampleRate * 0.022);
+        const noiseBuf = ctx.createBuffer(1, noiseLen, ctx.sampleRate);
+        const ch = noiseBuf.getChannelData(0);
+        for (let i = 0; i < noiseLen; i++) {
+          const env = Math.pow(1 - i / noiseLen, 2.6);
+          ch[i] = (Math.random() * 2 - 1) * env;
+        }
+        const noiseSrc = ctx.createBufferSource();
+        noiseSrc.buffer = noiseBuf;
+        const filter = ctx.createBiquadFilter();
+        filter.type = "bandpass";
+        filter.frequency.value = 2100 + (Math.random() - 0.5) * 450;
+        filter.Q.value = 2.2;
+        const nGain = ctx.createGain();
+        nGain.gain.value = Math.min(0.45, 0.28 * effectiveVol);
+        noiseSrc.connect(filter);
+        filter.connect(nGain);
+        nGain.connect(ctx.destination);
+        noiseSrc.start(t0);
+
+        const bodyOsc = ctx.createOscillator();
+        const bodyGain = ctx.createGain();
+        bodyOsc.type = "triangle";
+        bodyOsc.frequency.setValueAtTime(190 + Math.random() * 35, t0);
+        bodyOsc.frequency.exponentialRampToValueAtTime(75, t0 + 0.025);
+        bodyGain.gain.setValueAtTime(Math.min(0.28, 0.16 * effectiveVol), t0);
+        bodyGain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.028);
+        bodyOsc.connect(bodyGain);
+        bodyGain.connect(ctx.destination);
+        bodyOsc.start(t0);
+        bodyOsc.stop(t0 + 0.03);
+        return;
+      }
+
+      if (pitch === "whisper") {
+        const len = Math.floor(ctx.sampleRate * 0.028);
+        const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+        const ch = buf.getChannelData(0);
+        for (let i = 0; i < len; i++) {
+          ch[i] = (Math.random() * 2 - 1) * Math.sin((i / len) * Math.PI);
+        }
+        const src = ctx.createBufferSource();
+        src.buffer = buf;
+        const flt = ctx.createBiquadFilter();
+        flt.type = "bandpass";
+        flt.frequency.value = 1350 + (Math.random() - 0.5) * 220;
+        flt.Q.value = 3.5;
+        const g = ctx.createGain();
+        g.gain.value = Math.min(0.32, 0.18 * effectiveVol);
+        src.connect(flt);
+        flt.connect(g);
+        g.connect(ctx.destination);
+        src.start(t0);
+        return;
+      }
+
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
 
       const baseFreq =
-        pitch === "bright" ? 540 : pitch === "deep" ? 195 : 340;
-      const jitter = (Math.random() - 0.5) * 26;
-      osc.type = pitch === "soft" ? "sine" : "triangle";
+        pitch === "bright"
+          ? 560
+          : pitch === "deep"
+            ? 195
+            : pitch === "retro"
+              ? 440
+              : 350;
+      const jitter = (Math.random() - 0.5) * (pitch === "retro" ? 60 : 30);
+      osc.type =
+        pitch === "soft"
+          ? "sine"
+          : pitch === "retro"
+            ? "square"
+            : "triangle";
       osc.frequency.setValueAtTime(baseFreq + jitter, t0);
       osc.frequency.exponentialRampToValueAtTime(
-        Math.max(90, baseFreq * 0.88),
-        t0 + 0.032,
+        Math.max(95, baseFreq * (pitch === "retro" ? 1.08 : 0.88)),
+        t0 + 0.042,
       );
 
-      const peak = Math.min(0.09, 0.055 * this.sfxVol);
+      const peakScale = pitch === "retro" ? 0.12 : 0.22;
+      const peak = Math.min(0.35, peakScale * effectiveVol);
       gain.gain.setValueAtTime(0.0001, t0);
       gain.gain.linearRampToValueAtTime(peak, t0 + 0.005);
-      gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.034);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.046);
 
       osc.connect(gain);
       gain.connect(ctx.destination);
       osc.start(t0);
-      osc.stop(t0 + 0.036);
+      osc.stop(t0 + 0.048);
     } catch {
       // Ignore WebAudio context restrictions before gesture
     }
+  }
+
+  /** Plays a short 4-note burst so the author can audition a typewriter voice in Studio. */
+  previewVoiceSample(pitch?: string, customUrl?: string) {
+    if (typeof window === "undefined") return;
+    if (customUrl) this.preloadCustomBlip(customUrl);
+    [0, 75, 150, 225].forEach((ms) => {
+      window.setTimeout(() => {
+        this.playVoiceBlip(pitch || "typewriter", customUrl, true);
+      }, ms);
+    });
   }
 
   stopAmbient() {

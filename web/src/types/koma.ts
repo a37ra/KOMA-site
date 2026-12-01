@@ -66,7 +66,18 @@ export interface CharacterDef {
   id: string;
   name: string;
   color?: string;
+  voicePitch?: string;
+  voiceBlipUrl?: string;
   emotions: Record<string, string>;
+}
+
+export interface WeatherParams {
+  intensity?: number;
+  speed?: number;
+  wind?: number;
+  opacity?: number;
+  scale?: number;
+  tint?: string;
 }
 
 export type AudioChannel = "ambient" | "bgm" | "sfx" | "voice";
@@ -233,10 +244,15 @@ export type SpriteSlot = "left" | "center" | "right";
 export type SpriteMotion =
   | "none"
   | "idleBreathing"
+  | "fadeIn"
+  | "fadeOut"
   | "enterLeft"
   | "enterRight"
+  | "slideUp"
   | "hop"
+  | "doubleJump"
   | "tremble"
+  | "nod"
   | "leanIn";
 
 export interface SpriteKeyframe {
@@ -268,7 +284,16 @@ export interface SceneSprite {
   keyframes?: SpriteKeyframe[];
 }
 
-export type WeatherEffect = "none" | "rain" | "snow" | "sparks" | "filmGrain";
+export type WeatherEffect =
+  | "none"
+  | "rain"
+  | "snow"
+  | "fog"
+  | "petals"
+  | "sunbeams"
+  | "sparks"
+  | "lightning"
+  | "filmGrain";
 
 export interface NodeAchievement {
   id: string;
@@ -316,6 +341,11 @@ export interface SceneNode {
   cameraKeyframes?: SpriteKeyframe[];
   guidedFrames?: GuidedFrameRect[];
   weatherEffect?: WeatherEffect | string;
+  weatherParams?: WeatherParams;
+  autoAdvanceMs?: number;
+  typingSpeedCps?: number;
+  voiceBlipUrl?: string;
+  bgFit?: "cover" | "containBlur" | "contain" | string;
   stripBgColor?: string;
   progressiveReveal?: boolean;
   editorPos: EditorPosition;
@@ -364,6 +394,7 @@ export interface StoryGraph {
   entryNodeId: string;
   renderMode: RenderMode;
   comicSubmode?: "paged" | "carousel" | string;
+  stageAspect?: "16:9" | "16:10" | "4:3" | string;
   coverSpreadOffset?: boolean;
   screentoneCrisp?: boolean;
   variables: Record<string, VariableDef>;
@@ -456,9 +487,15 @@ export interface RuntimeSnapshot {
   bubblePresets?: BubblePreset[];
   guidedFrames?: GuidedFrameRect[];
   weatherEffect?: WeatherEffect | string;
+  weatherParams?: WeatherParams;
+  autoAdvanceMs?: number;
+  typingSpeedCps?: number;
+  voiceBlipUrl?: string;
+  bgFit?: "cover" | "containBlur" | "contain" | string;
   stripBgColor?: string;
   progressiveReveal?: boolean;
   comicSubmode?: "paged" | "carousel" | string;
+  stageAspect?: "16:9" | "16:10" | "4:3" | string;
   coverSpreadOffset?: boolean;
   screentoneCrisp?: boolean;
   dimensions?: Dimensions;
