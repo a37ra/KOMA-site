@@ -9,9 +9,11 @@ import {
   Flame,
   Heart,
   Images,
+  LogOut,
   Mail,
   Plus,
   Search,
+  Settings,
   ShieldCheck,
   Trophy,
   User,
@@ -75,6 +77,7 @@ export function AppShell({
   const unreadNotifications = useAuthStore((s) => s.unreadNotifications);
   const setUnreadNotifications = useAuthStore((s) => s.setUnreadNotifications);
   const refreshMe = useAuthStore((s) => s.refreshMe);
+  const logout = useAuthStore((s) => s.logout);
   const setAuthModalOpen = useAuthStore((s) => s.setAuthModalOpen);
   const pendingAction = useAuthStore((s) => s.pendingAction);
   const clearPendingAction = useAuthStore((s) => s.clearPendingAction);
@@ -658,37 +661,82 @@ export function AppShell({
             </Button>
 
             {user ? (
-              <Link
-                to={`/profile/${user.username}`}
-                className={`inline-flex h-9 md:h-8 shrink-0 items-center gap-1.5 md:gap-2 rounded-lg md:rounded-[3px] border px-2 md:px-2.5 text-xs font-semibold transition-colors ${
-                  isProfile
-                    ? "border-[var(--koma-accent)] bg-[var(--koma-surface-elevated)]"
-                    : "border-[var(--koma-border-strong)] bg-[var(--koma-surface)] hover:border-[var(--koma-accent)]"
-                }`}
-              >
-                <UserAvatar
-                  src={user.avatarUrl}
-                  name={user.displayName}
-                  className="h-5 w-5 rounded-full shrink-0"
-                  iconClassName="h-3.5 w-3.5"
-                />
-                <span className="hidden md:inline max-w-[130px] truncate">
-                  {user.displayName}
-                </span>
-                {currentStreak > 0 && (
-                  <span
-                    title={
-                      locale === "en"
-                        ? `Daily streak: ${currentStreak}d`
-                        : `Ежедневный огонёк: ${currentStreak} дн.`
-                    }
-                    className="inline-flex items-center gap-0.5 font-mono-tech text-[10px] font-bold text-amber-400"
+              <Popover>
+                <PopoverTrigger asChild>
+                  <button
+                    type="button"
+                    aria-label={locale === "en" ? "Account menu" : "Меню профиля"}
+                    className={`inline-flex h-9 md:h-8 shrink-0 items-center gap-1.5 md:gap-2 rounded-lg md:rounded-[3px] border px-2 md:px-2.5 text-xs font-semibold transition-colors cursor-pointer ${
+                      isProfile
+                        ? "border-[var(--koma-accent)] bg-[var(--koma-surface-elevated)]"
+                        : "border-[var(--koma-border-strong)] bg-[var(--koma-surface)] hover:border-[var(--koma-accent)]"
+                    }`}
                   >
-                    <Flame className="h-3 w-3 fill-amber-400 text-amber-400" />
-                    {currentStreak}
-                  </span>
-                )}
-              </Link>
+                    <UserAvatar
+                      src={user.avatarUrl}
+                      name={user.displayName}
+                      className="h-5 w-5 rounded-full shrink-0"
+                      iconClassName="h-3.5 w-3.5"
+                    />
+                    <span className="hidden md:inline max-w-[130px] truncate">
+                      {user.displayName}
+                    </span>
+                    {currentStreak > 0 && (
+                      <span
+                        title={
+                          locale === "en"
+                            ? `Daily streak: ${currentStreak}d`
+                            : `Ежедневный огонёк: ${currentStreak} дн.`
+                        }
+                        className="inline-flex items-center gap-0.5 font-mono-tech text-[10px] font-bold text-amber-400"
+                      >
+                        <Flame className="h-3 w-3 fill-amber-400 text-amber-400" />
+                        {currentStreak}
+                      </span>
+                    )}
+                  </button>
+                </PopoverTrigger>
+                <PopoverContent align="end" className="w-56 p-1.5 text-xs space-y-0.5">
+                  <div className="px-2.5 py-2 border-b border-[var(--koma-border)] mb-1">
+                    <div className="truncate font-bold text-[var(--koma-text)]">
+                      {user.displayName}
+                    </div>
+                    <div className="truncate font-mono-tech text-[11px] text-[var(--koma-text-muted)]">
+                      @{user.username}
+                    </div>
+                  </div>
+                  <Link
+                    to={`/profile/${user.username}`}
+                    className="flex items-center gap-2 rounded-lg px-2.5 py-2 font-medium text-[var(--koma-text)] hover:bg-[var(--koma-surface-elevated)]"
+                  >
+                    <User className="h-3.5 w-3.5 text-[var(--koma-text-muted)]" />
+                    {locale === "en" ? "My Profile" : "Мой профиль"}
+                  </Link>
+                  <Link
+                    to="/author"
+                    className="flex items-center gap-2 rounded-lg px-2.5 py-2 font-medium text-[var(--koma-text)] hover:bg-[var(--koma-surface-elevated)]"
+                  >
+                    <BookOpen className="h-3.5 w-3.5 text-[var(--koma-text-muted)]" />
+                    {locale === "en" ? "Author Studio" : "Кабинет автора"}
+                  </Link>
+                  <Link
+                    to={`/profile/${user.username}?settings=1`}
+                    className="flex items-center gap-2 rounded-lg px-2.5 py-2 font-medium text-[var(--koma-text)] hover:bg-[var(--koma-surface-elevated)]"
+                  >
+                    <Settings className="h-3.5 w-3.5 text-[var(--koma-text-muted)]" />
+                    {locale === "en" ? "Profile Settings" : "Настройки профиля"}
+                  </Link>
+                  <div className="my-1 border-t border-[var(--koma-border)]" />
+                  <button
+                    type="button"
+                    onClick={logout}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 font-medium text-rose-400 hover:bg-rose-500/10 cursor-pointer"
+                  >
+                    <LogOut className="h-3.5 w-3.5" />
+                    {locale === "en" ? "Sign Out" : "Выйти из аккаунта"}
+                  </button>
+                </PopoverContent>
+              </Popover>
             ) : (
               <Button
                 variant="primary"

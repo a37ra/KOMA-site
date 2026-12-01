@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useParams, useSearchParams } from "react-router-dom";
 import {
   ArrowLeft,
   ArrowRight,
@@ -18,6 +18,7 @@ import {
   LogOut,
   Pencil,
   Play,
+  Plus,
   Quote,
   Search,
   Settings,
@@ -133,6 +134,7 @@ function normalizeKindTier(raw: string): KindTierRank {
 
 export function ProfilePage() {
   const { username = "" } = useParams();
+  const [searchParams] = useSearchParams();
   const { locale, isEn, tr } = useStudioLocale();
   const me = useAuthStore((s) => s.user);
   const setUser = useAuthStore((s) => s.setUser);
@@ -207,7 +209,7 @@ export function ProfilePage() {
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
-    setTab("shelf");
+    setTab(searchParams.get("settings") === "1" ? "settings" : "shelf");
     setEditingShowcase(false);
     setEditingTiers(false);
     setTierViewFilter("ALL");
@@ -228,7 +230,7 @@ export function ProfilePage() {
     return () => {
       cancelled = true;
     };
-  }, [username, me?.id]);
+  }, [username, me?.id, searchParams]);
 
   useEffect(() => {
     if ((!editingTiers && !editingShowcase) || catalogProjects.length > 0) return;
@@ -867,7 +869,7 @@ export function ProfilePage() {
                       </span>
                     </div>
 
-                    {/* Name & Rank Badges aligned right next to Avatar */}
+                    {/* Name, Stats & Bio aligned compactly beside Avatar */}
                     <div className="min-w-0 pb-1 space-y-1.5">
                       <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
                         <h1 className="font-display text-2xl sm:text-4xl font-bold leading-none text-[var(--koma-text)] break-words">
@@ -878,13 +880,31 @@ export function ProfilePage() {
                         </span>
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--koma-text-muted)]">
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-[var(--koma-text-muted)]">
                         <span>
                           {tr("Подписчиков:", "Followers:")}{" "}
                           <strong className="text-[var(--koma-text)]">
                             {data.user.followersCount}
                           </strong>
                         </span>
+                        <span className="opacity-40">·</span>
+                        <span>
+                          {tr("Прочитано:", "Read:")}{" "}
+                          <strong className="text-[var(--koma-text)]">
+                            {data.readerStats.titlesReadCount}
+                          </strong>
+                        </span>
+                        {data.authoredProjects.length > 0 && (
+                          <>
+                            <span className="opacity-40">·</span>
+                            <span>
+                              {tr("Работ:", "Works:")}{" "}
+                              <strong className="text-[var(--koma-text)]">
+                                {data.authoredProjects.length}
+                              </strong>
+                            </span>
+                          </>
+                        )}
                         <span
                           style={{
                             borderColor: bannerPalette.border(0.55),
@@ -908,32 +928,32 @@ export function ProfilePage() {
                           </span>
                         )}
                       </div>
+
+                      {data.user.bio && (
+                        <p className="max-w-2xl pt-0.5 text-xs sm:text-sm leading-relaxed text-[var(--koma-text-muted)] line-clamp-2">
+                          {data.user.bio}
+                        </p>
+                      )}
                     </div>
                   </div>
 
-                  {/* Single Non-Duplicated Edit Profile Action Button */}
+                  {/* Single Clean Action Button (Sign Out moved to Avatar Menu!) */}
                   <div className="flex flex-wrap items-center gap-2 pb-1 shrink-0">
                     {isOwnProfile ? (
-                      <>
-                        <Button
-                          size="sm"
-                          variant={tab === "settings" ? "plate" : "outline"}
-                          onClick={() =>
-                            setTab(tab === "settings" ? "shelf" : "settings")
-                          }
-                        >
-                          <Settings className="h-3.5 w-3.5" />
-                          <span>
-                            {tab === "settings"
-                              ? tr("Готово", "Done")
-                              : tr("Редактировать профиль", "Edit Profile")}
-                          </span>
-                        </Button>
-                        <Button size="sm" variant="ghost" onClick={logout}>
-                          <LogOut className="h-3.5 w-3.5" />
-                          <span>{tr("Выйти", "Sign Out")}</span>
-                        </Button>
-                      </>
+                      <Button
+                        size="sm"
+                        variant={tab === "settings" ? "plate" : "outline"}
+                        onClick={() =>
+                          setTab(tab === "settings" ? "shelf" : "settings")
+                        }
+                      >
+                        <Settings className="h-3.5 w-3.5" />
+                        <span>
+                          {tab === "settings"
+                            ? tr("Готово", "Done")
+                            : tr("Редактировать профиль", "Edit Profile")}
+                        </span>
+                      </Button>
                     ) : (
                       <Button
                         size="sm"
@@ -955,12 +975,6 @@ export function ProfilePage() {
                     )}
                   </div>
                 </div>
-
-                {data.user.bio && (
-                  <p className="mt-4 max-w-2xl text-sm leading-relaxed text-[var(--koma-text-muted)]">
-                    {data.user.bio}
-                  </p>
-                )}
 
                 {socialEntries.length > 0 && (
                   <div className="mt-4 flex flex-wrap items-center gap-2">
@@ -1053,7 +1067,7 @@ export function ProfilePage() {
                         <span
                           className={`rounded-full px-1.5 py-0.2 font-mono-tech text-[11px] ${
                             active
-                              ? "bg-[var(--koma-accent)] text-white"
+                              ? "bg-[var(--koma-accent)] text-[var(--koma-accent-fg)]"
                               : "bg-[var(--koma-surface-elevated)] text-[var(--koma-text-muted)]"
                           }`}
                         >
@@ -1071,58 +1085,89 @@ export function ProfilePage() {
                 ============================================================== */}
             {tab === "shelf" && (
               <div className="space-y-10">
-                {/* LIVE ACTIVITY BENTO: "Сейчас читает" + GitHub Reading Heatmap */}
-                <section className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-                  {/* Wide "Currently Reading" Card (5 cols) */}
-                  <div className="lg:col-span-5 rounded-2xl border border-[var(--koma-border-strong)] bg-[var(--koma-surface)] p-5 shadow-md flex flex-col justify-between gap-4">
+                {/* LIVE ACTIVITY BENTO: Top-aligned "Сейчас читает" + Full-Width 20-Col Reading Heatmap */}
+                <section className="grid grid-cols-1 gap-5 lg:grid-cols-12 items-stretch">
+                  {/* Top-Aligned "Currently Reading" Card (5 cols — zero vertical gap!) */}
+                  <div className="lg:col-span-5 rounded-2xl border border-[var(--koma-border-strong)] bg-[var(--koma-surface)] p-5 shadow-md flex flex-col justify-start gap-3.5">
                     <div className="flex items-center justify-between gap-2">
                       <span className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[var(--koma-accent)]">
                         <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
                         {tr("Сейчас читает", "Currently Reading")}
                       </span>
                       {currentlyReading && (
-                        <span className="font-mono-tech text-xs font-bold text-[var(--koma-text-muted)]">
+                        <span className="font-mono-tech text-xs font-bold text-[var(--koma-text)]">
                           {currentlyReading.progressPct}%
                         </span>
                       )}
                     </div>
 
                     {currentlyReading ? (
-                      <Link
-                        to={currentlyReading.href}
-                        className="group flex items-center gap-4 rounded-xl border border-[var(--koma-border)] bg-[var(--koma-bg)]/80 p-3 transition-all hover:-translate-y-0.5 hover:border-[var(--koma-accent)]"
-                      >
-                        <div className="h-20 w-14 shrink-0 overflow-hidden rounded-lg border border-[var(--koma-border-strong)] bg-[var(--koma-surface)] shadow-md">
-                          <CoverThumbnail
-                            url={currentlyReading.coverUrl}
-                            thumbhash={currentlyReading.coverThumbhash}
-                            alt={currentlyReading.title}
-                            className="h-full w-full transition-transform duration-300 group-hover:scale-105"
-                          />
-                        </div>
-                        <div className="min-w-0 flex-1 space-y-2">
-                          <div>
-                            <div className="truncate font-display text-xl font-bold leading-tight text-[var(--koma-text)] group-hover:text-[var(--koma-accent)]">
+                      <div className="flex flex-1 flex-col justify-between gap-3.5 rounded-xl border border-[var(--koma-border)] bg-[var(--koma-bg)]/80 p-3.5">
+                        <Link
+                          to={currentlyReading.href}
+                          className="group flex items-start gap-3.5"
+                        >
+                          <div className="h-24 w-17 shrink-0 overflow-hidden rounded-lg border border-[var(--koma-border-strong)] bg-[var(--koma-surface)] shadow-md">
+                            <CoverThumbnail
+                              url={currentlyReading.coverUrl}
+                              thumbhash={currentlyReading.coverThumbhash}
+                              alt={currentlyReading.title}
+                              className="h-full w-full transition-transform duration-300 group-hover:scale-105"
+                            />
+                          </div>
+                          <div className="min-w-0 flex-1 space-y-1.5">
+                            <span className="inline-flex rounded-md border border-[var(--koma-border)] bg-[var(--koma-surface)] px-2 py-0.5 text-[11px] font-medium text-[var(--koma-text-muted)]">
+                              {renderModeLabelLocalized(
+                                currentlyReading.primaryFormat,
+                                locale,
+                                false,
+                              )}
+                            </span>
+                            <div className="truncate font-display text-xl font-bold leading-tight text-[var(--koma-text)] group-hover:text-[var(--koma-accent)] transition-colors">
                               {currentlyReading.title}
                             </div>
                             <div className="truncate text-xs text-[var(--koma-text-muted)]">
-                              {currentlyReading.subtitle}
+                              {tr("Остановились на:", "Stopped at:")}{" "}
+                              <span className="text-[var(--koma-text)]/90 font-medium">
+                                {currentlyReading.subtitle}
+                              </span>
                             </div>
                           </div>
-                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--koma-border)]">
-                            <div
-                              style={{
-                                width: `${currentlyReading.progressPct}%`,
-                                backgroundColor: bannerPalette.border(0.95),
-                              }}
-                              className="h-full rounded-full transition-all"
-                            />
+                        </Link>
+
+                        <div className="space-y-2.5 pt-1">
+                          <div className="space-y-1">
+                            <div className="flex items-center justify-between text-[11px] text-[var(--koma-text-muted)]">
+                              <span>
+                                {tr("Прогресс главы", "Chapter progress")}
+                              </span>
+                              <span className="font-mono-tech font-bold text-[var(--koma-text)]">
+                                {currentlyReading.progressPct}%
+                              </span>
+                            </div>
+                            <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--koma-border)]">
+                              <div
+                                style={{
+                                  width: `${currentlyReading.progressPct}%`,
+                                  backgroundColor: bannerPalette.border(0.95),
+                                }}
+                                className="h-full rounded-full transition-all"
+                              />
+                            </div>
                           </div>
+
+                          <Link
+                            to={currentlyReading.href}
+                            className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-xl bg-[var(--koma-accent)] px-4 text-xs font-bold text-[var(--koma-accent-fg)] shadow-sm transition-transform hover:scale-[1.01] hover:brightness-110"
+                          >
+                            <Play className="h-3.5 w-3.5 fill-current" />
+                            <span>
+                              {tr("Продолжить чтение", "Continue reading")}
+                            </span>
+                            <ArrowRight className="h-3.5 w-3.5" />
+                          </Link>
                         </div>
-                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--koma-accent)] text-white shadow transition-transform group-hover:scale-105">
-                          <Play className="h-4 w-4 fill-current" />
-                        </span>
-                      </Link>
+                      </div>
                     ) : (
                       <div className="flex flex-1 items-center justify-between gap-3 rounded-xl border border-dashed border-[var(--koma-border)] bg-[var(--koma-bg)]/50 p-4 text-xs text-[var(--koma-text-muted)]">
                         <span>
@@ -1142,8 +1187,8 @@ export function ProfilePage() {
                     )}
                   </div>
 
-                  {/* GitHub-Style Reading Activity Heatmap (7 cols) */}
-                  <div className="lg:col-span-7 rounded-2xl border border-[var(--koma-border)] bg-[var(--koma-surface)] p-5 shadow-md space-y-3.5">
+                  {/* Full-Width 20-Column GitHub-Style Reading Activity Heatmap (7 cols) */}
+                  <div className="lg:col-span-7 rounded-2xl border border-[var(--koma-border)] bg-[var(--koma-surface)] p-5 shadow-md flex flex-col justify-between gap-3.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
                         <CalendarDays className="h-4 w-4 text-[var(--koma-accent)]" />
@@ -1173,49 +1218,53 @@ export function ProfilePage() {
                       </div>
                     </div>
 
-                    <div className="koma-no-scrollbar overflow-x-auto pb-1">
-                      <div
-                        className="grid grid-flow-col grid-rows-7 gap-1 w-max"
-                        role="img"
-                        aria-label={tr("Тепловая карта активности чтения", "Reading activity heatmap")}
-                      >
-                        {heatmapData.cells.map((cell) => {
-                          const bg =
-                            cell.level === 0
-                              ? "bg-[var(--koma-bg)] border border-[var(--koma-border)]/70"
-                              : cell.level === 1
-                                ? "bg-[var(--koma-accent)]/30"
-                                : cell.level === 2
-                                  ? "bg-[var(--koma-accent)]/55"
-                                  : cell.level === 3
-                                    ? "bg-[var(--koma-accent)]/80"
-                                    : "bg-[var(--koma-accent)]";
-                          return (
-                            <div
-                              key={cell.iso}
-                              title={`${cell.iso} · ${
-                                cell.count > 0
-                                  ? tr(
-                                      `Активность чтения (${cell.count})`,
-                                      `Reading activity (${cell.count})`,
-                                    )
-                                  : tr("Нет записей", "No activity")
-                              }`}
-                              className={`h-3.5 w-3.5 rounded-[3px] transition-transform hover:scale-125 ${bg}`}
-                            />
-                          );
-                        })}
-                      </div>
+                    <div
+                      style={{
+                        gridTemplateColumns: "repeat(20, minmax(0, 1fr))",
+                      }}
+                      className="grid grid-flow-col grid-rows-7 gap-1.5 w-full"
+                      role="img"
+                      aria-label={tr(
+                        "Тепловая карта активности чтения",
+                        "Reading activity heatmap",
+                      )}
+                    >
+                      {heatmapData.cells.map((cell) => {
+                        const bg =
+                          cell.level === 0
+                            ? "bg-[var(--koma-bg)] border border-[var(--koma-border)]/70"
+                            : cell.level === 1
+                              ? "bg-[var(--koma-accent)]/30"
+                              : cell.level === 2
+                                ? "bg-[var(--koma-accent)]/55"
+                                : cell.level === 3
+                                  ? "bg-[var(--koma-accent)]/80"
+                                  : "bg-[var(--koma-accent)]";
+                        return (
+                          <div
+                            key={cell.iso}
+                            title={`${cell.iso} · ${
+                              cell.count > 0
+                                ? tr(
+                                    `Активность чтения (${cell.count})`,
+                                    `Reading activity (${cell.count})`,
+                                  )
+                                : tr("Нет записей", "No activity")
+                            }`}
+                            className={`aspect-square w-full rounded-[4px] transition-transform hover:scale-115 ${bg}`}
+                          />
+                        );
+                      })}
                     </div>
 
-                    <div className="flex items-center justify-between text-[11px] text-[var(--koma-text-muted)]">
+                    <div className="flex items-center justify-between text-xs text-[var(--koma-text-muted)]">
                       <span>{tr("Последние 20 недель", "Last 20 weeks")}</span>
                       <div className="flex items-center gap-1.5">
                         <span>{tr("Меньше", "Less")}</span>
-                        <span className="h-2.5 w-2.5 rounded-[2px] border border-[var(--koma-border)] bg-[var(--koma-bg)]" />
-                        <span className="h-2.5 w-2.5 rounded-[2px] bg-[var(--koma-accent)]/35" />
-                        <span className="h-2.5 w-2.5 rounded-[2px] bg-[var(--koma-accent)]/65" />
-                        <span className="h-2.5 w-2.5 rounded-[2px] bg-[var(--koma-accent)]" />
+                        <span className="h-3 w-3 rounded-[3px] border border-[var(--koma-border)] bg-[var(--koma-bg)]" />
+                        <span className="h-3 w-3 rounded-[3px] bg-[var(--koma-accent)]/35" />
+                        <span className="h-3 w-3 rounded-[3px] bg-[var(--koma-accent)]/65" />
+                        <span className="h-3 w-3 rounded-[3px] bg-[var(--koma-accent)]" />
                         <span>{tr("Больше", "More")}</span>
                       </div>
                     </div>
@@ -1425,7 +1474,7 @@ export function ProfilePage() {
                       {effectiveShowcase.map((item, idx) => {
                         const blur =
                           item.ageRating === "18+" && !showAdultThumbnails;
-                        const isLead = idx === 0 && effectiveShowcase.length >= 2;
+                        const isLead = idx === 0;
 
                         if (isLead) {
                           return (
@@ -1445,13 +1494,13 @@ export function ProfilePage() {
                                     blur ? "blur-xl scale-110 opacity-55" : ""
                                   }`}
                                 />
-                                <span className="absolute left-2 top-2 rounded-full bg-[var(--koma-accent)] px-2.5 py-0.5 text-[11px] font-bold text-white shadow">
+                                <span className="absolute left-2 top-2 rounded-full bg-[var(--koma-accent)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--koma-accent-fg)] shadow">
                                   #1 {tr("Фаворит", "Top Pick")}
                                 </span>
                               </Link>
 
                               <div className="min-w-0 flex-1 flex flex-col justify-between gap-3">
-                                <div className="space-y-2">
+                                <div className="space-y-2.5">
                                   <div className="flex flex-wrap items-center gap-1.5 text-xs">
                                     <span className="rounded-md bg-[var(--koma-accent)]/15 px-2 py-0.5 font-semibold text-[var(--koma-accent)]">
                                       {renderModeLabelLocalized(
@@ -1476,8 +1525,13 @@ export function ProfilePage() {
                                     {item.authorName}
                                   </div>
                                   {item.personalNote && (
-                                    <blockquote className="rounded-xl border border-[var(--koma-border)] bg-[var(--koma-bg)]/85 p-3 text-xs italic leading-relaxed text-[var(--koma-text)]">
-                                      <Quote className="mr-1 inline h-3.5 w-3.5 text-[var(--koma-accent)]" />
+                                    <blockquote className="relative rounded-xl border border-[var(--koma-border)] bg-[var(--koma-bg)]/85 pl-5 pr-4 py-3 font-serif text-sm italic leading-relaxed text-[var(--koma-text)]">
+                                      <span
+                                        aria-hidden
+                                        className="pointer-events-none absolute -top-2 left-2 font-display text-3xl font-black leading-none text-[var(--koma-accent)]/60"
+                                      >
+                                        “
+                                      </span>
                                       {item.personalNote}
                                     </blockquote>
                                   )}
@@ -1539,14 +1593,41 @@ export function ProfilePage() {
                             </div>
 
                             {item.personalNote && (
-                              <div className="mt-3 rounded-xl border border-[var(--koma-border)] bg-[var(--koma-bg)] p-2.5 text-xs leading-snug text-[var(--koma-text)]/95">
-                                <Quote className="mb-1 inline h-3 w-3 text-[var(--koma-accent)] mr-1" />
-                                {item.personalNote}
+                              <div className="mt-3 rounded-xl border border-[var(--koma-border)] bg-[var(--koma-bg)] p-2.5 text-xs italic leading-snug text-[var(--koma-text)]/95">
+                                <Quote className="mb-1 inline h-3.5 w-3.5 text-[var(--koma-accent)] mr-1" />
+                                «{item.personalNote}»
                               </div>
                             )}
                           </article>
                         );
                       })}
+
+                      {/* Dashed "+ Добавить любимое" slots fill the 4-col row cleanly (zero empty void!) */}
+                      {isOwnProfile &&
+                        effectiveShowcase.length < 3 &&
+                        Array.from({
+                          length: Math.max(0, 3 - effectiveShowcase.length),
+                        }).map((_, slotIdx) => (
+                          <button
+                            key={`fav-slot-${slotIdx}`}
+                            type="button"
+                            onClick={handleOpenEditShowcase}
+                            className="group flex min-h-[240px] flex-col items-center justify-center gap-2.5 rounded-2xl border-2 border-dashed border-[var(--koma-border-strong)]/70 bg-[var(--koma-surface)]/45 p-6 text-center transition-all hover:border-[var(--koma-accent)] hover:bg-[var(--koma-surface)] cursor-pointer"
+                          >
+                            <span className="flex h-11 w-11 items-center justify-center rounded-full border border-[var(--koma-border-strong)] bg-[var(--koma-bg)] text-[var(--koma-text-muted)] transition-transform group-hover:scale-110 group-hover:border-[var(--koma-accent)] group-hover:text-[var(--koma-accent)]">
+                              <Plus className="h-5 w-5" />
+                            </span>
+                            <div className="text-xs font-bold text-[var(--koma-text)]">
+                              {tr("Добавить любимое", "Add favorite")}
+                            </div>
+                            <p className="max-w-[180px] text-[11px] text-[var(--koma-text-muted)]">
+                              {tr(
+                                "Закрепите тайтл с личной цитатой",
+                                "Pin a story with a personal quote",
+                              )}
+                            </p>
+                          </button>
+                        ))}
                     </div>
                   )}
                 </section>
@@ -1591,17 +1672,30 @@ export function ProfilePage() {
 
                   {completedBooks.length > 0 && (
                     <div className="rounded-2xl border border-[var(--koma-border-strong)] bg-gradient-to-b from-[var(--koma-surface)] via-[var(--koma-surface)]/85 to-[var(--koma-bg)] px-4 pt-6 pb-5 sm:px-6 shadow-md">
-                      <div className="koma-no-scrollbar flex items-end gap-5 overflow-x-auto pb-1">
-                        {completedBooks.map((book) => {
+                      <div
+                        className={`koma-no-scrollbar flex items-end gap-6 overflow-x-auto pb-1 ${
+                          completedBooks.length <= 5 ? "sm:justify-center" : ""
+                        }`}
+                      >
+                        {completedBooks.map((book, bIdx) => {
                           const blur =
                             book.ageRating === "18+" && !showAdultThumbnails;
+                          const heightClasses = [
+                            "h-[192px] sm:h-[208px]",
+                            "h-[176px] sm:h-[192px]",
+                            "h-[198px] sm:h-[214px]",
+                            "h-[182px] sm:h-[198px]",
+                          ];
+                          const spineH = heightClasses[bIdx % heightClasses.length];
                           return (
                             <Link
                               key={`spine-${book.projectId}`}
                               to={`/title/${book.projectSlug}`}
-                              className="group relative w-[124px] sm:w-[144px] shrink-0 transition-transform duration-300 hover:-translate-y-2"
+                              className="group relative w-[134px] sm:w-[152px] shrink-0 transition-transform duration-300 hover:-translate-y-2"
                             >
-                              <div className="relative aspect-[3/4] w-full overflow-hidden rounded-t-md rounded-b-[2px] border border-[var(--koma-border-strong)] border-l-[5px] border-l-white/25 bg-[var(--koma-bg)] shadow-[6px_10px_22px_rgba(0,0,0,0.65)]">
+                              <div
+                                className={`relative ${spineH} w-full overflow-hidden rounded-t-md rounded-b-[2px] border border-[var(--koma-border-strong)] border-l-[5px] border-l-white/25 bg-[var(--koma-bg)] shadow-[6px_10px_22px_rgba(0,0,0,0.65)]`}
+                              >
                                 <CoverThumbnail
                                   url={book.coverUrl}
                                   thumbhash={book.coverThumbhash}
@@ -1611,85 +1705,132 @@ export function ProfilePage() {
                                   }`}
                                 />
                               </div>
-                              {/* Subtle book bottom reflection on shelf plank */}
                               <div className="mx-1 h-1.5 rounded-full bg-black/50 blur-[3px] transition-opacity group-hover:opacity-40" />
                             </Link>
                           );
                         })}
+
+                        {/* Subtle ghost slots when shelf has <= 3 books so the plank feels balanced */}
+                        {isOwnProfile &&
+                          completedBooks.length < 4 &&
+                          Array.from({ length: 4 - completedBooks.length }).map(
+                            (_, gIdx) => (
+                              <Link
+                                key={`ghost-${gIdx}`}
+                                to="/catalog"
+                                title={tr("Добавить новую книгу на полку", "Discover another story")}
+                                className="hidden md:flex h-[176px] w-[132px] shrink-0 flex-col items-center justify-center gap-1.5 rounded-t-md border-2 border-dashed border-[var(--koma-border)]/65 bg-[var(--koma-bg)]/35 text-center text-[11px] text-[var(--koma-text-muted)]/75 transition-colors hover:border-[var(--koma-accent)] hover:text-[var(--koma-accent)]"
+                              >
+                                <Plus className="h-4 w-4" />
+                                <span>{tr("Свободно", "Open slot")}</span>
+                              </Link>
+                            ),
+                          )}
                       </div>
 
                       {/* Physical Bookshelf Plank */}
                       <div className="koma-shelf-plank -mx-1 sm:-mx-2 mb-4" />
 
-                      {/* Clear Readable Titles + Self-Explanatory Badges Beneath Shelf */}
-                      <div className="koma-no-scrollbar flex items-start gap-5 overflow-x-auto">
-                        {completedBooks.map((book) => (
-                          <Link
-                            key={`meta-${book.projectId}`}
-                            to={`/title/${book.projectSlug}`}
-                            className="group w-[124px] sm:w-[144px] shrink-0 space-y-1.5"
-                          >
-                            <div className="truncate text-xs font-bold text-[var(--koma-text)] group-hover:text-[var(--koma-accent)]">
-                              {book.projectTitle}
-                            </div>
-                            <div className="truncate text-[11px] text-[var(--koma-text-muted)]">
-                              {book.authorName} · {formatShelfLabel(book.shelf, locale)}
-                            </div>
-                            {(book.isEarlyReader ||
-                              book.jamBadge ||
-                              (book.unlockedEndingsCount ?? 0) > 0) && (
-                              <div className="flex flex-wrap items-center gap-1 pt-0.5">
-                                {book.isEarlyReader && (
-                                  <span
-                                    title={tr(
-                                      "Первая сотня читателей этого релиза",
-                                      "First 100 early readers of this release",
-                                    )}
-                                    className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300"
-                                  >
-                                    <Zap className="h-2.5 w-2.5 fill-current" />
-                                    {tr("Ранний", "Early")}
-                                  </span>
-                                )}
-                                {book.jamBadge && (
-                                  <span
-                                    title={tr(
-                                      `Участник джема: ${book.jamBadge}`,
-                                      `Jam entry: ${formatJamBadge(book.jamBadge, locale)}`,
-                                    )}
-                                    className="inline-flex items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300"
-                                  >
-                                    🏆 {tr("Джем", "Jam")}
-                                  </span>
-                                )}
-                                {(book.unlockedEndingsCount ?? 0) > 0 && (
-                                  <span
-                                    title={tr(
-                                      `Открыто финалов: ${book.unlockedEndingsCount}`,
-                                      `Unlocked endings: ${book.unlockedEndingsCount}`,
-                                    )}
-                                    className="inline-flex items-center gap-1 rounded-md border border-[var(--koma-border-strong)] bg-[var(--koma-surface)] px-1.5 py-0.5 text-[10px] font-semibold text-amber-200"
-                                  >
-                                    <Sparkles className="h-2.5 w-2.5 text-amber-400" />
-                                    {book.unlockedEndingsCount}{" "}
-                                    {tr("фин.", "end.")}
-                                  </span>
-                                )}
+                      {/* 2-Line Readable Titles + Single Rarest Badge per Book (full list in tooltip!) */}
+                      <div
+                        className={`koma-no-scrollbar flex items-start gap-6 overflow-x-auto ${
+                          completedBooks.length <= 5 ? "sm:justify-center" : ""
+                        }`}
+                      >
+                        {completedBooks.map((book) => {
+                          const allTooltipParts: string[] = [];
+                          if (book.jamBadge) {
+                            allTooltipParts.push(
+                              tr(
+                                `🏆 Джем: ${book.jamBadge}`,
+                                `🏆 Jam: ${formatJamBadge(book.jamBadge, locale)}`,
+                              ),
+                            );
+                          }
+                          if ((book.unlockedEndingsCount ?? 0) > 0) {
+                            allTooltipParts.push(
+                              tr(
+                                `★ Открыто финалов: ${book.unlockedEndingsCount}`,
+                                `★ Unlocked endings: ${book.unlockedEndingsCount}`,
+                              ),
+                            );
+                          }
+                          if (book.isEarlyReader) {
+                            allTooltipParts.push(
+                              tr(
+                                "⚡ Первая сотня читателей релиза",
+                                "⚡ First 100 early readers",
+                              ),
+                            );
+                          }
+                          const combinedTooltip = allTooltipParts.join(" · ");
+
+                          return (
+                            <Link
+                              key={`meta-${book.projectId}`}
+                              to={`/title/${book.projectSlug}`}
+                              className="group w-[134px] sm:w-[152px] shrink-0 space-y-1.5 text-center sm:text-left"
+                            >
+                              <div className="line-clamp-2 text-xs font-bold leading-snug text-[var(--koma-text)] group-hover:text-[var(--koma-accent)]">
+                                {book.projectTitle}
                               </div>
-                            )}
-                          </Link>
-                        ))}
+                              <div className="truncate text-[11px] text-[var(--koma-text-muted)]">
+                                {book.authorName}
+                              </div>
+                              {allTooltipParts.length > 0 && (
+                                <div className="flex items-center justify-center sm:justify-start pt-0.5">
+                                  {book.jamBadge ? (
+                                    <span
+                                      title={combinedTooltip}
+                                      className="inline-flex items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-300"
+                                    >
+                                      🏆 {tr("Джем", "Jam")}
+                                    </span>
+                                  ) : (book.unlockedEndingsCount ?? 0) > 0 ? (
+                                    <span
+                                      title={combinedTooltip}
+                                      className="inline-flex items-center gap-1 rounded-md border border-[var(--koma-border-strong)] bg-[var(--koma-surface)] px-2 py-0.5 text-[10px] font-semibold text-amber-200"
+                                    >
+                                      <Sparkles className="h-2.5 w-2.5 text-amber-400" />
+                                      {book.unlockedEndingsCount}{" "}
+                                      {tr("фин.", "end.")}
+                                    </span>
+                                  ) : (
+                                    <span
+                                      title={combinedTooltip}
+                                      className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300"
+                                    >
+                                      <Zap className="h-2.5 w-2.5 fill-current" />
+                                      {tr("Ранний", "Early")}
+                                    </span>
+                                  )}
+                                </div>
+                              )}
+                            </Link>
+                          );
+                        })}
+
+                        {isOwnProfile &&
+                          completedBooks.length < 4 &&
+                          Array.from({ length: 4 - completedBooks.length }).map(
+                            (_, gIdx) => (
+                              <div
+                                key={`ghost-meta-${gIdx}`}
+                                className="hidden md:block w-[132px] shrink-0"
+                              />
+                            ),
+                          )}
                       </div>
                     </div>
                   )}
 
-                  {/* Working Library Tracker Filter Pills */}
+                  {/* Compact Editorial Reading Tracker Table (zero duplicate giant cover cards!) */}
                   <div className="space-y-3 pt-2">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-xs font-bold uppercase tracking-wider text-[var(--koma-text-muted)]">
                         {tr(
-                          `Все списки чтения (${data.library.length})`,
-                          `All Reading Lists (${data.library.length})`,
+                          `Трекер чтения (${data.library.length})`,
+                          `Reading Tracker (${data.library.length})`,
                         )}
                       </span>
                       <div className="koma-no-scrollbar flex items-center gap-1 overflow-x-auto text-xs">
@@ -1706,9 +1847,9 @@ export function ProfilePage() {
                             key={k}
                             type="button"
                             onClick={() => setShelfFilter(k)}
-                            className={`shrink-0 rounded-full border px-3 py-1 cursor-pointer ${
+                            className={`shrink-0 rounded-full border px-3 py-1 font-semibold cursor-pointer transition-colors ${
                               shelfFilter === k
-                                ? "border-[var(--koma-accent)] bg-[var(--koma-accent)] text-white"
+                                ? "border-[var(--koma-accent)] bg-[var(--koma-accent)] text-[var(--koma-accent-fg)]"
                                 : "border-[var(--koma-border)] bg-[var(--koma-surface)] text-[var(--koma-text-muted)] hover:text-[var(--koma-text)]"
                             }`}
                           >
@@ -1728,47 +1869,70 @@ export function ProfilePage() {
                         )}
                       </p>
                     ) : (
-                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                        {data.library
-                          .filter(
-                            (i) =>
-                              shelfFilter === "all" || i.shelf === shelfFilter,
-                          )
-                          .map((item) => {
-                            const blur =
-                              item.ageRating === "18+" && !showAdultThumbnails;
-                            return (
-                              <Link
-                                key={item.projectId}
-                                to={`/title/${item.projectSlug}`}
-                                className="flex items-center gap-3 rounded-xl border border-[var(--koma-border)] bg-[var(--koma-surface)] p-3 hover:border-[var(--koma-accent)]"
-                              >
-                                <div className="h-16 w-12 shrink-0 overflow-hidden rounded border border-[var(--koma-border)] bg-[var(--koma-bg)]">
-                                  <CoverThumbnail
-                                    url={item.coverUrl}
-                                    thumbhash={item.coverThumbhash}
-                                    alt={item.projectTitle}
-                                    className={`h-full w-full ${
-                                      blur ? "blur-md scale-110" : ""
-                                    }`}
-                                  />
-                                </div>
-                                <div className="min-w-0 flex-1 space-y-1">
-                                  <div className="truncate font-bold text-sm">
-                                    {item.projectTitle}
+                      <div className="overflow-hidden rounded-2xl border border-[var(--koma-border)] bg-[var(--koma-surface)]">
+                        <div className="divide-y divide-[var(--koma-border)]">
+                          {data.library
+                            .filter(
+                              (i) =>
+                                shelfFilter === "all" || i.shelf === shelfFilter,
+                            )
+                            .map((item) => {
+                              const blur =
+                                item.ageRating === "18+" && !showAdultThumbnails;
+                              return (
+                                <Link
+                                  key={item.projectId}
+                                  to={`/title/${item.projectSlug}`}
+                                  className="group flex items-center justify-between gap-3 px-4 py-2.5 text-xs transition-colors hover:bg-[var(--koma-surface-elevated)]/65"
+                                >
+                                  <div className="flex min-w-0 flex-1 items-center gap-3">
+                                    <div className="h-10 w-7 shrink-0 overflow-hidden rounded border border-[var(--koma-border)] bg-[var(--koma-bg)]">
+                                      <CoverThumbnail
+                                        url={item.coverUrl}
+                                        thumbhash={item.coverThumbhash}
+                                        alt={item.projectTitle}
+                                        className={`h-full w-full ${
+                                          blur ? "blur-md scale-110" : ""
+                                        }`}
+                                      />
+                                    </div>
+                                    <div className="min-w-0 flex-1">
+                                      <div className="truncate font-bold text-sm text-[var(--koma-text)] group-hover:text-[var(--koma-accent)]">
+                                        {item.projectTitle}
+                                      </div>
+                                      <div className="truncate text-[11px] text-[var(--koma-text-muted)]">
+                                        {item.authorName}
+                                      </div>
+                                    </div>
                                   </div>
-                                  <div className="text-[11px] text-[var(--koma-text-muted)]">
+
+                                  <span className="hidden sm:inline-flex shrink-0 rounded-md border border-[var(--koma-border)] bg-[var(--koma-bg)] px-2 py-0.5 text-[11px] text-[var(--koma-text-muted)]">
                                     {renderModeLabelLocalized(
                                       item.primaryFormat,
                                       locale,
                                       false,
-                                    )}{" "}
-                                    · {formatShelfLabel(item.shelf, locale)}
-                                  </div>
-                                </div>
-                              </Link>
-                            );
-                          })}
+                                    )}
+                                  </span>
+
+                                  <span
+                                    className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                                      item.shelf === "completed"
+                                        ? "bg-emerald-500/15 text-emerald-300"
+                                        : item.shelf === "reading"
+                                          ? "bg-sky-500/15 text-sky-300"
+                                          : item.shelf === "planned"
+                                            ? "bg-amber-500/15 text-amber-300"
+                                            : "bg-white/10 text-[var(--koma-text-muted)]"
+                                    }`}
+                                  >
+                                    {formatShelfLabel(item.shelf, locale)}
+                                  </span>
+
+                                  <ArrowRight className="h-3.5 w-3.5 shrink-0 text-[var(--koma-text-muted)] group-hover:text-[var(--koma-accent)]" />
+                                </Link>
+                              );
+                            })}
+                        </div>
                       </div>
                     )}
                   </div>

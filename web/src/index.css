@@ -138,26 +138,26 @@ html[data-palette="quiet-grove"][data-mode="light"] {
 
 html[data-palette="quiet-grove"][data-mode="dark"] {
   color-scheme: dark;
-  --koma-bg: #121212;
-  --koma-surface: #1b1919;
-  --koma-surface-elevated: #262323;
-  --koma-secondary: #736a69;
-  --koma-accent: #cdcbcc;
-  --koma-accent-hover: #ecebe9;
-  --koma-accent-fg: #121212;
-  --koma-accent-soft: #adacab;
-  --koma-ink-plate: #ecebe9;
-  --koma-ink-plate-fg: #121212;
-  --koma-text: #ecebe9;
-  --koma-text-muted: #adacab;
+  --koma-bg: #0b0b0b;
+  --koma-surface: #141313;
+  --koma-surface-elevated: #1e1c1c;
+  --koma-secondary: #685f5e;
+  --koma-accent: #b8b5b5;
+  --koma-accent-hover: #d8d6d6;
+  --koma-accent-fg: #0c0c0c;
+  --koma-accent-soft: #9e9c9b;
+  --koma-ink-plate: #e4e2e0;
+  --koma-ink-plate-fg: #0c0c0c;
+  --koma-text: #eae8e6;
+  --koma-text-muted: #a4a2a1;
   --koma-warn-bg: #d97706;
   --koma-warn-fg: #fffbeb;
   --koma-warn-soft: rgba(245, 158, 11, 0.18);
   --koma-warn-border: rgba(245, 158, 11, 0.52);
-  --koma-border: rgba(205, 203, 204, 0.16);
-  --koma-border-strong: rgba(205, 203, 204, 0.34);
-  --koma-ring: rgba(205, 203, 204, 0.45);
-  --koma-header-bg: rgba(18, 18, 18, 0.94);
+  --koma-border: rgba(205, 203, 204, 0.14);
+  --koma-border-strong: rgba(205, 203, 204, 0.30);
+  --koma-ring: rgba(184, 181, 181, 0.45);
+  --koma-header-bg: rgba(11, 11, 11, 0.94);
 }
 
 @layer base {
@@ -521,6 +521,17 @@ html[data-mode="light"] .text-violet-300,
 html[data-mode="light"] .text-indigo-200,
 html[data-mode="light"] .text-indigo-300 {
   color: #4338ca !important;
+}
+
+/* Ensure light accent themes (Shadow Flow dark / Wind Atrium dark) NEVER render white text on a bright accent fill */
+html[data-palette="quiet-grove"][data-mode="dark"] .bg-\[var\(--koma-accent\)\],
+html[data-palette="wind-atrium"][data-mode="dark"] .bg-\[var\(--koma-accent\)\] {
+  color: var(--koma-accent-fg) !important;
+}
+
+html[data-palette="quiet-grove"][data-mode="dark"] .bg-\[var\(--koma-accent\)\] svg,
+html[data-palette="wind-atrium"][data-mode="dark"] .bg-\[var\(--koma-accent\)\] svg {
+  color: var(--koma-accent-fg);
 }
 
 /* Distinct 18+ warning badge (amber/orange warning semantics — never clashes with crimson CTA) */

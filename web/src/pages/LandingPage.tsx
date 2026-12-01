@@ -1346,7 +1346,7 @@ export function LandingPage({
                           <Link to={`/read/${activeHero.slug}`}>
                             <button
                               type="button"
-                              className="inline-flex h-11 items-center gap-2 rounded-full bg-[var(--koma-accent)] px-6 text-xs font-bold text-white shadow-lg transition-transform hover:scale-[1.03] hover:brightness-110 cursor-pointer"
+                              className="inline-flex h-11 items-center gap-2 rounded-full bg-[var(--koma-accent)] px-6 text-xs font-bold text-[var(--koma-accent-fg)] shadow-lg transition-transform hover:scale-[1.03] hover:brightness-110 cursor-pointer"
                             >
                               <Play className="h-3.5 w-3.5 fill-current" />
                               {t("heroReadFirstChBtn")}
@@ -1566,7 +1566,7 @@ export function LandingPage({
                       <button
                         type="button"
                         onClick={handleRandomPick}
-                        className="inline-flex h-9 items-center gap-2 rounded-full bg-[var(--koma-accent)] px-4 text-xs font-bold text-white shadow-sm transition-transform hover:scale-[1.03] hover:brightness-110 cursor-pointer"
+                        className="inline-flex h-9 items-center gap-2 rounded-full bg-[var(--koma-accent)] px-4 text-xs font-bold text-[var(--koma-accent-fg)] shadow-sm transition-transform hover:scale-[1.03] hover:brightness-110 cursor-pointer"
                       >
                         <span>{t("randomBtn")}</span>
                         <Dices className="h-3.5 w-3.5" />
