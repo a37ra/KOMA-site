@@ -58,6 +58,7 @@ import { useDominantColor } from "@/lib/dominantColor";
 import { useAuthStore } from "@/store/authStore";
 import { useReaderSettingsStore } from "@/store/readerSettingsStore";
 import { useReadingProgressStore } from "@/store/readingProgressStore";
+import { useThemeStore } from "@/store/themeStore";
 import {
   type LibraryShelf,
   type ProfileDetailResponse,
@@ -635,6 +636,7 @@ export function ProfilePage() {
   );
 
   const localBookmarksMap = useReadingProgressStore((s) => s.bookmarks);
+  const themeMode = useThemeStore((s) => s.mode);
 
   // Live "Currently Reading" spotlight work
   const currentlyReading = useMemo(() => {
@@ -776,12 +778,25 @@ export function ProfilePage() {
               }}
               className="overflow-hidden rounded-2xl border border-[var(--koma-border-strong)] bg-[var(--koma-surface)]"
             >
-              <div className="relative h-40 sm:h-56 w-full bg-[#131d29] overflow-hidden">
+              <div
+                className={`relative h-40 sm:h-52 w-full overflow-hidden ${
+                  themeMode === "light"
+                    ? "bg-[var(--koma-surface-elevated)]"
+                    : "bg-[#131d29]"
+                }`}
+              >
                 {data.user.bannerUrl ? (
                   <img
                     src={data.user.bannerUrl}
                     alt=""
                     className="h-full w-full object-cover"
+                  />
+                ) : themeMode === "light" ? (
+                  <div
+                    className="h-full w-full"
+                    style={{
+                      background: `radial-gradient(ellipse 70% 100% at 18% 25%, ${bannerPalette.tint(0.26)}, transparent 70%), radial-gradient(ellipse 60% 90% at 84% 40%, rgba(115,106,105,0.16), transparent 72%), linear-gradient(135deg, var(--koma-surface-elevated) 0%, var(--koma-bg) 100%)`,
+                    }}
                   />
                 ) : (
                   <div
@@ -791,10 +806,22 @@ export function ProfilePage() {
                     }}
                   />
                 )}
-                <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[var(--koma-surface)] via-black/30 to-black/15" />
+                <div
+                  className={`pointer-events-none absolute inset-0 ${
+                    themeMode === "light" && !data.user.bannerUrl
+                      ? "bg-gradient-to-t from-[var(--koma-surface)] via-transparent to-transparent"
+                      : "bg-gradient-to-t from-[var(--koma-surface)] via-black/25 to-black/15"
+                  }`}
+                />
 
                 {isOwnProfile && (
-                  <label className="absolute right-3 top-3 inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/35 bg-black/65 px-3 py-1.5 text-xs font-semibold text-white backdrop-blur-sm transition-colors hover:bg-white hover:text-[#0a0e14]">
+                  <label
+                    className={`absolute right-3 top-3 inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold backdrop-blur-sm transition-colors ${
+                      themeMode === "light" && !data.user.bannerUrl
+                        ? "border-[var(--koma-border-strong)] bg-[var(--koma-surface)]/90 text-[var(--koma-text)] hover:border-[var(--koma-accent)]"
+                        : "border-white/35 bg-black/65 text-white hover:bg-white hover:text-[#0a0e14]"
+                    }`}
+                  >
                     <ImagePlus className="h-3.5 w-3.5" />
                     <span>
                       {uploadingImg

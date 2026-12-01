@@ -523,6 +523,49 @@ html[data-mode="light"] .text-indigo-300 {
   color: #4338ca !important;
 }
 
+/* Preserve bright pastel semantic text inside intentionally dark showcase surfaces (Hero, Story Jams, Collections, Feed cards) */
+html[data-mode="light"] .koma-dark-surface .text-amber-300,
+html[data-mode="light"] .koma-dark-surface .text-amber-200,
+html[data-mode="light"] .koma-dark-surface .text-amber-100,
+html[data-mode="light"] .koma-dark-surface .text-amber-400 {
+  color: #fde68a !important;
+}
+
+html[data-mode="light"] .koma-dark-surface .text-emerald-300,
+html[data-mode="light"] .koma-dark-surface .text-emerald-200,
+html[data-mode="light"] .koma-dark-surface .text-emerald-100,
+html[data-mode="light"] .koma-dark-surface .text-emerald-400 {
+  color: #a7f3d0 !important;
+}
+
+html[data-mode="light"] .koma-dark-surface .text-rose-300,
+html[data-mode="light"] .koma-dark-surface .text-rose-200,
+html[data-mode="light"] .koma-dark-surface .text-rose-400 {
+  color: #fda4af !important;
+}
+
+html[data-mode="light"] .koma-dark-surface .text-sky-300,
+html[data-mode="light"] .koma-dark-surface .text-sky-200,
+html[data-mode="light"] .koma-dark-surface .text-sky-400 {
+  color: #bae6fd !important;
+}
+
+html[data-mode="light"] .koma-dark-surface .text-violet-300,
+html[data-mode="light"] .koma-dark-surface .text-indigo-200,
+html[data-mode="light"] .koma-dark-surface .text-indigo-300 {
+  color: #c7d2fe !important;
+}
+
+/* In Light Shadow Flow (--koma-accent is dark #121212), invert accent CTAs inside dark hero/banners to crisp Milk White */
+html[data-palette="quiet-grove"][data-mode="light"] .koma-dark-surface .bg-\[var\(--koma-accent\)\] {
+  background-color: #ecebe9 !important;
+  color: #121212 !important;
+}
+
+html[data-palette="quiet-grove"][data-mode="light"] .koma-dark-surface .bg-\[var\(--koma-accent\)\] svg {
+  color: #121212;
+}
+
 /* Ensure light accent themes (Shadow Flow dark / Wind Atrium dark) NEVER render white text on a bright accent fill */
 html[data-palette="quiet-grove"][data-mode="dark"] .bg-\[var\(--koma-accent\)\],
 html[data-palette="wind-atrium"][data-mode="dark"] .bg-\[var\(--koma-accent\)\] {

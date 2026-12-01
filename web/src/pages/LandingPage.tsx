@@ -1001,7 +1001,7 @@ export function LandingPage({
                     style={{
                       boxShadow: `0 28px 80px -24px ${heroPalette.glow(0.45)}, 0 0 0 1px ${heroPalette.border(0.32)}`,
                     }}
-                    className="relative flex w-full flex-col justify-between overflow-hidden rounded-2xl border border-[var(--koma-border-strong)] bg-[#0b1019] text-white transition-shadow duration-700"
+                    className="koma-dark-surface relative flex w-full flex-col justify-between overflow-hidden rounded-2xl border border-[var(--koma-border-strong)] bg-[#0b1019] text-white transition-shadow duration-700"
                   >
                     {/* Ambient Blurred Cover Backdrop + Dominant-Color Radial Bleed */}
                     <div className="pointer-events-none absolute inset-0 overflow-hidden">
@@ -1297,9 +1297,9 @@ export function LandingPage({
                         {heroQuote && (
                           <blockquote
                             style={{ borderLeftColor: heroPalette.border(0.9) }}
-                            className="max-w-xl rounded-r-xl border-l-[3px] bg-white/[0.06] px-3.5 py-2 font-serif text-sm italic leading-relaxed text-white/90 line-clamp-2 backdrop-blur-xs"
+                            className="max-w-xl overflow-hidden rounded-r-xl border-l-[3px] bg-white/[0.06] px-3.5 py-2.5 font-serif text-sm italic leading-snug text-white/90 backdrop-blur-xs"
                           >
-                            «{heroQuote}»
+                            <p className="line-clamp-2">«{heroQuote}»</p>
                           </blockquote>
                         )}
 
@@ -2090,7 +2090,7 @@ export function LandingPage({
                     to={`/profile/${shelf.username}`}
                     className="group flex flex-col justify-between overflow-hidden rounded-2xl border border-[var(--koma-border)] bg-[var(--koma-surface)] p-4 transition-all duration-300 hover:-translate-y-1 hover:border-[var(--koma-accent)] shadow-md"
                   >
-                    <div className="relative mb-3.5 flex h-36 items-center justify-center overflow-hidden rounded-xl border border-[var(--koma-border)] bg-gradient-to-br from-[#1d2730] via-[#151b23] to-[#261c28]">
+                    <div className="relative mb-3.5 flex h-36 items-center justify-center overflow-hidden rounded-xl border border-[var(--koma-border)] bg-gradient-to-br from-[var(--koma-surface-elevated)] via-[var(--koma-bg)] to-[var(--koma-surface-elevated)]">
                       <FannedCoversCluster
                         covers={shelf.covers.map((coverUrl, cIdx) => ({
                           url: coverUrl,
@@ -2184,7 +2184,7 @@ export function LandingPage({
             className="mx-auto max-w-[1400px] px-4 pt-14 pb-12 sm:px-8 space-y-6"
           >
             {/* Full-Width Story Jams & Community Banner (breaks list monotony!) */}
-            <div className="relative overflow-hidden rounded-3xl border border-[var(--koma-border-strong)] bg-gradient-to-r from-[#241222] via-[#131d2e] to-[#11242b] p-6 sm:p-8 text-white shadow-xl">
+            <div className="koma-dark-surface relative overflow-hidden rounded-3xl border border-[var(--koma-border-strong)] bg-gradient-to-r from-[#241222] via-[#131d2e] to-[#11242b] p-6 sm:p-8 text-white shadow-xl">
               <div className="pointer-events-none absolute -right-12 -top-12 h-56 w-56 rounded-full bg-[var(--koma-accent)]/25 blur-3xl" />
               <div className="relative z-10 flex flex-col items-start justify-between gap-5 md:flex-row md:items-center">
                 <div className="space-y-2 max-w-2xl">
@@ -2252,7 +2252,7 @@ export function LandingPage({
                   <Link
                     key={col.id}
                     to={col.to}
-                    className={`group relative flex h-44 flex-col justify-between overflow-hidden rounded-2xl border p-4 shadow-md transition-all duration-300 hover:-translate-y-1.5 hover:shadow-xl ${col.bg}`}
+                    className={`koma-dark-surface group relative flex h-44 flex-col justify-between overflow-hidden rounded-2xl border p-4 shadow-md transition-all duration-300 hover:-translate-y-1.5 hover:shadow-xl ${col.bg}`}
                   >
                     <div className="flex justify-end">
                       <div className="transition-transform duration-300 group-hover:scale-105 group-hover:rotate-1">

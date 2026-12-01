@@ -208,7 +208,7 @@ function SlideStageCard({
           ? `0 24px 70px -18px ${palette.glow(0.45)}, 0 0 0 1px ${palette.border(0.28)}`
           : undefined,
       }}
-      className={`relative flex flex-col overflow-hidden border border-[var(--koma-border-strong)] bg-[#0c111a] text-white transition-all duration-300 ${
+      className={`koma-dark-surface relative flex flex-col overflow-hidden border border-[var(--koma-border-strong)] bg-[#0c111a] text-white transition-all duration-300 ${
         isStream
           ? "h-[86%] sm:h-[88%] w-full max-w-[520px] rounded-3xl"
           : "h-[480px] w-full rounded-2xl hover:-translate-y-1 hover:border-[var(--koma-accent)]/60 shadow-lg"
