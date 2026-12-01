@@ -5046,8 +5046,12 @@ function StudioWorkspace() {
         <VNProductionModal
           open={prodModalOpen}
           onOpenChange={setProdModalOpen}
+          projectSlug={detail.project.slug}
           projectTitle={detail.project.title}
+          chapterSlug={chapter.slug}
           chapterTitle={chapter.title}
+          chaptersList={detail.chapters}
+          coverUrl={detail.project.coverUrl}
           graph={currentGraph}
           snapshots={localSnapshots}
           onApplyGraph={(nextGraph, notice) => {
