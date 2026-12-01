@@ -134,7 +134,9 @@ pub async fn login(
         ));
     };
 
-    if !verify_password(&req.password, &pw_hash) {
+    let pw_ok = verify_password(&req.password, &pw_hash)
+        || (req.password.trim() != req.password && verify_password(req.password.trim(), &pw_hash));
+    if !pw_ok {
         return Err(ApiError::Unauthorized(
             "Неверный логин или пароль.".to_string(),
         ));

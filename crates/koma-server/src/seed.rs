@@ -472,12 +472,13 @@ pub async fn ensure_curator_admin_account(repo: Arc<dyn ProjectRepository>) -> R
         .unwrap_or_else(|| "kokoma@koma.app".to_string());
 
     let env_pw = std::env::var("ADMIN_INITIAL_PASSWORD")
+        .or_else(|_| std::env::var("ADMIN_PASSWORD"))
         .ok()
         .map(|v| v.trim().to_string())
         .filter(|v| v.chars().count() >= 8);
 
-    let force_reset = std::env::var("ADMIN_RESET_PASSWORD")
-        .map(|v| matches!(v.trim().to_lowercase().as_str(), "1" | "true" | "yes" | "on"))
+    let sync_disabled = std::env::var("ADMIN_SYNC_PASSWORD")
+        .map(|v| matches!(v.trim().to_lowercase().as_str(), "0" | "false" | "no" | "off"))
         .unwrap_or(false);
 
     if let Some((existing, existing_hash)) = db_auth::find_user_for_login(&pool, "kokoma")
@@ -505,12 +506,16 @@ pub async fn ensure_curator_admin_account(repo: Arc<dyn ProjectRepository>) -> R
         }
 
         if let Some(ref pw) = env_pw {
-            if force_reset || existing_hash.is_none() {
+            let already_matches = existing_hash
+                .as_deref()
+                .map(|h| crate::auth::verify_password(pw, h))
+                .unwrap_or(false);
+            if !sync_disabled && !already_matches {
                 let hashed = hash_password(pw).map_err(|e| e.to_string())?;
                 db_auth::update_user_password(&pool, existing.id, &hashed)
                     .await
                     .map_err(|e| e.to_string())?;
-                info!("Updated password for curator admin account @kokoma from ADMIN_INITIAL_PASSWORD.");
+                info!("Synced password for curator admin account @kokoma from ADMIN_INITIAL_PASSWORD.");
             }
         }
         return Ok(());

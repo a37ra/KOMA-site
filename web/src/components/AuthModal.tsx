@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { KeyRound, Lock, UserPlus } from "lucide-react";
+import { Eye, EyeOff, KeyRound, Lock, UserPlus } from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -27,6 +27,7 @@ export function AuthModal() {
   const [displayName, setDisplayName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -240,16 +241,31 @@ export function AuthModal() {
             <label className="block font-semibold mb-1">
               {tr("Пароль (минимум 8 символов)", "Password (min. 8 characters)")}
             </label>
-            <input
-              type="password"
-              required
-              minLength={8}
-              autoComplete={tab === "login" ? "current-password" : "new-password"}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="••••••••"
-              className="w-full rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)] px-3 py-2.5 text-xs focus:outline-none focus:border-[var(--koma-accent)]"
-            />
+            <div className="relative flex items-center">
+              <input
+                type={showPassword ? "text" : "password"}
+                required
+                minLength={8}
+                autoComplete={tab === "login" ? "current-password" : "new-password"}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="••••••••"
+                className="w-full rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)] pl-3 pr-9 py-2.5 text-xs focus:outline-none focus:border-[var(--koma-accent)]"
+              />
+              <button
+                type="button"
+                tabIndex={-1}
+                onClick={() => setShowPassword((v) => !v)}
+                aria-label={tr("Показать или скрыть пароль", "Show or hide password")}
+                className="absolute right-2.5 text-[var(--koma-text-muted)] hover:text-[var(--koma-text)] cursor-pointer"
+              >
+                {showPassword ? (
+                  <EyeOff className="h-3.5 w-3.5" />
+                ) : (
+                  <Eye className="h-3.5 w-3.5" />
+                )}
+              </button>
+            </div>
           </div>
 
           {error && (

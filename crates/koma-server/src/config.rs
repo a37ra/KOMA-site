@@ -59,6 +59,7 @@ impl AppConfig {
             .unwrap_or(3000);
 
         let public_base_url = env::var("PUBLIC_BASE_URL")
+            .or_else(|_| env::var("RENDER_EXTERNAL_URL"))
             .unwrap_or_else(|_| format!("http://localhost:{port}"))
             .trim_end_matches('/')
             .to_string();
