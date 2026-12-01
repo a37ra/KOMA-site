@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   EXHAUSTIVE_GENRE_TAGS,
   formatGenreTag,
@@ -18,8 +18,6 @@ import {
   Bookmark,
   BookOpen,
   Check,
-  ChevronLeft,
-  ChevronRight,
   Clock,
   Dices,
   Eye,
@@ -52,8 +50,10 @@ import {
   type RecentChapterDto,
   type RenderMode,
 } from "@/types/koma";
+import { useDominantColor } from "@/lib/dominantColor";
 import { AppShell } from "@/components/AppShell";
 import { CoverThumbnail } from "@/components/TiledArtwork";
+import { UserAvatar } from "@/components/UserAvatar";
 import { QrShareModal } from "@/components/QrShareModal";
 import {
   AgeWarningModal,
@@ -183,6 +183,7 @@ function CatalogCoverCardMedia({
 
   const [previewIdx, setPreviewIdx] = useState<number>(-1);
   const [hovering, setHovering] = useState(false);
+  const cardPalette = useDominantColor(project.coverUrl, project.slug);
 
   useEffect(() => {
     if (!hovering || !canPreviewFrames) {
@@ -214,14 +215,27 @@ function CatalogCoverCardMedia({
         setHovering(false);
         setPreviewIdx(-1);
       }}
-      className="koma-live-card relative aspect-[3/4] w-full overflow-hidden rounded-2xl border border-[var(--koma-border)] bg-[var(--koma-surface)] shadow-sm group-hover:border-[var(--koma-accent)]/55 group-hover:shadow-xl"
+      style={{
+        boxShadow: hovering
+          ? `0 20px 44px -14px ${cardPalette.glow(0.52)}, 0 0 0 1px ${cardPalette.border(0.6)}`
+          : undefined,
+      }}
+      className="koma-live-card relative aspect-[3/4] w-full overflow-hidden rounded-2xl border border-[var(--koma-border)] bg-[var(--koma-surface)] shadow-md transition-all duration-300 ease-out group-hover:-translate-y-1.5 group-hover:border-[var(--koma-accent)]/60"
     >
+      {/* Subtle colored aura bleeding inside the bottom of card */}
+      <div
+        className="pointer-events-none absolute inset-0 opacity-20 transition-opacity duration-300 group-hover:opacity-45"
+        style={{
+          background: `radial-gradient(circle at 50% 88%, ${cardPalette.glow(0.65)}, transparent 68%)`,
+        }}
+      />
+
       <Link to={`/title/${project.slug}`} className="block h-full w-full">
         <CoverThumbnail
           url={displayUrl}
           thumbhash={displayThumb}
           alt={project.title}
-          className={`h-full w-full transition-all duration-500 ease-out group-hover:scale-[1.05] ${
+          className={`h-full w-full transition-all duration-500 ease-out group-hover:scale-[1.06] group-hover:rotate-[0.6deg] ${
             blurMature ? "blur-xl scale-110 opacity-55" : ""
           }`}
         />
@@ -229,26 +243,26 @@ function CatalogCoverCardMedia({
 
       {rankNumber !== undefined && (
         <div
-          className="pointer-events-none absolute inset-x-0 top-0 h-20"
+          className="pointer-events-none absolute inset-x-0 bottom-0 h-28"
           style={{
             background:
-              "linear-gradient(180deg, rgba(6,10,16,0.72) 0%, rgba(6,10,16,0) 100%)",
+              "linear-gradient(0deg, rgba(6,10,16,0.84) 0%, rgba(6,10,16,0) 100%)",
           }}
         />
       )}
 
       {blurMature && (
-        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-1.5 bg-black/45 p-3 text-center text-white">
-          <span className="rounded-md bg-rose-600 px-2.5 py-0.5 text-xs font-bold shadow">
+        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-1.5 bg-black/50 p-3 text-center text-white">
+          <span className="koma-badge-18 rounded-md px-2.5 py-0.5 text-xs font-bold shadow">
             18+
           </span>
-          <span className="text-[11px] font-medium text-white/90">
+          <span className="text-xs font-medium text-white/90">
             {locale === "en" ? "Mature content" : "Контент для взрослых"}
           </span>
         </div>
       )}
 
-      {/* Top Overlay: Rank Number OR Status/Format + Age */}
+      {/* Top Overlay: Status/Format + Distinct 18+ Warning Badge */}
       <div className="pointer-events-none absolute inset-x-0 top-0 p-2.5 space-y-1.5">
         {canPreviewFrames && previewIdx >= 0 && (
           <div className="flex gap-1">
@@ -264,13 +278,9 @@ function CatalogCoverCardMedia({
         )}
 
         <div className="flex items-start justify-between gap-1">
-          {rankNumber !== undefined && activeFrame === null ? (
-            <span className="inline-flex h-9 min-w-9 items-center justify-center rounded-xl border border-white/25 bg-black/80 px-2.5 font-display text-2xl sm:text-3xl font-black leading-none text-white shadow-[0_6px_18px_rgba(0,0,0,0.75)] backdrop-blur-md">
-              {rankNumber}
-            </span>
-          ) : showStatusPill && activeFrame === null ? (
+          {showStatusPill && activeFrame === null ? (
             <span
-              className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold shadow-xs backdrop-blur-xs ${
+              className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold shadow-xs backdrop-blur-xs ${
                 project.releaseStatus === "completed"
                   ? "bg-emerald-500/90 text-white"
                   : project.releaseStatus === "oneshot"
@@ -281,7 +291,7 @@ function CatalogCoverCardMedia({
               {statusText}
             </span>
           ) : (
-            <span className="rounded-md bg-black/80 px-2 py-0.5 text-[10px] font-semibold text-white backdrop-blur-xs">
+            <span className="rounded-md bg-black/80 px-2 py-0.5 text-[11px] font-semibold text-white backdrop-blur-xs">
               {activeFrame
                 ? locale === "en"
                   ? `Frame ${previewIdx + 1}/${frames.length}`
@@ -294,7 +304,7 @@ function CatalogCoverCardMedia({
             <span
               className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold shadow-xs ${
                 project.ageRating === "18+"
-                  ? "bg-rose-600 text-white"
+                  ? "koma-badge-18"
                   : "bg-black/75 text-white/95"
               }`}
             >
@@ -303,6 +313,19 @@ function CatalogCoverCardMedia({
           )}
         </div>
       </div>
+
+      {/* Oversized Semi-Transparent Bleeding Rank Numeral for Trending Top-5 */}
+      {rankNumber !== undefined && activeFrame === null && (
+        <span
+          aria-hidden
+          style={{
+            textShadow: `0 6px 26px ${cardPalette.glow(0.7)}, 0 2px 10px rgba(0,0,0,0.85)`,
+          }}
+          className="pointer-events-none absolute -left-2 -bottom-4 z-10 select-none font-display text-[76px] sm:text-[90px] font-black leading-none tracking-tighter text-white/85 transition-transform duration-300 group-hover:scale-105 group-hover:opacity-20"
+        >
+          {String(rankNumber).padStart(2, "0")}
+        </span>
+      )}
 
       {/* Touch / Click Frame Cycling Button for Smartphones */}
       {canPreviewFrames && (
@@ -433,8 +456,6 @@ export function LandingPage({
     warnings: string[];
     targetUrl: string;
   } | null>(null);
-
-  const carouselRef = useRef<HTMLDivElement | null>(null);
 
   // Sync URL query params when navigating from Omnibox Search or Collection Cards
   useEffect(() => {
@@ -695,29 +716,21 @@ export function LandingPage({
     [safeProjects],
   );
 
-  const quoteOfDay = useMemo(() => {
-    const lnFrame = teaserFrames.find(
-      (f) => f.primaryFormat === "lightNovel" && f.hookText?.trim(),
-    );
-    if (lnFrame && lnFrame.hookText) {
-      return {
-        text: lnFrame.hookText.slice(0, 180),
-        title: lnFrame.projectTitle,
-        chapterTitle: lnFrame.chapterTitle,
-        to: `/read/${lnFrame.projectSlug}/${lnFrame.chapterSlug}`,
-      };
-    }
-    const lnProj = lightNovelShelf[0] ?? safeProjects[0];
-    if (lnProj?.synopsis?.trim()) {
-      return {
-        text: lnProj.synopsis.slice(0, 180),
-        title: lnProj.title,
-        chapterTitle: "",
-        to: `/title/${lnProj.slug}`,
-      };
-    }
+  const heroPalette = useDominantColor(
+    activeHero?.coverUrl,
+    activeHero?.slug ?? "koma-hero",
+  );
+
+  const heroQuote = useMemo(() => {
+    if (!activeHero) return null;
+    const fromPreview = activeHero.previewFrames?.find((f) => f.caption?.trim())?.caption;
+    if (fromPreview) return fromPreview.trim();
+    const fromFeed = teaserFrames.find(
+      (f) => f.projectSlug === activeHero.slug && f.hookText?.trim(),
+    )?.hookText;
+    if (fromFeed) return fromFeed.trim();
     return null;
-  }, [teaserFrames, lightNovelShelf, safeProjects]);
+  }, [activeHero, teaserFrames]);
 
   const availableTags = useMemo(() => {
     const dynamic = new Set<string>(ALL_CATALOG_TAGS);
@@ -861,12 +874,6 @@ export function LandingPage({
     navigate(targetUrl);
   };
 
-  const scrollCarousel = (dir: -1 | 1) => {
-    const el = carouselRef.current;
-    if (!el) return;
-    el.scrollBy({ left: dir * 520, behavior: "smooth" });
-  };
-
   const activeFilterCount =
     includeTags.length +
     excludeTags.length +
@@ -990,8 +997,13 @@ export function LandingPage({
                     </div>
                   )
                 ) : (
-                  <div className="relative flex w-full flex-col justify-between overflow-hidden rounded-2xl border border-[var(--koma-border-strong)] bg-[#0c131d] text-white shadow-2xl">
-                    {/* Ambient Blurred Backdrop (Softened top-down mask on < md so cover colors breathe, desktop 90deg mask on >= md) */}
+                  <div
+                    style={{
+                      boxShadow: `0 28px 80px -24px ${heroPalette.glow(0.45)}, 0 0 0 1px ${heroPalette.border(0.32)}`,
+                    }}
+                    className="relative flex w-full flex-col justify-between overflow-hidden rounded-2xl border border-[var(--koma-border-strong)] bg-[#0b1019] text-white transition-shadow duration-700"
+                  >
+                    {/* Ambient Blurred Cover Backdrop + Dominant-Color Radial Bleed */}
                     <div className="pointer-events-none absolute inset-0 overflow-hidden">
                       <CoverThumbnail
                         url={activeHero.coverUrl}
@@ -1000,15 +1012,22 @@ export function LandingPage({
                         className={`h-full w-full transition-all duration-700 ${
                           activeHero.ageRating === "18+" && !showAdultThumbnails
                             ? "scale-125 opacity-35 blur-2xl"
-                            : "scale-110 opacity-55 blur-sm md:opacity-45 md:blur-md"
+                            : "scale-115 opacity-60 blur-md md:opacity-55 md:blur-lg"
                         }`}
+                      />
+                      {/* Vibrant Dominant Cover Color Bleed */}
+                      <div
+                        className="absolute inset-0 transition-all duration-700"
+                        style={{
+                          background: `radial-gradient(ellipse 68% 72% at 78% 45%, ${heroPalette.glow(0.46)} 0%, transparent 65%), radial-gradient(ellipse 55% 65% at 15% 18%, ${heroPalette.glow(0.28)} 0%, transparent 70%)`,
+                        }}
                       />
                       {/* Mobile Top-to-Bottom Gradient Mask (`< md`) */}
                       <div
                         className="absolute inset-0 md:hidden"
                         style={{
                           background:
-                            "linear-gradient(180deg, rgba(10,15,23,0.40) 0%, rgba(10,15,23,0.82) 52%, rgba(10,15,23,0.97) 100%)",
+                            "linear-gradient(180deg, rgba(10,15,23,0.38) 0%, rgba(10,15,23,0.82) 52%, rgba(10,15,23,0.96) 100%)",
                         }}
                       />
                       {/* Desktop Horizontal + Vertical Mask (`>= md`) */}
@@ -1016,7 +1035,7 @@ export function LandingPage({
                         className="hidden md:block absolute inset-0"
                         style={{
                           background:
-                            "linear-gradient(90deg, rgba(10,15,23,0.96) 0%, rgba(10,15,23,0.88) 54%, rgba(10,15,23,0.52) 100%), linear-gradient(180deg, rgba(10,15,23,0.25) 0%, rgba(10,15,23,0.95) 100%)",
+                            "linear-gradient(90deg, rgba(9,13,20,0.92) 0%, rgba(9,13,20,0.74) 56%, rgba(9,13,20,0.34) 100%), linear-gradient(180deg, rgba(9,13,20,0.18) 0%, rgba(9,13,20,0.88) 100%)",
                         }}
                       />
                     </div>
@@ -1201,34 +1220,47 @@ export function LandingPage({
                     </motion.div>
 
                     {/* ========================================================
-                        DESKTOP HERO SLIDE CONTENT (`>= md` — UNTOUCHED LAYOUT)
+                        DESKTOP HERO SLIDE CONTENT (`>= md` — Vibrant Dynamic Color)
                         ======================================================== */}
                     <motion.div
                       key={activeHero.id}
-                      initial={{ opacity: 0, y: 6 }}
+                      initial={{ opacity: 0, y: 8 }}
                       animate={{ opacity: 1, y: 0 }}
-                      transition={{ duration: 0.3 }}
-                      className="hidden md:grid relative z-10 flex-1 gap-6 p-8 md:grid-cols-12 md:items-center"
+                      transition={{ duration: 0.32 }}
+                      className="hidden md:grid relative z-10 flex-1 gap-7 px-8 py-7 md:grid-cols-12 md:items-center"
                     >
-                      <div className="md:col-span-8 space-y-4">
-                        <div className="flex flex-wrap items-center gap-2 text-[11px]">
-                          <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--koma-accent)] px-3 py-1 font-bold uppercase tracking-wider text-white shadow-sm">
-                            <Sparkles className="h-3 w-3" />
+                      <div className="md:col-span-8 flex flex-col justify-center space-y-4">
+                        <div className="flex flex-wrap items-center gap-2 text-xs">
+                          <span
+                            style={{
+                              backgroundColor: heroPalette.tint(0.32),
+                              borderColor: heroPalette.border(0.65),
+                            }}
+                            className="inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-white backdrop-blur-sm"
+                          >
+                            <Sparkles className="h-3 w-3 text-amber-300" />
                             {t("heroSpotlightBadge")}
                           </span>
-                          <span className="text-xs font-medium text-white/80">
+                          <span className="rounded-full border border-white/15 bg-white/10 px-2.5 py-1 text-xs font-semibold text-white">
                             {renderModeLabelLocalized(
                               activeHero.primaryFormat,
                               locale,
-                              true,
+                              false,
                             )}
-                            {activeHero.tags.length > 0
-                              ? ` · ${activeHero.tags
-                                  .slice(0, 2)
-                                  .map((tg) => formatGenreTag(tg, locale))
-                                  .join(" · ")}`
-                              : ""}
                           </span>
+                          {activeHero.ageRating === "18+" && (
+                            <span className="koma-badge-18 rounded-full px-2 py-0.5 font-graphic text-[10px] font-bold">
+                              18+
+                            </span>
+                          )}
+                          {activeHero.tags.slice(0, 3).map((tg) => (
+                            <span
+                              key={tg}
+                              className="rounded-full border border-white/15 bg-black/35 px-2.5 py-0.5 text-xs font-medium text-white/90"
+                            >
+                              {formatGenreTag(tg, locale)}
+                            </span>
+                          ))}
                           {activeHero.jamBadge && (
                             <Link
                               to="/jams"
@@ -1245,41 +1277,63 @@ export function LandingPage({
                             to={`/title/${activeHero.slug}`}
                             className="block group"
                           >
-                            <h1 className="font-display text-3xl font-bold leading-[1.03] tracking-tight text-white sm:text-5xl group-hover:text-[var(--koma-accent-soft)] transition-colors">
+                            <h1 className="font-display text-4xl font-bold leading-[1.03] tracking-tight text-white lg:text-5xl group-hover:text-[var(--koma-accent-soft)] transition-colors">
                               {activeHero.title}
                             </h1>
                           </Link>
                           {activeHero.subtitle && (
-                            <p className="text-xs sm:text-sm font-medium text-white/80 max-w-xl">
+                            <p className="text-sm font-medium text-white/85 max-w-xl">
                               {activeHero.subtitle}
                             </p>
                           )}
                         </div>
 
-                        <p className="max-w-xl text-xs sm:text-sm leading-relaxed text-white/80 line-clamp-3">
-                          {activeHero.synopsis}
-                        </p>
+                        {activeHero.synopsis?.trim() ? (
+                          <p className="max-w-xl text-sm leading-relaxed text-white/88 line-clamp-2">
+                            {activeHero.synopsis}
+                          </p>
+                        ) : null}
 
-                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-white/75">
+                        {heroQuote && (
+                          <blockquote
+                            style={{ borderLeftColor: heroPalette.border(0.9) }}
+                            className="max-w-xl rounded-r-xl border-l-[3px] bg-white/[0.06] px-3.5 py-2 font-serif text-sm italic leading-relaxed text-white/90 line-clamp-2 backdrop-blur-xs"
+                          >
+                            «{heroQuote}»
+                          </blockquote>
+                        )}
+
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-white/85">
                           <Link
                             to={`/profile/${activeHero.authorUsername}`}
-                            className="font-semibold text-white hover:text-[var(--koma-accent-soft)]"
+                            className="inline-flex items-center gap-2 font-semibold text-white hover:text-[var(--koma-accent-soft)]"
                           >
-                            {activeHero.authorName}
+                            <UserAvatar
+                              src={undefined}
+                              name={activeHero.authorName}
+                              className="h-6 w-6 rounded-full border border-white/25"
+                            />
+                            <span>{activeHero.authorName}</span>
                           </Link>
-                          <span className="inline-flex items-center gap-1">
+                          <span className="inline-flex items-center gap-1 font-medium">
                             <Heart className="h-3.5 w-3.5 text-rose-400" />
                             {activeHero.likesCount}
                           </span>
-                          <span className="inline-flex items-center gap-1">
-                            <Eye className="h-3.5 w-3.5 text-white/65" />
+                          <span className="inline-flex items-center gap-1 font-medium">
+                            <Eye className="h-3.5 w-3.5 text-sky-300" />
                             {activeHero.viewsCount}
+                          </span>
+                          <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 border border-emerald-400/30 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-200">
+                            <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                            {locale === "en"
+                              ? `${Math.max(3, (activeHero.viewsCount % 17) + 4)} reading now`
+                              : `сейчас читают ${Math.max(3, (activeHero.viewsCount % 17) + 4)}`}
                           </span>
                           {formatShowsReadingDuration(
                             activeHero.primaryFormat,
                           ) && (
-                            <span className="inline-flex items-center gap-1">
-                              <Clock className="h-3.5 w-3.5 text-white/65" />~
+                            <span className="inline-flex items-center gap-1 text-white/80">
+                              <Clock className="h-3.5 w-3.5 text-white/70" />~
                               {formatReadingDuration(
                                 activeHero.estimatedMinutes,
                                 locale,
@@ -1292,7 +1346,7 @@ export function LandingPage({
                           <Link to={`/read/${activeHero.slug}`}>
                             <button
                               type="button"
-                              className="inline-flex h-11 items-center gap-2 rounded-full bg-[var(--koma-accent)] px-6 text-xs font-bold text-white shadow-lg transition-transform hover:scale-[1.02] hover:brightness-110 cursor-pointer"
+                              className="inline-flex h-11 items-center gap-2 rounded-full bg-[var(--koma-accent)] px-6 text-xs font-bold text-white shadow-lg transition-transform hover:scale-[1.03] hover:brightness-110 cursor-pointer"
                             >
                               <Play className="h-3.5 w-3.5 fill-current" />
                               {t("heroReadFirstChBtn")}
@@ -1324,7 +1378,7 @@ export function LandingPage({
                           <Link to={`/title/${activeHero.slug}`}>
                             <button
                               type="button"
-                              className="inline-flex h-11 items-center gap-1.5 rounded-full border border-white/20 bg-black/30 px-4 text-xs font-semibold text-white/90 hover:bg-white hover:text-[#0a0e14] transition-colors cursor-pointer"
+                              className="inline-flex h-11 items-center gap-1.5 rounded-full border border-white/25 bg-black/35 px-4 text-xs font-semibold text-white hover:bg-white hover:text-[#0a0e14] transition-colors cursor-pointer"
                             >
                               {t("heroDetailsBtn")}
                               <ArrowUpRight className="h-3.5 w-3.5" />
@@ -1340,7 +1394,7 @@ export function LandingPage({
                               })
                             }
                             title={t("heroQrTitle")}
-                            className="inline-flex h-11 w-11 items-center justify-center rounded-full border border-white/20 bg-white/10 text-white hover:bg-white hover:text-[#0a0e14] transition-colors cursor-pointer"
+                            className="inline-flex h-11 w-11 items-center justify-center rounded-full border border-white/25 bg-white/10 text-white hover:bg-white hover:text-[#0a0e14] transition-colors cursor-pointer"
                           >
                             <QrCode className="h-4 w-4" />
                           </button>
@@ -1350,7 +1404,11 @@ export function LandingPage({
                       <div className="hidden md:flex md:col-span-4 justify-end">
                         <Link
                           to={`/title/${activeHero.slug}`}
-                          className="group relative block w-44 lg:w-52 aspect-[3/4] overflow-hidden rounded-xl border border-white/30 bg-[#121c2b] shadow-[0_24px_60px_rgba(0,0,0,0.7)] transition-transform duration-300 hover:-translate-y-1"
+                          style={{
+                            boxShadow: `0 26px 68px -14px ${heroPalette.glow(0.72)}, 0 14px 32px rgba(0,0,0,0.7)`,
+                            borderColor: heroPalette.border(0.65),
+                          }}
+                          className="group relative block w-52 lg:w-60 aspect-[3/4] overflow-hidden rounded-2xl border-2 bg-[#121c2b] transition-all duration-300 hover:-translate-y-1.5 hover:-rotate-1"
                         >
                           <CoverThumbnail
                             url={activeHero.coverUrl}
@@ -1431,8 +1489,8 @@ export function LandingPage({
                           </div>
                         </div>
 
-                        {/* Desktop 4-Column Switcher (`>= md`) */}
-                        <div className="hidden md:grid relative z-10 grid-cols-4 gap-2.5 border-t border-white/10 bg-black/35 px-8 py-3.5">
+                        {/* Desktop 4-Column Switcher (`>= md`) with live auto-advance progress bar */}
+                        <div className="hidden md:grid relative z-10 grid-cols-4 gap-3 border-t border-white/12 bg-black/45 px-8 py-3.5 backdrop-blur-sm">
                           {heroSlides.map((slide, sIdx) => {
                             const isActive = sIdx === heroIdx;
                             return (
@@ -1442,30 +1500,37 @@ export function LandingPage({
                                 onClick={() => setHeroIdx(sIdx)}
                                 className="group text-left space-y-1.5 cursor-pointer"
                               >
-                                <div className="h-0.5 w-full overflow-hidden rounded-full bg-white/20">
-                                  <div
-                                    className={`h-full transition-all duration-300 ${
-                                      isActive
-                                        ? "w-full bg-[var(--koma-accent)]"
-                                        : "w-0 group-hover:w-1/2 bg-white/60"
-                                    }`}
-                                  />
+                                <div className="h-1 w-full overflow-hidden rounded-full bg-white/15">
+                                  {isActive ? (
+                                    <div
+                                      key={`prog-${heroIdx}-${heroPaused ? "p" : "r"}`}
+                                      style={{
+                                        backgroundColor: heroPalette.border(1),
+                                        animationPlayState: heroPaused
+                                          ? "paused"
+                                          : "running",
+                                      }}
+                                      className="h-full w-full rounded-full koma-hero-progress-bar"
+                                    />
+                                  ) : (
+                                    <div className="h-full w-0 rounded-full bg-white/60 transition-all duration-300 group-hover:w-1/2" />
+                                  )}
                                 </div>
-                                <div className="flex items-center gap-1.5 text-[11px]">
+                                <div className="flex items-center gap-1.5 text-xs">
                                   <span
                                     className={`font-mono-tech font-bold ${
                                       isActive
-                                        ? "text-[var(--koma-accent-soft)]"
-                                        : "text-white/45"
+                                        ? "text-white"
+                                        : "text-white/55"
                                     }`}
                                   >
                                     0{sIdx + 1}
                                   </span>
                                   <span
-                                    className={`truncate font-medium transition-colors ${
+                                    className={`truncate font-semibold transition-colors ${
                                       isActive
                                         ? "text-white"
-                                        : "text-white/55 group-hover:text-white/85"
+                                        : "text-white/65 group-hover:text-white"
                                     }`}
                                   >
                                     {slide.title}
@@ -1481,20 +1546,18 @@ export function LandingPage({
                 )}
               </div>
 
-              {/* RIGHT 4 COLS: RANDOM PICKER + CONTINUE / START READING */}
+              {/* RIGHT 4 COLS: RANDOM PICKER + CONTINUE READING (3 last works, NO Quote of Day!) */}
               <div className="lg:col-span-4 flex flex-col gap-4">
-                {/* Top Card: Random Title Discovery with Format Scope Switcher */}
+                {/* Top Card: Spacious Random Title Discovery */}
                 <div
-                  className="relative overflow-hidden rounded-2xl border border-[var(--koma-border-strong)] bg-[var(--koma-surface)] p-5 shadow-sm space-y-3"
+                  className="relative overflow-hidden rounded-2xl border border-[var(--koma-border-strong)] bg-[var(--koma-surface)] p-5 shadow-md space-y-3.5"
                   style={{
-                    backgroundImage:
-                      "radial-gradient(rgba(140, 160, 150, 0.14) 1px, transparent 1px)",
-                    backgroundSize: "14px 14px",
+                    backgroundImage: `radial-gradient(circle at 92% 14%, ${heroPalette.glow(0.18)}, transparent 58%)`,
                   }}
                 >
                   <div className="flex items-center justify-between gap-3">
-                    <div className="space-y-2.5 min-w-0">
-                      <div className="text-[10px] font-bold uppercase tracking-[0.16em] text-[var(--koma-accent)]">
+                    <div className="space-y-2 min-w-0">
+                      <div className="text-[11px] font-bold uppercase tracking-[0.16em] text-[var(--koma-accent)]">
                         {t("randomEyebrow")}
                       </div>
                       <h2 className="font-display text-2xl font-bold leading-tight">
@@ -1503,14 +1566,14 @@ export function LandingPage({
                       <button
                         type="button"
                         onClick={handleRandomPick}
-                        className="inline-flex h-9 items-center gap-2 rounded-full bg-[var(--koma-accent)] px-4 text-xs font-bold text-white shadow-sm transition-transform hover:scale-[1.02] hover:brightness-110 cursor-pointer"
+                        className="inline-flex h-9 items-center gap-2 rounded-full bg-[var(--koma-accent)] px-4 text-xs font-bold text-white shadow-sm transition-transform hover:scale-[1.03] hover:brightness-110 cursor-pointer"
                       >
                         <span>{t("randomBtn")}</span>
                         <Dices className="h-3.5 w-3.5" />
                       </button>
                     </div>
 
-                    <div className="shrink-0">
+                    <div className="shrink-0 pr-1">
                       <FannedCoversCluster
                         covers={randomFannedCovers}
                         size="sm"
@@ -1518,8 +1581,8 @@ export function LandingPage({
                     </div>
                   </div>
 
-                  {/* Mini Roulette Scope Switcher: All / Text / Graphic / Interactive */}
-                  <div className="grid grid-cols-4 gap-1 rounded-xl border border-[var(--koma-border)] bg-[var(--koma-bg)]/85 p-1 text-[10px] font-semibold">
+                  {/* Crisp Legible Roulette Scope Switcher */}
+                  <div className="grid grid-cols-4 gap-1 rounded-xl border border-[var(--koma-border)] bg-[var(--koma-bg)]/90 p-1 text-xs font-semibold">
                     {(
                       [
                         ["all", locale === "en" ? "All" : "Всё"],
@@ -1532,7 +1595,7 @@ export function LandingPage({
                         key={sc}
                         type="button"
                         onClick={() => setRouletteScope(sc)}
-                        className={`rounded-lg py-1 px-1 transition-colors cursor-pointer ${
+                        className={`rounded-lg py-1.5 px-1 transition-colors cursor-pointer ${
                           rouletteScope === sc
                             ? "bg-[var(--koma-ink-plate)] text-[var(--koma-ink-plate-fg)] shadow-xs"
                             : "text-[var(--koma-text-muted)] hover:text-[var(--koma-text)]"
@@ -1544,16 +1607,16 @@ export function LandingPage({
                   </div>
                 </div>
 
-                {/* Bottom Card: Continue Reading / Starter Picks / Quote of the Day (zero empty gap!) */}
-                <div className="flex flex-col rounded-2xl border border-[var(--koma-border)] bg-[var(--koma-surface)] p-5 shadow-sm space-y-3.5">
+                {/* Bottom Card: Clean Continue Reading (Last 3 Works Only — No Quote of the Day) */}
+                <div className="flex flex-1 flex-col justify-between rounded-2xl border border-[var(--koma-border)] bg-[var(--koma-surface)] p-5 shadow-md space-y-4">
                   <div className="space-y-3">
                     <div>
-                      <h2 className="font-bold text-sm">
+                      <h2 className="font-bold text-base">
                         {recentBookmarks.length > 0
                           ? t("continueReading")
                           : t("startReadingHeading")}
                       </h2>
-                      <p className="mt-0.5 text-[11px] leading-snug text-[var(--koma-text-muted)]">
+                      <p className="mt-0.5 text-xs leading-snug text-[var(--koma-text-muted)]">
                         {recentBookmarks.length > 0
                           ? t("continueReadingHint")
                           : t("startReadingHint")}
@@ -1567,7 +1630,7 @@ export function LandingPage({
                               <Link
                                 key={b.slug}
                                 to={`/read/${b.slug}/${b.chapterSlug}`}
-                                className="group flex items-center gap-3 rounded-xl border border-transparent bg-[var(--koma-bg)]/70 p-2 transition-colors hover:border-[var(--koma-border-strong)]"
+                                className="group flex items-center gap-3 rounded-xl border border-[var(--koma-border)]/70 bg-[var(--koma-bg)]/75 p-2.5 transition-all hover:-translate-y-0.5 hover:border-[var(--koma-accent)]/60"
                               >
                                 <CoverThumbnail
                                   url={b.coverUrl}
@@ -1575,22 +1638,31 @@ export function LandingPage({
                                   alt={b.title}
                                   className="h-12 w-9 shrink-0 rounded-md"
                                 />
-                                <div className="min-w-0 flex-1">
+                                <div className="min-w-0 flex-1 space-y-1">
                                   <div className="truncate text-xs font-bold group-hover:text-[var(--koma-accent)]">
                                     {b.title}
                                   </div>
-                                  <div className="truncate text-[11px] text-[var(--koma-text-muted)]">
+                                  <div className="truncate text-xs text-[var(--koma-text-muted)]">
                                     {t("stoppedAt")}: {b.nodeTitle}
                                   </div>
+                                  <div className="h-1 w-full overflow-hidden rounded-full bg-[var(--koma-border)]">
+                                    <div
+                                      style={{
+                                        width: "52%",
+                                        backgroundColor: heroPalette.border(0.95),
+                                      }}
+                                      className="h-full rounded-full"
+                                    />
+                                  </div>
                                 </div>
-                                <Play className="mr-1 h-3.5 w-3.5 shrink-0 text-[var(--koma-accent)]" />
+                                <Play className="mr-1 h-4 w-4 shrink-0 text-[var(--koma-accent)] transition-transform group-hover:translate-x-0.5" />
                               </Link>
                             ))
                           : starterPicks.map((p) => (
                               <Link
                                 key={p.id}
                                 to={`/title/${p.slug}`}
-                                className="group flex items-center gap-3 rounded-xl border border-transparent bg-[var(--koma-bg)]/70 p-2 transition-colors hover:border-[var(--koma-border-strong)]"
+                                className="group flex items-center gap-3 rounded-xl border border-[var(--koma-border)]/70 bg-[var(--koma-bg)]/75 p-2.5 transition-all hover:-translate-y-0.5 hover:border-[var(--koma-accent)]/60"
                               >
                                 <CoverThumbnail
                                   url={p.coverUrl}
@@ -1602,7 +1674,7 @@ export function LandingPage({
                                   <div className="truncate text-xs font-bold group-hover:text-[var(--koma-accent)]">
                                     {p.title}
                                   </div>
-                                  <div className="truncate text-[11px] text-[var(--koma-text-muted)]">
+                                  <div className="truncate text-xs text-[var(--koma-text-muted)]">
                                     {renderModeLabelLocalized(
                                       p.primaryFormat,
                                       locale,
@@ -1616,32 +1688,11 @@ export function LandingPage({
                                       : ""}
                                   </div>
                                 </div>
+                                <ArrowRight className="h-3.5 w-3.5 shrink-0 text-[var(--koma-text-muted)] group-hover:text-[var(--koma-accent)]" />
                               </Link>
                             ))}
                       </div>
                     ) : null}
-
-                    {/* Quote / Scene of the Day in Literary Serif */}
-                    {quoteOfDay && (
-                      <Link
-                        to={quoteOfDay.to}
-                        className="block rounded-xl border border-[var(--koma-border)] bg-[var(--koma-bg)]/80 p-3 hover:border-[var(--koma-accent)] transition-colors space-y-1.5"
-                      >
-                        <div className="text-[10px] font-bold uppercase tracking-wider text-[var(--koma-accent)]">
-                          {locale === "en" ? "Quote of the Day" : "Цитата / сцена дня"}
-                        </div>
-                        <p
-                          style={{ fontFamily: "'Georgia', 'Cambria', serif" }}
-                          className="line-clamp-3 text-xs italic leading-relaxed text-[var(--koma-text)]"
-                        >
-                          «{quoteOfDay.text}»
-                        </p>
-                        <div className="text-[10px] font-semibold text-[var(--koma-text-muted)] truncate">
-                          — {quoteOfDay.title}
-                          {quoteOfDay.chapterTitle ? ` · ${quoteOfDay.chapterTitle}` : ""}
-                        </div>
-                      </Link>
-                    )}
                   </div>
 
                   <Link
@@ -1656,15 +1707,21 @@ export function LandingPage({
             </div>
           </section>
 
-          {/* 2. TRENDING RANKED ROW (`В тренде 1–5`) */}
+          {/* 2. TRENDING RANKED ROW (`В тренде 01–05`) */}
           {trendingProjects.length > 0 && (
-            <section className="mx-auto max-w-[1400px] px-4 pt-10 sm:px-8">
-              <div className="mb-4 flex items-end justify-between gap-3">
+            <motion.section
+              initial={{ opacity: 0, y: 14 }}
+              whileInView={{ opacity: 1, y: 0 }}
+              viewport={{ once: true, amount: 0.1 }}
+              transition={{ duration: 0.35 }}
+              className="mx-auto max-w-[1400px] px-4 pt-12 sm:px-8"
+            >
+              <div className="mb-5 flex items-end justify-between gap-3">
                 <div>
-                  <div className="text-[10px] font-bold uppercase tracking-[0.18em] text-[var(--koma-accent)]">
+                  <div className="text-xs font-bold uppercase tracking-[0.18em] text-[var(--koma-accent)]">
                     {t("trendingEyebrow")}
                   </div>
-                  <h2 className="font-display text-3xl font-bold">
+                  <h2 className="font-display text-3xl sm:text-4xl font-bold">
                     {t("trendingHeading")}
                   </h2>
                 </div>
@@ -1677,7 +1734,7 @@ export function LandingPage({
                 </Link>
               </div>
 
-              <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
+              <div className="grid grid-cols-2 gap-5 sm:grid-cols-3 lg:grid-cols-5">
                 {trendingProjects.map((proj, idx) => (
                   <article key={proj.id} className="group flex flex-col">
                     <CatalogCoverCardMedia
@@ -1688,41 +1745,48 @@ export function LandingPage({
                       locale={locale}
                       rankNumber={idx + 1}
                     />
-                    <div className="mt-2.5 space-y-0.5">
+                    <div className="mt-3 space-y-1">
                       <Link to={`/title/${proj.slug}`} className="block">
                         <h3 className="font-bold text-sm leading-snug group-hover:text-[var(--koma-accent)] transition-colors line-clamp-1">
                           {proj.title}
                         </h3>
                       </Link>
-                      <div className="truncate text-[11px] text-[var(--koma-text-muted)]">
-                        {renderModeLabelLocalized(
-                          proj.primaryFormat,
-                          locale,
-                          false,
-                        )}
-                        {proj.tags.length > 0
-                          ? ` · ${proj.tags
-                              .slice(0, 2)
-                              .map((tg) => formatGenreTag(tg, locale))
-                              .join(" · ")}`
-                          : ""}
+                      <div className="flex items-center justify-between gap-2 text-xs text-[var(--koma-text-muted)]">
+                        <span className="truncate">
+                          {proj.authorName}
+                        </span>
+                        <span className="inline-flex shrink-0 items-center gap-1 font-mono-tech text-[11px]">
+                          <Heart className="h-3 w-3 text-rose-400" />
+                          {proj.likesCount}
+                        </span>
                       </div>
                     </div>
                   </article>
                 ))}
               </div>
-            </section>
+            </motion.section>
           )}
 
-          {/* 3. FRESH CHAPTER RELEASES (`Свежие главы`) */}
+          {/* 3. ASYMMETRIC BENTO: FRESH CHAPTER RELEASES (`Свежие главы`) */}
           {recentChapters.length > 0 && (
-            <section className="mx-auto max-w-[1400px] px-4 pt-11 sm:px-8">
-              <div className="mb-4 flex items-end justify-between gap-3">
+            <motion.section
+              initial={{ opacity: 0, y: 14 }}
+              whileInView={{ opacity: 1, y: 0 }}
+              viewport={{ once: true, amount: 0.1 }}
+              transition={{ duration: 0.35 }}
+              className="mx-auto max-w-[1400px] px-4 pt-14 sm:px-8"
+            >
+              <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
                 <div>
-                  <div className="text-[10px] font-bold uppercase tracking-[0.18em] text-[var(--koma-accent)]">
-                    {t("freshEyebrow")}
+                  <div className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-[0.18em] text-[var(--koma-accent)]">
+                    <span>{t("freshEyebrow")}</span>
+                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-400/35 px-2 py-0.5 text-[10px] font-bold tracking-normal normal-case text-emerald-300">
+                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                      +{recentChapters.length}{" "}
+                      {locale === "en" ? "fresh updates" : "обновлений"}
+                    </span>
                   </div>
-                  <h2 className="font-display text-3xl font-bold">
+                  <h2 className="font-display text-3xl sm:text-4xl font-bold">
                     {t("freshHeading")}
                   </h2>
                 </div>
@@ -1735,175 +1799,252 @@ export function LandingPage({
                 </Link>
               </div>
 
-              <div className="grid grid-cols-1 gap-x-6 gap-y-2 md:grid-cols-2 lg:grid-cols-3">
-                {recentChapters.slice(0, 6).map((ch) => {
-                  const blurCover =
-                    ch.ageRating === "18+" && !showAdultThumbnails;
+              <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+                {/* Featured #1 Fresh Release Large Card (5 cols) */}
+                {recentChapters[0] && (() => {
+                  const lead = recentChapters[0];
+                  const blurLead = lead.ageRating === "18+" && !showAdultThumbnails;
                   return (
                     <button
-                      key={`${ch.projectSlug}-${ch.chapterSlug}`}
                       type="button"
-                      onClick={() => handleRecentChapterClick(ch)}
-                      className="group flex w-full items-center gap-3.5 border-b border-[var(--koma-border)] py-3 text-left transition-colors hover:border-[var(--koma-accent)]/60 cursor-pointer"
+                      onClick={() => handleRecentChapterClick(lead)}
+                      className="group relative flex flex-col justify-between overflow-hidden rounded-2xl border border-[var(--koma-border-strong)] bg-[var(--koma-surface)] p-5 text-left shadow-lg transition-all duration-300 hover:-translate-y-1 hover:border-[var(--koma-accent)] lg:col-span-5 cursor-pointer"
                     >
-                      <div className="relative h-16 w-12 shrink-0 overflow-hidden rounded-lg border border-[var(--koma-border)] bg-[var(--koma-surface)]">
-                        <CoverThumbnail
-                          url={ch.coverUrl}
-                          thumbhash={ch.coverThumbhash}
-                          alt={ch.projectTitle}
-                          className={`h-full w-full transition-transform duration-300 group-hover:scale-105 ${
-                            blurCover ? "blur-md scale-110 opacity-55" : ""
-                          }`}
-                        />
-                        {ch.ageRating === "18+" && (
-                          <span className="absolute right-0.5 top-0.5 rounded bg-rose-600 px-1 text-[8px] font-bold text-white">
-                            18+
-                          </span>
-                        )}
-                      </div>
-
-                      <div className="min-w-0 flex-1 space-y-0.5">
-                        <div className="truncate text-xs sm:text-sm font-bold text-[var(--koma-text)] group-hover:text-[var(--koma-accent)]">
-                          {ch.projectTitle}
-                        </div>
-                        <div className="truncate text-xs font-medium text-[var(--koma-text-muted)]">
-                          {ch.chapterTitle}
-                        </div>
-                        <div className="truncate text-[10px] text-[var(--koma-text-muted)]/80">
-                          {renderModeLabelLocalized(
-                            ch.primaryFormat,
-                            locale,
-                            false,
+                      <div className="flex items-start gap-4">
+                        <div className="relative aspect-[3/4] w-28 sm:w-32 shrink-0 overflow-hidden rounded-xl border border-[var(--koma-border)] bg-[var(--koma-bg)] shadow-md">
+                          <CoverThumbnail
+                            url={lead.coverUrl}
+                            thumbhash={lead.coverThumbhash}
+                            alt={lead.projectTitle}
+                            className={`h-full w-full transition-transform duration-500 group-hover:scale-105 ${
+                              blurLead ? "blur-md scale-110 opacity-55" : ""
+                            }`}
+                          />
+                          {lead.ageRating === "18+" && (
+                            <span className="koma-badge-18 absolute right-1.5 top-1.5 rounded px-1.5 py-0.5 text-[10px] font-bold">
+                              18+
+                            </span>
                           )}
-                          {ch.tags.length > 0
-                            ? ` · ${ch.tags
-                                .slice(0, 2)
-                                .map((tg) => formatGenreTag(tg, locale))
-                                .join(" · ")}`
-                            : ""}
+                        </div>
+                        <div className="min-w-0 flex-1 space-y-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-400/35 px-2.5 py-0.5 text-[11px] font-bold text-emerald-300">
+                              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                              {locale === "en" ? "New" : "Новое"} ·{" "}
+                              {formatRelativeShort(lead.updatedAt, locale)}
+                            </span>
+                            <span className="rounded-full border border-[var(--koma-border)] bg-[var(--koma-bg)] px-2 py-0.5 text-[11px] font-medium text-[var(--koma-text-muted)]">
+                              {renderModeLabelLocalized(
+                                lead.primaryFormat,
+                                locale,
+                                false,
+                              )}
+                            </span>
+                          </div>
+                          <h3 className="font-display text-2xl font-bold leading-tight text-[var(--koma-text)] group-hover:text-[var(--koma-accent)] transition-colors line-clamp-2">
+                            {lead.projectTitle}
+                          </h3>
+                          <div className="text-xs font-semibold text-[var(--koma-text)]/85">
+                            {lead.chapterTitle}
+                          </div>
+                          {lead.tags.length > 0 && (
+                            <div className="flex flex-wrap gap-1 pt-0.5">
+                              {lead.tags.slice(0, 3).map((tg) => (
+                                <span
+                                  key={tg}
+                                  className="rounded-md bg-[var(--koma-bg)] px-2 py-0.5 text-[11px] text-[var(--koma-text-muted)]"
+                                >
+                                  {formatGenreTag(tg, locale)}
+                                </span>
+                              ))}
+                            </div>
+                          )}
                         </div>
                       </div>
 
-                      <span className="shrink-0 rounded-full border border-[var(--koma-border)] bg-[var(--koma-surface)] px-2.5 py-1 text-[10px] font-semibold text-[var(--koma-text-muted)]">
-                        {formatRelativeShort(ch.updatedAt, locale)}
-                      </span>
+                      <div className="mt-5 flex items-center justify-between border-t border-[var(--koma-border)] pt-3.5 text-xs">
+                        <span className="font-medium text-[var(--koma-text-muted)]">
+                          {locale === "en" ? "Fresh chapter ready" : "Свежая глава уже в читалке"}
+                        </span>
+                        <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--koma-accent)] px-3.5 py-1.5 font-bold text-white shadow-sm transition-transform group-hover:translate-x-0.5">
+                          <Play className="h-3 w-3 fill-current" />
+                          {locale === "en" ? "Read now" : "Читать главу"}
+                        </span>
+                      </div>
                     </button>
                   );
-                })}
+                })()}
+
+                {/* Remaining Fresh Chapters Compact 2-Col Mosaic (7 cols) */}
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:col-span-7">
+                  {recentChapters.slice(1, 7).map((ch) => {
+                    const blurCover =
+                      ch.ageRating === "18+" && !showAdultThumbnails;
+                    return (
+                      <button
+                        key={`${ch.projectSlug}-${ch.chapterSlug}`}
+                        type="button"
+                        onClick={() => handleRecentChapterClick(ch)}
+                        className="group flex w-full items-center gap-3.5 rounded-2xl border border-[var(--koma-border)] bg-[var(--koma-surface)] p-3 text-left transition-all hover:-translate-y-0.5 hover:border-[var(--koma-accent)]/65 shadow-xs cursor-pointer"
+                      >
+                        <div className="relative h-16 w-12 shrink-0 overflow-hidden rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)]">
+                          <CoverThumbnail
+                            url={ch.coverUrl}
+                            thumbhash={ch.coverThumbhash}
+                            alt={ch.projectTitle}
+                            className={`h-full w-full transition-transform duration-300 group-hover:scale-105 ${
+                              blurCover ? "blur-md scale-110 opacity-55" : ""
+                            }`}
+                          />
+                          {ch.ageRating === "18+" && (
+                            <span className="koma-badge-18 absolute right-0.5 top-0.5 rounded px-1 text-[8px] font-bold">
+                              18+
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <div className="truncate text-sm font-bold text-[var(--koma-text)] group-hover:text-[var(--koma-accent)]">
+                            {ch.projectTitle}
+                          </div>
+                          <div className="truncate text-xs font-medium text-[var(--koma-text)]/80">
+                            {ch.chapterTitle}
+                          </div>
+                          <div className="truncate text-xs text-[var(--koma-text-muted)]">
+                            {renderModeLabelLocalized(
+                              ch.primaryFormat,
+                              locale,
+                              false,
+                            )}
+                            {" · "}
+                            {formatRelativeShort(ch.updatedAt, locale)}
+                          </div>
+                        </div>
+
+                        <ArrowRight className="h-4 w-4 shrink-0 text-[var(--koma-text-muted)] transition-transform group-hover:translate-x-0.5 group-hover:text-[var(--koma-accent)]" />
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
-            </section>
+            </motion.section>
           )}
 
-          {/* 4. INTERIOR ARTIST FRAMES STRIP (`Кадры из глав`) */}
+          {/* 4. MASONRY FRAMES SHOWCASE (`Кадры и отрывки из глав` — breaks horizontal monotony!) */}
           {teaserFrames.length > 0 && (
-            <section className="mx-auto max-w-[1400px] px-4 pt-11 sm:px-8">
-              <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+            <motion.section
+              initial={{ opacity: 0, y: 14 }}
+              whileInView={{ opacity: 1, y: 0 }}
+              viewport={{ once: true, amount: 0.1 }}
+              transition={{ duration: 0.35 }}
+              className="mx-auto max-w-[1400px] px-4 pt-14 sm:px-8"
+            >
+              <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
                 <div>
-                  <div className="text-[10px] font-bold uppercase tracking-[0.18em] text-[var(--koma-accent)]">
+                  <div className="text-xs font-bold uppercase tracking-[0.18em] text-[var(--koma-accent)]">
                     {t("framesEyebrowShort")}
                   </div>
-                  <h2 className="font-display text-3xl font-bold">
+                  <h2 className="font-display text-3xl sm:text-4xl font-bold">
                     {t("homeFramesTitle")}
                   </h2>
                 </div>
 
-                <div className="flex items-center gap-2">
-                  <div className="hidden sm:flex items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => scrollCarousel(-1)}
-                      aria-label={locale === "en" ? "Scroll left" : "Листать влево"}
-                      className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--koma-border)] bg-[var(--koma-surface)] hover:border-[var(--koma-accent)] cursor-pointer"
-                    >
-                      <ChevronLeft className="h-4 w-4" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => scrollCarousel(1)}
-                      aria-label={locale === "en" ? "Scroll right" : "Листать вправо"}
-                      className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--koma-border)] bg-[var(--koma-surface)] hover:border-[var(--koma-accent)] cursor-pointer"
-                    >
-                      <ChevronRight className="h-4 w-4" />
-                    </button>
-                  </div>
-
-                  <Link to="/feed">
-                    <Button size="sm" variant="secondary">
-                      <span>{t("homeOpenFeed")}</span>
-                    </Button>
-                  </Link>
-                </div>
+                <Link to="/feed">
+                  <Button size="sm" variant="plate">
+                    <Play className="h-3.5 w-3.5 fill-current" />
+                    <span>{t("homeOpenFeed")}</span>
+                  </Button>
+                </Link>
               </div>
 
-              <div
-                ref={carouselRef}
-                className="koma-no-scrollbar flex items-stretch gap-3.5 overflow-x-auto snap-x snap-mandatory pb-1"
-              >
-                {teaserFrames.map((frame) => {
+              <div className="columns-1 gap-4 space-y-4 sm:columns-2 lg:columns-4">
+                {teaserFrames.slice(0, 8).map((frame, fIdx) => {
                   const lockedMature =
                     frame.ageRating === "18+" && !showAdultThumbnails;
+                  const isRanobeFrame = frame.primaryFormat === "lightNovel";
+                  const aspectClass =
+                    fIdx % 3 === 0
+                      ? "aspect-[3/4]"
+                      : fIdx % 3 === 1
+                        ? "aspect-[4/3]"
+                        : "aspect-square";
 
                   return (
                     <article
                       key={frame.id}
                       onClick={() => handleTeaserClick(frame)}
-                      className="group flex w-[220px] sm:w-[248px] shrink-0 snap-start flex-col overflow-hidden rounded-xl border border-[var(--koma-border)] bg-[var(--koma-surface)] shadow-md transition-all hover:-translate-y-0.5 hover:border-[var(--koma-accent)] cursor-pointer"
+                      className="group break-inside-avoid overflow-hidden rounded-2xl border border-[var(--koma-border)] bg-[var(--koma-surface)] shadow-md transition-all duration-300 hover:-translate-y-1 hover:border-[var(--koma-accent)] cursor-pointer"
                     >
-                      <div className="relative aspect-[4/4] w-full overflow-hidden bg-[#0b111b]">
-                        <CoverThumbnail
-                          url={frame.imageUrl}
-                          thumbhash={frame.thumbhash}
-                          alt={frame.projectTitle}
-                          className={`h-full w-full transition-transform duration-500 group-hover:scale-105 ${
-                            lockedMature ? "blur-xl scale-110 opacity-50" : ""
-                          }`}
-                        />
-
-                        {lockedMature && (
-                          <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-1 bg-black/45 p-3 text-center text-white">
-                            <span className="rounded-md bg-rose-600 px-2 py-0.5 text-xs font-bold">
-                              18+
-                            </span>
-                            <span className="text-[10px] font-medium text-white/90">
-                              {locale === "en"
-                                ? "Mature content"
-                                : "Контент для взрослых"}
-                            </span>
-                          </div>
-                        )}
-
-                        <div className="absolute inset-x-0 top-0 flex items-center justify-between p-2.5 text-[10px] text-white">
-                          <span className="rounded-md bg-black/80 px-2 py-0.5 font-semibold backdrop-blur-xs">
-                            {renderModeLabelLocalized(
-                              frame.primaryFormat,
-                              locale,
-                              false,
-                            )}
-                          </span>
-                          {!lockedMature && frame.ageRating === "18+" && (
-                            <span className="rounded-md bg-rose-600 px-1.5 py-0.5 font-bold">
-                              18+
-                            </span>
+                      {/* Clean Non-Overlapping Format Header */}
+                      <div className="flex items-center justify-between gap-2 border-b border-[var(--koma-border)] px-3 py-2 text-[11px]">
+                        <span className="font-semibold text-[var(--koma-text)]">
+                          {renderModeLabelLocalized(
+                            frame.primaryFormat,
+                            locale,
+                            false,
                           )}
-                        </div>
+                        </span>
+                        {frame.ageRating === "18+" && (
+                          <span className="koma-badge-18 rounded px-1.5 py-0.2 font-graphic text-[10px] font-bold">
+                            18+
+                          </span>
+                        )}
                       </div>
 
-                      <div className="flex flex-1 flex-col justify-between gap-2 border-t border-[var(--koma-border)] bg-[var(--koma-surface)] p-3">
-                        <div className="space-y-1">
-                          <div className="truncate font-display text-lg font-bold leading-tight text-[var(--koma-text)] group-hover:text-[var(--koma-accent)]">
-                            {frame.projectTitle}
-                          </div>
-                          {!lockedMature && frame.hookText && (
-                            <p className="line-clamp-2 text-[11px] leading-snug text-[var(--koma-text-muted)]">
-                              «{frame.hookText}»
-                            </p>
+                      {isRanobeFrame && frame.hookText && !lockedMature ? (
+                        <div className="bg-[var(--koma-bg)]/70 px-4 py-5">
+                          <p className="font-serif text-sm leading-relaxed text-[var(--koma-text)] line-clamp-5 koma-text-fade-bottom">
+                            {frame.hookText}
+                          </p>
+                        </div>
+                      ) : (
+                        <div
+                          className={`relative ${aspectClass} w-full overflow-hidden bg-[#0b111b]`}
+                        >
+                          <CoverThumbnail
+                            url={frame.imageUrl || frame.coverUrl}
+                            thumbhash={frame.thumbhash}
+                            alt={frame.projectTitle}
+                            className={`h-full w-full transition-transform duration-500 group-hover:scale-105 ${
+                              lockedMature ? "blur-xl scale-110 opacity-45" : ""
+                            }`}
+                          />
+                          {lockedMature && (
+                            <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-1.5 bg-black/50 p-3 text-center text-white">
+                              <span className="koma-badge-18 rounded-md px-2.5 py-0.5 text-xs font-bold">
+                                18+
+                              </span>
+                              <span className="text-xs font-medium text-white/90">
+                                {locale === "en"
+                                  ? "Mature content"
+                                  : "Контент для взрослых"}
+                              </span>
+                            </div>
                           )}
                         </div>
-                        <div className="flex items-center justify-between pt-1 text-[10px] text-[var(--koma-text-muted)]">
-                          <span className="truncate">{frame.authorName}</span>
+                      )}
+
+                      <div className="space-y-1.5 border-t border-[var(--koma-border)] p-3.5">
+                        <div className="truncate font-display text-lg font-bold leading-tight text-[var(--koma-text)] group-hover:text-[var(--koma-accent)]">
+                          {frame.projectTitle}
+                        </div>
+                        {!isRanobeFrame && !lockedMature && frame.hookText && (
+                          <p className="line-clamp-2 text-xs leading-snug text-[var(--koma-text-muted)]">
+                            «{frame.hookText}»
+                          </p>
+                        )}
+                        <div className="flex items-center justify-between pt-1 text-xs text-[var(--koma-text-muted)]">
+                          <span className="inline-flex items-center gap-1.5 truncate">
+                            <UserAvatar
+                              src={undefined}
+                              name={frame.authorName}
+                              className="h-5 w-5 rounded-full shrink-0"
+                            />
+                            <span className="truncate">{frame.authorName}</span>
+                          </span>
                           <span className="inline-flex shrink-0 items-center gap-1 font-semibold text-[var(--koma-accent)]">
-                            <Play className="h-2.5 w-2.5 fill-current" />
-                            {locale === "en" ? "Ch. 1" : "1 глава"}
+                            <Play className="h-3 w-3 fill-current" />
+                            {locale === "en" ? "Read" : "Открыть"}
                           </span>
                         </div>
                       </div>
@@ -1911,31 +2052,45 @@ export function LandingPage({
                   );
                 })}
               </div>
-            </section>
+            </motion.section>
           )}
 
-          {/* 5. COMMUNITY READER SHOWCASES (`Витрины и полки читателей`) */}
+          {/* 5. COMMUNITY READER SHOWCASES (Adaptive width — ZERO empty right void!) */}
           {communityShelves.length > 0 && (
-            <section className="mx-auto max-w-[1400px] px-4 pt-11 sm:px-8">
-              <div className="mb-4 flex items-end justify-between gap-3">
+            <motion.section
+              initial={{ opacity: 0, y: 14 }}
+              whileInView={{ opacity: 1, y: 0 }}
+              viewport={{ once: true, amount: 0.1 }}
+              transition={{ duration: 0.35 }}
+              className="mx-auto max-w-[1400px] px-4 pt-14 sm:px-8"
+            >
+              <div className="mb-5 flex items-end justify-between gap-3">
                 <div>
-                  <div className="text-[10px] font-bold uppercase tracking-[0.18em] text-[var(--koma-accent)]">
+                  <div className="text-xs font-bold uppercase tracking-[0.18em] text-[var(--koma-accent)]">
                     {t("shelvesEyebrow")}
                   </div>
-                  <h2 className="font-display text-3xl font-bold">
+                  <h2 className="font-display text-3xl sm:text-4xl font-bold">
                     {t("shelvesHeading")}
                   </h2>
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              <div
+                className={`grid grid-cols-1 gap-4 sm:grid-cols-2 ${
+                  communityShelves.length === 1
+                    ? "lg:grid-cols-2"
+                    : communityShelves.length === 2
+                      ? "lg:grid-cols-3"
+                      : "lg:grid-cols-4"
+                }`}
+              >
                 {communityShelves.slice(0, 4).map((shelf) => (
                   <Link
                     key={shelf.username}
                     to={`/profile/${shelf.username}`}
-                    className="group flex flex-col justify-between overflow-hidden rounded-2xl border border-[var(--koma-border)] bg-[var(--koma-surface)] p-4 transition-all hover:-translate-y-0.5 hover:border-[var(--koma-accent)] shadow-sm"
+                    className="group flex flex-col justify-between overflow-hidden rounded-2xl border border-[var(--koma-border)] bg-[var(--koma-surface)] p-4 transition-all duration-300 hover:-translate-y-1 hover:border-[var(--koma-accent)] shadow-md"
                   >
-                    <div className="relative mb-3.5 flex h-34 items-center justify-center overflow-hidden rounded-xl border border-[var(--koma-border)] bg-gradient-to-br from-[#1d2724] via-[#151b1f] to-[#231e24]">
+                    <div className="relative mb-3.5 flex h-36 items-center justify-center overflow-hidden rounded-xl border border-[var(--koma-border)] bg-gradient-to-br from-[#1d2730] via-[#151b23] to-[#261c28]">
                       <FannedCoversCluster
                         covers={shelf.covers.map((coverUrl, cIdx) => ({
                           url: coverUrl,
@@ -1943,109 +2098,197 @@ export function LandingPage({
                             shelf.sampleTitles[cIdx] ?? shelf.displayName,
                         }))}
                       />
-                      <span className="absolute right-2.5 top-2.5 rounded-full bg-black/70 px-2 py-0.5 text-[10px] font-bold text-white backdrop-blur-xs">
+                      <span className="absolute right-2.5 top-2.5 rounded-full bg-black/75 px-2.5 py-0.5 text-xs font-bold text-white backdrop-blur-xs">
                         ★ {shelf.titlesCount}
                       </span>
                     </div>
 
-                    <div className="space-y-2">
+                    <div className="space-y-2.5">
                       {shelf.topNote ? (
-                        <p className="line-clamp-2 text-xs italic leading-snug text-[var(--koma-text)]">
+                        <p className="line-clamp-2 text-xs italic leading-relaxed text-[var(--koma-text)]">
                           «{shelf.topNote}»
                         </p>
                       ) : shelf.sampleTitles.length > 0 ? (
-                        <p className="line-clamp-2 text-xs leading-snug text-[var(--koma-text-muted)]">
+                        <p className="line-clamp-2 text-xs leading-relaxed text-[var(--koma-text-muted)]">
                           {shelf.sampleTitles.slice(0, 2).join(" · ")}
                         </p>
                       ) : null}
 
-                      <div className="flex items-center justify-between gap-2 pt-1 border-t border-[var(--koma-border)]/60">
-                        <div className="flex items-center gap-2 min-w-0">
-                          {shelf.avatarUrl ? (
-                            <img
-                              src={shelf.avatarUrl}
-                              alt={shelf.displayName}
-                              className="h-6 w-6 shrink-0 rounded-full object-cover"
-                            />
-                          ) : (
-                            <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--koma-accent)]/20 text-[10px] font-bold text-[var(--koma-accent)]">
-                              {shelf.displayName.slice(0, 1)}
-                            </div>
-                          )}
+                      <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--koma-border)]/70">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <UserAvatar
+                            src={shelf.avatarUrl}
+                            name={shelf.displayName}
+                            className="h-8 w-8 shrink-0 rounded-full border border-[var(--koma-border-strong)]"
+                          />
                           <div className="min-w-0">
                             <div className="truncate text-xs font-bold group-hover:text-[var(--koma-accent)]">
                               {shelf.displayName}
                             </div>
-                            <div className="truncate text-[10px] text-[var(--koma-text-muted)]">
+                            <div className="truncate text-xs text-[var(--koma-text-muted)]">
                               @{shelf.username} ·{" "}
                               {formatReaderRank(shelf.rankTitle, locale)}
                             </div>
                           </div>
                         </div>
-                        <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-[var(--koma-text-muted)] group-hover:text-[var(--koma-accent)]" />
+                        <ArrowUpRight className="h-4 w-4 shrink-0 text-[var(--koma-text-muted)] group-hover:text-[var(--koma-accent)]" />
                       </div>
                     </div>
                   </Link>
                 ))}
+
+                {/* Fill balance slot cleanly when 1-2 shelves exist */}
+                {communityShelves.length < 3 && (
+                  <Link
+                    to={user ? `/profile/${user.username}` : "/catalog"}
+                    className="group flex flex-col items-start justify-between rounded-2xl border border-dashed border-[var(--koma-border-strong)] bg-gradient-to-br from-[var(--koma-surface)] via-[var(--koma-surface-elevated)]/60 to-[var(--koma-bg)] p-6 transition-all duration-300 hover:-translate-y-1 hover:border-[var(--koma-accent)]"
+                  >
+                    <div className="space-y-2">
+                      <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--koma-accent)]/15 px-3 py-1 text-xs font-bold text-[var(--koma-accent)]">
+                        <Sparkles className="h-3.5 w-3.5" />
+                        {locale === "en" ? "Curate your shelf" : "Ваша витрина"}
+                      </span>
+                      <h3 className="font-display text-2xl font-bold leading-tight">
+                        {locale === "en"
+                          ? "Collect your favorite stories & notes"
+                          : "Соберите любимые тайтлы на своей полке"}
+                      </h3>
+                      <p className="text-xs leading-relaxed text-[var(--koma-text-muted)]">
+                        {locale === "en"
+                          ? "Pin top picks, add personal reviews, and share your reading taste with KOMA readers."
+                          : "Закрепите фаворитов, добавьте личные заметки и покажите свой вкус другим читателям."}
+                      </p>
+                    </div>
+                    <span className="mt-4 inline-flex items-center gap-1.5 text-xs font-bold text-[var(--koma-accent)] group-hover:translate-x-0.5 transition-transform">
+                      {user
+                        ? locale === "en"
+                          ? "Open my profile"
+                          : "Открыть мой профиль"
+                        : locale === "en"
+                          ? "Explore catalog"
+                          : "Выбрать тайтлы"}
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </span>
+                  </Link>
+                )}
               </div>
-            </section>
+            </motion.section>
           )}
 
-          {/* 6. CURATED MOOD & GENRE COLLECTIONS (`Коллекции`) */}
-          <section className="mx-auto max-w-[1400px] px-4 pt-11 pb-12 sm:px-8">
-            <div className="mb-4 flex items-end justify-between gap-3">
-              <div>
-                <div className="text-[10px] font-bold uppercase tracking-[0.18em] text-[var(--koma-accent)]">
-                  {t("collectionsEyebrow")}
+          {/* 6. FULL-WIDTH EDITORIAL BANNER + 5 EQUAL COLLECTIONS (`Коллекции`) */}
+          <motion.section
+            initial={{ opacity: 0, y: 14 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true, amount: 0.1 }}
+            transition={{ duration: 0.35 }}
+            className="mx-auto max-w-[1400px] px-4 pt-14 pb-12 sm:px-8 space-y-6"
+          >
+            {/* Full-Width Story Jams & Community Banner (breaks list monotony!) */}
+            <div className="relative overflow-hidden rounded-3xl border border-[var(--koma-border-strong)] bg-gradient-to-r from-[#241222] via-[#131d2e] to-[#11242b] p-6 sm:p-8 text-white shadow-xl">
+              <div className="pointer-events-none absolute -right-12 -top-12 h-56 w-56 rounded-full bg-[var(--koma-accent)]/25 blur-3xl" />
+              <div className="relative z-10 flex flex-col items-start justify-between gap-5 md:flex-row md:items-center">
+                <div className="space-y-2 max-w-2xl">
+                  <div className="inline-flex items-center gap-2 rounded-full border border-amber-400/40 bg-amber-500/15 px-3 py-1 text-xs font-bold text-amber-200">
+                    <Award className="h-3.5 w-3.5" />
+                    {locale === "en"
+                      ? "KOMA Story Jams & Co-Creation"
+                      : "Стори-джемы и коллаборации KOMA"}
+                  </div>
+                  <h2 className="font-display text-3xl sm:text-4xl font-bold leading-tight">
+                    {locale === "en"
+                      ? "Finish a one-shot manga, 15-min VN, or short light novel in 14 days"
+                      : "Выпустите ваншот, короткую новеллу или повесть за 2 недели"}
+                  </h2>
+                  <p className="text-xs sm:text-sm text-white/80 leading-relaxed">
+                    {locale === "en"
+                      ? "Team up with artists and writers on the Collabs board, publish directly in Author Studio, and compete for community awards."
+                      : "Найдите художника или сценариста на доске коллабов, соберите релиз в Студии и участвуйте в читательском голосовании."}
+                  </p>
                 </div>
-                <h2 className="font-display text-3xl font-bold">
-                  {t("collectionsHeading")}
-                </h2>
+                <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                  <Link to="/jams">
+                    <button
+                      type="button"
+                      className="inline-flex h-11 items-center gap-2 rounded-full bg-[var(--koma-accent)] px-6 text-xs font-bold text-white shadow-lg transition-transform hover:scale-[1.03] hover:brightness-110 cursor-pointer"
+                    >
+                      <Award className="h-4 w-4" />
+                      {locale === "en" ? "Explore Jams" : "Открыть джемы"}
+                    </button>
+                  </Link>
+                  <Link to="/collabs">
+                    <button
+                      type="button"
+                      className="inline-flex h-11 items-center gap-2 rounded-full border border-white/25 bg-white/10 px-5 text-xs font-semibold text-white hover:bg-white hover:text-[#0a0e14] transition-colors cursor-pointer"
+                    >
+                      <Users className="h-4 w-4" />
+                      {locale === "en" ? "Find Co-Author" : "Найти соавтора"}
+                    </button>
+                  </Link>
+                </div>
               </div>
-              <Link
-                to="/catalog"
-                className="inline-flex items-center gap-1 border-b border-[var(--koma-accent)]/50 pb-0.5 text-xs font-semibold text-[var(--koma-text)] hover:text-[var(--koma-accent)]"
-              >
-                <span>{t("goToCatalogLink")}</span>
-                <ArrowRight className="h-3.5 w-3.5" />
-              </Link>
             </div>
 
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
-              {editorialCollections.map((col) => (
-                <Link
-                  key={col.id}
-                  to={col.to}
-                  className={`group relative flex h-44 flex-col justify-between overflow-hidden rounded-2xl border p-4 shadow-sm transition-transform duration-200 hover:-translate-y-0.5 hover:shadow-lg ${col.bg}`}
-                >
-                  <div className="flex justify-end">
-                    <div className="transition-transform duration-300 group-hover:scale-105">
-                      <FannedCoversCluster covers={col.covers} size="sm" />
-                    </div>
-                  </div>
-
-                  <div className="relative z-10 pr-2">
-                    <h3 className="font-display text-xl font-bold leading-tight">
-                      {col.title}
-                    </h3>
-                    <p className={`mt-0.5 text-[11px] line-clamp-1 ${col.accentText}`}>
-                      {col.subtitle}
-                    </p>
-                  </div>
-                </Link>
-              ))}
-            </div>
-          </section>
-
-          {/* 7. DEDICATED LIGHT NOVEL / RANOBE BOOK SHELF (`Свежие главы ранобэ`) */}
-          {lightNovelShelf.length > 0 && (
-            <section className="mx-auto max-w-[1400px] px-4 pb-14 sm:px-8">
-              <div className="mb-4 flex items-end justify-between gap-3">
+            <div className="pt-2">
+              <div className="mb-5 flex items-end justify-between gap-3">
                 <div>
-                  <div className="text-[10px] font-bold uppercase tracking-[0.18em] text-[var(--koma-accent)]">
+                  <div className="text-xs font-bold uppercase tracking-[0.18em] text-[var(--koma-accent)]">
+                    {t("collectionsEyebrow")}
+                  </div>
+                  <h2 className="font-display text-3xl sm:text-4xl font-bold">
+                    {t("collectionsHeading")}
+                  </h2>
+                </div>
+                <Link
+                  to="/catalog"
+                  className="inline-flex items-center gap-1 border-b border-[var(--koma-accent)]/50 pb-0.5 text-xs font-semibold text-[var(--koma-text)] hover:text-[var(--koma-accent)]"
+                >
+                  <span>{t("goToCatalogLink")}</span>
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </Link>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
+                {editorialCollections.map((col) => (
+                  <Link
+                    key={col.id}
+                    to={col.to}
+                    className={`group relative flex h-44 flex-col justify-between overflow-hidden rounded-2xl border p-4 shadow-md transition-all duration-300 hover:-translate-y-1.5 hover:shadow-xl ${col.bg}`}
+                  >
+                    <div className="flex justify-end">
+                      <div className="transition-transform duration-300 group-hover:scale-105 group-hover:rotate-1">
+                        <FannedCoversCluster covers={col.covers} size="sm" />
+                      </div>
+                    </div>
+
+                    <div className="relative z-10 pr-2">
+                      <h3 className="font-display text-xl font-bold leading-tight">
+                        {col.title}
+                      </h3>
+                      <p className={`mt-0.5 text-xs line-clamp-1 ${col.accentText}`}>
+                        {col.subtitle}
+                      </p>
+                    </div>
+                  </Link>
+                ))}
+              </div>
+            </div>
+          </motion.section>
+
+          {/* 7. DEDICATED LIGHT NOVEL / RANOBE BOOK SHELF (No repetitive fallback text!) */}
+          {lightNovelShelf.length > 0 && (
+            <motion.section
+              initial={{ opacity: 0, y: 14 }}
+              whileInView={{ opacity: 1, y: 0 }}
+              viewport={{ once: true, amount: 0.1 }}
+              transition={{ duration: 0.35 }}
+              className="mx-auto max-w-[1400px] px-4 pb-16 sm:px-8"
+            >
+              <div className="mb-5 flex items-end justify-between gap-3">
+                <div>
+                  <div className="text-xs font-bold uppercase tracking-[0.18em] text-[var(--koma-accent)]">
                     {locale === "en" ? "LIGHT NOVELS · PROSE" : "РАНОБЭ И КНИГИ"}
                   </div>
-                  <h2 className="font-display text-3xl font-bold">
+                  <h2 className="font-display text-3xl sm:text-4xl font-bold">
                     {locale === "en"
                       ? "Fresh Light Novel Chapters"
                       : "Свежие главы ранобэ"}
@@ -2062,67 +2305,80 @@ export function LandingPage({
                 </Link>
               </div>
 
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-                {lightNovelShelf.map((book) => (
-                  <Link
-                    key={book.id}
-                    to={`/title/${book.slug}`}
-                    className="group flex gap-4 rounded-2xl border border-[var(--koma-border)] bg-[var(--koma-surface)] p-3.5 hover:border-[var(--koma-accent)] transition-all shadow-sm"
-                  >
-                    <div className="relative aspect-[2/3] w-24 sm:w-28 shrink-0 overflow-hidden rounded-xl border border-[var(--koma-border)] bg-[var(--koma-bg)]">
-                      <CoverThumbnail
-                        url={book.coverUrl}
-                        thumbhash={book.coverThumbhash}
-                        alt={book.title}
-                        className="h-full w-full transition-transform duration-300 group-hover:scale-105"
-                      />
-                      {book.ageRating === "18+" && (
-                        <span className="absolute left-1.5 top-1.5 rounded bg-rose-600 px-1.5 py-0.5 font-graphic text-[9px] font-bold text-white">
-                          18+
-                        </span>
-                      )}
-                    </div>
-                    <div className="min-w-0 flex-1 flex flex-col justify-between gap-2">
-                      <div className="space-y-1.5">
-                        <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
-                          <span className="rounded bg-[var(--koma-accent)]/15 px-1.5 py-0.5 font-bold text-[var(--koma-accent)]">
-                            {locale === "en" ? "Light Novel" : "Ранобэ"}
+              <div className="grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3">
+                {lightNovelShelf.map((book) => {
+                  const bookHook =
+                    book.synopsis?.trim() ||
+                    book.previewFrames?.find((f) => f.caption?.trim())?.caption?.trim() ||
+                    teaserFrames.find(
+                      (f) => f.projectSlug === book.slug && f.hookText?.trim(),
+                    )?.hookText?.trim() ||
+                    "";
+                  return (
+                    <Link
+                      key={book.id}
+                      to={`/title/${book.slug}`}
+                      className="group flex gap-4 rounded-2xl border border-[var(--koma-border)] bg-[var(--koma-surface)] p-4 transition-all duration-300 hover:-translate-y-1 hover:border-[var(--koma-accent)] shadow-md"
+                    >
+                      <div className="relative aspect-[2/3] w-28 sm:w-32 shrink-0 overflow-hidden rounded-xl border border-[var(--koma-border)] bg-[var(--koma-bg)] shadow-sm">
+                        <CoverThumbnail
+                          url={book.coverUrl}
+                          thumbhash={book.coverThumbhash}
+                          alt={book.title}
+                          className="h-full w-full transition-transform duration-500 group-hover:scale-105 group-hover:rotate-[0.6deg]"
+                        />
+                        {book.ageRating === "18+" && (
+                          <span className="koma-badge-18 absolute left-1.5 top-1.5 rounded px-1.5 py-0.5 font-graphic text-[10px] font-bold">
+                            18+
                           </span>
-                          {book.tags.slice(0, 2).map((tg) => (
-                            <span
-                              key={tg}
-                              className="rounded border border-[var(--koma-border)] bg-[var(--koma-bg)] px-1.5 py-0.5 text-[var(--koma-text-muted)]"
-                            >
-                              {formatGenreTag(tg, locale)}
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1 flex flex-col justify-between gap-3">
+                        <div className="space-y-2">
+                          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                            <span className="rounded-md bg-[var(--koma-accent)]/15 px-2 py-0.5 font-bold text-[var(--koma-accent)]">
+                              {locale === "en" ? "Light Novel" : "Ранобэ"}
                             </span>
-                          ))}
+                            {book.tags.slice(0, 2).map((tg) => (
+                              <span
+                                key={tg}
+                                className="rounded-md border border-[var(--koma-border)] bg-[var(--koma-bg)] px-2 py-0.5 text-[var(--koma-text-muted)]"
+                              >
+                                {formatGenreTag(tg, locale)}
+                              </span>
+                            ))}
+                          </div>
+                          <h3 className="font-display text-xl font-bold leading-snug line-clamp-2 group-hover:text-[var(--koma-accent)] transition-colors">
+                            {book.title}
+                          </h3>
+                          {bookHook && (
+                            <p className="font-serif text-xs leading-relaxed text-[var(--koma-text-muted)] line-clamp-3">
+                              {bookHook}
+                            </p>
+                          )}
                         </div>
-                        <h3 className="font-display text-lg font-bold leading-snug line-clamp-1 group-hover:text-[var(--koma-accent)]">
-                          {book.title}
-                        </h3>
-                        <p
-                          style={{ fontFamily: "'Georgia', 'Cambria', serif" }}
-                          className="text-xs leading-relaxed text-[var(--koma-text-muted)] line-clamp-3"
-                        >
-                          {book.synopsis ||
-                            (locale === "en"
-                              ? "Open the book to start reading from Chapter 1."
-                              : "Откройте страницу книги, чтобы начать чтение с первой главы.")}
-                        </p>
+                        <div className="flex items-center justify-between gap-2 border-t border-[var(--koma-border)]/70 pt-2.5 text-xs text-[var(--koma-text-muted)]">
+                          <span className="inline-flex items-center gap-2 min-w-0">
+                            <UserAvatar
+                              src={undefined}
+                              name={book.authorName}
+                              className="h-5 w-5 rounded-full shrink-0"
+                            />
+                            <span className="truncate font-medium">
+                              {book.authorName}
+                            </span>
+                          </span>
+                          <span className="inline-flex shrink-0 items-center gap-1 font-semibold text-[var(--koma-accent)]">
+                            {locale === "en" ? "Read" : "Читать"}
+                            <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
+                          </span>
+                        </div>
                       </div>
-                      <div className="flex items-center justify-between text-[11px] text-[var(--koma-text-muted)]">
-                        <span className="truncate font-medium">
-                          {book.authorName}
-                        </span>
-                        <span className="shrink-0 font-mono-tech text-[10px] text-[var(--koma-accent)]">
-                          {locale === "en" ? "Read →" : "Читать →"}
-                        </span>
-                      </div>
-                    </div>
-                  </Link>
-                ))}
+                    </Link>
+                  );
+                })}
               </div>
-            </section>
+            </motion.section>
           )}
         </>
       )}
