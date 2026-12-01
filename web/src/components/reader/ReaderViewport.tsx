@@ -61,6 +61,9 @@ interface ReaderViewportProps {
   studioUrl?: string;
   totalEndingsCount?: number;
   discoveredEndingsCount?: number;
+  nextChapterTitle?: string;
+  onGoNextChapter?: () => void;
+  onPageProgress?: (current: number, total: number) => void;
   onAdvanceNext: () => void;
   onChoose: (edgeId: string) => void;
   onResolvePuzzle?: (passed: boolean) => void;
@@ -194,6 +197,9 @@ export function ReaderViewport({
   studioUrl,
   totalEndingsCount = 1,
   discoveredEndingsCount = 0,
+  nextChapterTitle,
+  onGoNextChapter,
+  onPageProgress,
   onAdvanceNext,
   onChoose,
   onResolvePuzzle,
@@ -329,6 +335,25 @@ export function ReaderViewport({
     [fullLinearOrder, snapshot.currentNodeId],
   );
 
+  useEffect(() => {
+    if (!onPageProgress) return;
+    const total = Math.max(1, fullLinearOrder.length || chapterGraph?.nodes.length || 1);
+    const cur =
+      currentLinearIdx >= 0
+        ? currentLinearIdx + 1
+        : snapshot.isEnding
+          ? total
+          : Math.min(total, Math.max(1, snapshot.visitedNodes.length));
+    onPageProgress(cur, total);
+  }, [
+    onPageProgress,
+    currentLinearIdx,
+    fullLinearOrder.length,
+    chapterGraph?.nodes.length,
+    snapshot.isEnding,
+    snapshot.visitedNodes.length,
+  ]);
+
   const guidedFrames = snapshot.guidedFrames ?? [];
   const hasGuidedFrames = guidedFrames.length > 0;
 
@@ -405,6 +430,10 @@ export function ReaderViewport({
     }
     if (snapshot.canAdvanceNext) {
       onAdvanceNext();
+      return;
+    }
+    if (snapshot.availableChoices.length === 0 && onGoNextChapter) {
+      onGoNextChapter();
     }
   }, [
     guidedEnabled,
@@ -417,8 +446,10 @@ export function ReaderViewport({
     onJumpToNode,
     snapshot.coverSpreadOffset,
     snapshot.canAdvanceNext,
+    snapshot.availableChoices.length,
     fullLinearOrder,
     onAdvanceNext,
+    onGoNextChapter,
   ]);
 
   const handleGuidedOrBack = useCallback(() => {
@@ -611,13 +642,19 @@ export function ReaderViewport({
     }
     if (snapshot.canAdvanceNext) {
       onAdvanceNext();
+      return;
+    }
+    if (snapshot.availableChoices.length === 0 && onGoNextChapter) {
+      onGoNextChapter();
     }
   }, [
     isTyping,
     fullNovelText.length,
     hasMoreNovelLines,
     snapshot.canAdvanceNext,
+    snapshot.availableChoices.length,
     onAdvanceNext,
+    onGoNextChapter,
   ]);
 
   const handleSceneStepBack = useCallback(() => {
@@ -679,7 +716,8 @@ export function ReaderViewport({
         if (
           isTyping ||
           hasMoreNovelLines ||
-          (snapshot.canAdvanceNext && snapshot.availableChoices.length === 0)
+          ((snapshot.canAdvanceNext || Boolean(onGoNextChapter)) &&
+            snapshot.availableChoices.length === 0)
         ) {
           e.preventDefault();
           handleSceneAdvance();
@@ -708,6 +746,7 @@ export function ReaderViewport({
     handleSceneAdvance,
     handleSceneStepBack,
     onChoose,
+    onGoNextChapter,
   ]);
 
   useEffect(() => {
@@ -788,12 +827,20 @@ export function ReaderViewport({
 
   const maxColStyle = embedded
     ? undefined
-    : { maxWidth: `${settings.maxStripWidth}px` };
+    : {
+        maxWidth: `${settings.maxStripWidth}px`,
+        filter:
+          settings.brightness < 100
+            ? `brightness(${settings.brightness}%)`
+            : undefined,
+      };
 
   const fitHeightClass =
     !embedded && settings.pageFit === "height"
-      ? "max-h-[82dvh] w-auto mx-auto"
-      : "w-full";
+      ? "max-h-[84dvh] w-auto mx-auto"
+      : settings.upscaleImages
+        ? "w-full"
+        : "w-full";
 
   // ============================================================================
   // MODE 1: MANHWA / WEBTOON VERTICAL SCROLL (WITH AMBIENT COLOR CROSSFADE)
@@ -954,11 +1001,35 @@ export function ReaderViewport({
                 snapshot={snapshot}
                 totalEndingsCount={totalEndingsCount}
                 discoveredEndingsCount={discoveredEndingsCount}
+                nextChapterTitle={nextChapterTitle}
+                onGoNextChapter={onGoNextChapter}
                 onAdvanceNext={onAdvanceNext}
                 onChoose={onChoose}
                 onStepBack={onStepBack}
                 onRestart={onRestart}
               />
+            )}
+
+            {/* Full-Width End-of-Strip Tap Zone -> Next Chapter (MangaLib-style) */}
+            {!embedded && onGoNextChapter && snapshot.availableChoices.length === 0 && (
+              <button
+                type="button"
+                onClick={onGoNextChapter}
+                className="group flex w-full items-center justify-between gap-3 rounded-xl border border-[var(--koma-accent)]/50 bg-[var(--koma-accent)]/12 px-5 py-4 text-left transition-all hover:bg-[var(--koma-accent)] hover:text-white cursor-pointer"
+              >
+                <div className="min-w-0">
+                  <div className="font-mono-tech text-[10px] font-bold uppercase tracking-widest text-[var(--koma-accent)] group-hover:text-white/85">
+                    {isEn
+                      ? "TAP ANYWHERE HERE TO CONTINUE"
+                      : "НАЖМИТЕ ДЛЯ ПЕРЕХОДА К СЛЕДУЮЩЕЙ ГЛАВЕ"}
+                  </div>
+                  <div className="truncate font-display text-xl font-bold">
+                    {nextChapterTitle ??
+                      (isEn ? "Next Chapter" : "Следующая глава")}
+                  </div>
+                </div>
+                <ArrowRight className="h-5 w-5 shrink-0 transition-transform group-hover:translate-x-1" />
+              </button>
             )}
           </div>
         </div>
@@ -1123,6 +1194,19 @@ export function ReaderViewport({
               {isEn ? "Next" : "Дальше"}
               <ArrowRight className="h-3.5 w-3.5" />
             </Button>
+          ) : onGoNextChapter ? (
+            <Button size="sm" variant="plate" onClick={onGoNextChapter}>
+              <span>
+                {nextChapterTitle
+                  ? isEn
+                    ? `Next: ${nextChapterTitle}`
+                    : `След. глава: ${nextChapterTitle}`
+                  : isEn
+                    ? "Next Chapter"
+                    : "Следующая глава"}
+              </span>
+              <ArrowRight className="h-3.5 w-3.5" />
+            </Button>
           ) : (
             <EndingBanner
               isEnding={snapshot.isEnding}
@@ -1172,11 +1256,20 @@ export function ReaderViewport({
               ? Math.max(settings.maxStripWidth, 1260)
               : settings.maxStripWidth
           }px`,
+          filter:
+            settings.brightness < 100
+              ? `brightness(${settings.brightness}%)`
+              : undefined,
         };
 
-    const canGoForward =
+    const canAdvancePage =
       (guidedEnabled && hasGuidedFrames && guidedFrameIdx < guidedFrames.length - 1) ||
       snapshot.canAdvanceNext;
+    const isLastPageJumpToNextChapter =
+      !canAdvancePage &&
+      snapshot.availableChoices.length === 0 &&
+      Boolean(onGoNextChapter);
+    const canGoForward = canAdvancePage || isLastPageJumpToNextChapter;
     const canGoBackward =
       (guidedEnabled && hasGuidedFrames && guidedFrameIdx > 0) ||
       snapshot.canStepBack;
@@ -1302,14 +1395,41 @@ export function ReaderViewport({
               )}
             </div>
 
-            <span className="font-mono-tech uppercase tracking-wider text-[var(--koma-text-muted)]">
-              {partnerNode
-                ? `${snapshot.title} + ${partnerNode.title}`
-                : isSingleWideSpread
-                  ? `${snapshot.title} · ${isEn ? "Spread" : "Разворот"}`
-                  : snapshot.title}
-            </span>
+            {!settings.hidePageNumbers && (
+              <span className="font-mono-tech uppercase tracking-wider text-[var(--koma-text-muted)]">
+                {currentLinearIdx >= 0 && fullLinearOrder.length > 0
+                  ? `${currentLinearIdx + 1} / ${fullLinearOrder.length} · `
+                  : ""}
+                {partnerNode
+                  ? `${snapshot.title} + ${partnerNode.title}`
+                  : isSingleWideSpread
+                    ? `${snapshot.title} · ${isEn ? "Spread" : "Разворот"}`
+                    : snapshot.title}
+              </span>
+            )}
           </div>
+        )}
+
+        {/* Optional Full-Screen Edge Tap Zones (`tapZoneScope === "screen"`) */}
+        {!embedded && settings.tapZoneScope === "screen" && (
+          <>
+            {leftAction && (
+              <button
+                type="button"
+                aria-label={isPagedReversed ? "Forward" : "Back"}
+                onClick={leftAction}
+                className="fixed inset-y-14 left-0 z-10 w-[18vw] bg-transparent cursor-pointer"
+              />
+            )}
+            {rightAction && (
+              <button
+                type="button"
+                aria-label={isPagedReversed ? "Back" : "Forward"}
+                onClick={rightAction}
+                className="fixed inset-y-14 right-0 z-10 w-[18vw] bg-transparent cursor-pointer"
+              />
+            )}
+          </>
         )}
 
         <AnimatePresence mode="wait">
@@ -1406,12 +1526,16 @@ export function ReaderViewport({
                 onClick={leftAction}
                 className="group absolute inset-y-0 left-0 z-20 w-[33%] cursor-pointer bg-transparent text-left"
               >
-                <span className="ml-3 inline-flex items-center gap-1 bg-black/65 px-2 py-1 font-mono-tech text-[10px] uppercase tracking-wider text-white opacity-0 transition-opacity group-hover:opacity-100">
+                <span className="ml-3 inline-flex items-center gap-1 rounded bg-black/75 px-2.5 py-1 font-mono-tech text-[10px] uppercase tracking-wider text-white opacity-0 transition-opacity group-hover:opacity-100">
                   <ArrowLeft className="h-3 w-3" />
                   {isPagedReversed
-                    ? isEn
-                      ? "Next"
-                      : "Следующая"
+                    ? isLastPageJumpToNextChapter
+                      ? isEn
+                        ? "Next Chapter"
+                        : "След. глава"
+                      : isEn
+                        ? "Next"
+                        : "Следующая"
                     : isEn
                       ? "Back"
                       : "Назад"}
@@ -1441,14 +1565,18 @@ export function ReaderViewport({
                 onClick={rightAction}
                 className="group absolute inset-y-0 right-0 z-20 w-[33%] cursor-pointer bg-transparent text-right"
               >
-                <span className="mr-3 inline-flex items-center gap-1 bg-black/65 px-2 py-1 font-mono-tech text-[10px] uppercase tracking-wider text-white opacity-0 transition-opacity group-hover:opacity-100">
+                <span className="mr-3 inline-flex items-center gap-1 rounded bg-black/75 px-2.5 py-1 font-mono-tech text-[10px] uppercase tracking-wider text-white opacity-0 transition-opacity group-hover:opacity-100">
                   {isPagedReversed
                     ? isEn
                       ? "Back"
                       : "Назад"
-                    : isEn
-                      ? "Next"
-                      : "Следующая"}
+                    : isLastPageJumpToNextChapter
+                      ? isEn
+                        ? "Next Chapter"
+                        : "След. глава"
+                      : isEn
+                        ? "Next"
+                        : "Следующая"}
                   <ArrowRight className="h-3 w-3" />
                 </span>
               </button>
@@ -1457,14 +1585,24 @@ export function ReaderViewport({
         </AnimatePresence>
 
         {/* Spatial Bottom Navigation Bar */}
-        <div className="flex w-full flex-wrap items-center justify-between gap-2 border border-[var(--koma-border)] bg-[var(--koma-surface)] p-3">
+        <div className="flex w-full flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--koma-border)] bg-[var(--koma-surface)] p-3">
           {isPagedReversed ? (
             <>
               <div>
                 {canGoForward ? (
                   <Button variant="plate" size="sm" onClick={handleGuidedOrNext}>
                     <ArrowLeft className="h-3.5 w-3.5" />
-                    {isEn ? "Next Page" : "Следующая стр."}
+                    {isLastPageJumpToNextChapter
+                      ? nextChapterTitle
+                        ? isEn
+                          ? `Next Chapter: ${nextChapterTitle}`
+                          : `След. глава: ${nextChapterTitle}`
+                        : isEn
+                          ? "Next Chapter"
+                          : "Следующая глава"
+                      : isEn
+                        ? "Next Page"
+                        : "Следующая стр."}
                   </Button>
                 ) : (
                   <EndingBanner
@@ -1475,6 +1613,13 @@ export function ReaderViewport({
                   />
                 )}
               </div>
+              {!settings.hidePageNumbers &&
+                currentLinearIdx >= 0 &&
+                fullLinearOrder.length > 0 && (
+                  <span className="font-mono-tech text-xs font-bold text-[var(--koma-text-muted)]">
+                    {currentLinearIdx + 1} / {fullLinearOrder.length}
+                  </span>
+                )}
               <div>
                 {canGoBackward && (
                   <Button size="sm" variant="outline" onClick={handleGuidedOrBack}>
@@ -1494,10 +1639,27 @@ export function ReaderViewport({
                   </Button>
                 )}
               </div>
+              {!settings.hidePageNumbers &&
+                currentLinearIdx >= 0 &&
+                fullLinearOrder.length > 0 && (
+                  <span className="font-mono-tech text-xs font-bold text-[var(--koma-text-muted)]">
+                    {currentLinearIdx + 1} / {fullLinearOrder.length}
+                  </span>
+                )}
               <div className="ml-auto">
                 {canGoForward ? (
                   <Button variant="plate" size="sm" onClick={handleGuidedOrNext}>
-                    {isEn ? "Next" : "Далее"}
+                    {isLastPageJumpToNextChapter
+                      ? nextChapterTitle
+                        ? isEn
+                          ? `Next Chapter: ${nextChapterTitle}`
+                          : `След. глава: ${nextChapterTitle}`
+                        : isEn
+                          ? "Next Chapter"
+                          : "Следующая глава"
+                      : isEn
+                        ? "Next"
+                        : "Далее"}
                     <ArrowRight className="h-3.5 w-3.5" />
                   </Button>
                 ) : (
@@ -1642,8 +1804,13 @@ export function ReaderViewport({
           exit={sceneMotion.exit}
           transition={sceneMotion.transition}
           className={`koma-gpu-layer relative overflow-hidden border border-[var(--koma-border-strong)] bg-[#0b1017] shadow-2xl ${
-            landscapeFullscreen ? "mx-auto max-h-[76%] w-full max-w-5xl" : ""
+            landscapeFullscreen ? "mx-auto w-full max-w-5xl" : ""
           }`}
+          style={
+            settings.brightness < 100
+              ? { filter: `brightness(${settings.brightness}%)` }
+              : undefined
+          }
         >
           {/* White Flash Effect Overlay */}
           {snapshot.sceneEffect === "flashWhite" && !settings.reducedMotion && (
@@ -1858,7 +2025,7 @@ export function ReaderViewport({
                 isTyping={isTyping}
                 canAdvance={
                   hasMoreNovelLines ||
-                  (snapshot.canAdvanceNext &&
+                  ((snapshot.canAdvanceNext || Boolean(onGoNextChapter)) &&
                     snapshot.availableChoices.length === 0)
                 }
                 stepLabel={
@@ -1893,6 +2060,8 @@ export function ReaderViewport({
           snapshot={navBarSnapshot}
           totalEndingsCount={totalEndingsCount}
           discoveredEndingsCount={discoveredEndingsCount}
+          nextChapterTitle={nextChapterTitle}
+          onGoNextChapter={onGoNextChapter}
           onAdvanceNext={handleSceneAdvance}
           onChoose={onChoose}
           onStepBack={handleSceneStepBack}
@@ -2539,6 +2708,8 @@ function ChoiceAndNavBar({
   snapshot,
   totalEndingsCount,
   discoveredEndingsCount,
+  nextChapterTitle,
+  onGoNextChapter,
   onAdvanceNext,
   onChoose,
   onStepBack,
@@ -2548,6 +2719,8 @@ function ChoiceAndNavBar({
   snapshot: RuntimeSnapshot;
   totalEndingsCount: number;
   discoveredEndingsCount: number;
+  nextChapterTitle?: string;
+  onGoNextChapter?: () => void;
   onAdvanceNext: () => void;
   onChoose: (edgeId: string) => void;
   onStepBack: () => void;
@@ -2615,6 +2788,17 @@ function ChoiceAndNavBar({
             {snapshot.canAdvanceNext && snapshot.availableChoices.length === 0 ? (
               <Button variant="plate" size="sm" onClick={onAdvanceNext}>
                 {isEn ? "Next" : "Далее"}
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Button>
+            ) : snapshot.availableChoices.length === 0 && onGoNextChapter ? (
+              <Button variant="plate" size="sm" onClick={onGoNextChapter}>
+                {nextChapterTitle
+                  ? isEn
+                    ? `Next Chapter: ${nextChapterTitle}`
+                    : `След. глава: ${nextChapterTitle}`
+                  : isEn
+                    ? "Next Chapter"
+                    : "Следующая глава"}
                 <ArrowRight className="h-3.5 w-3.5" />
               </Button>
             ) : (

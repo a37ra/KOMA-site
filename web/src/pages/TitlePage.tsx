@@ -523,6 +523,71 @@ export function TitlePage() {
                       {tr("в списках", "shelved")}
                     </span>
                   </div>
+
+                  {/* Structured Manga Info Sidebar Card (Screenshot 6 style) */}
+                  <div className="rounded-xl border border-[var(--koma-border)] bg-[var(--koma-surface)] p-4 space-y-2.5 text-xs">
+                    {[
+                      [
+                        tr("Тип", "Format"),
+                        renderModeLabelLocalized(
+                          detail.project.primaryFormat,
+                          locale,
+                          false,
+                        ),
+                      ],
+                      [
+                        tr("Выпуск", "Release Year"),
+                        isEn
+                          ? String(new Date(detail.project.createdAt).getFullYear())
+                          : `${new Date(detail.project.createdAt).getFullYear()} г.`,
+                      ],
+                      [tr("Глав", "Chapters"), String(detail.chapters.length)],
+                      [
+                        tr("Статус", "Status"),
+                        formatReleaseStatus(detail.project.releaseStatus, locale),
+                      ],
+                      [
+                        tr("Возрастной рейтинг", "Age Rating"),
+                        detail.project.ageRating,
+                      ],
+                      [
+                        tr("Время чтения", "Est. Reading Time"),
+                        `~${formatReadingDuration(detail.project.estimatedMinutes, locale)}`,
+                      ],
+                    ].map(([lbl, val]) => (
+                      <div key={lbl} className="space-y-0.5">
+                        <div className="text-[11px] text-[var(--koma-text-muted)]">
+                          {lbl}
+                        </div>
+                        <div className="font-semibold text-[var(--koma-text)]">
+                          {val}
+                        </div>
+                      </div>
+                    ))}
+
+                    <div className="space-y-0.5 pt-0.5 border-t border-[var(--koma-border)]">
+                      <div className="text-[11px] text-[var(--koma-text-muted)]">
+                        {tr("Автор и художник", "Author & Artist")}
+                      </div>
+                      <Link
+                        to={`/profile/${detail.project.authorUsername}`}
+                        className="inline-block font-semibold text-[var(--koma-text)] hover:text-[var(--koma-accent)]"
+                      >
+                        {detail.project.authorName} (@{detail.project.authorUsername})
+                      </Link>
+                    </div>
+
+                    {detail.project.subtitle && (
+                      <div className="space-y-0.5 pt-0.5 border-t border-[var(--koma-border)]">
+                        <div className="text-[11px] text-[var(--koma-text-muted)]">
+                          {tr("Подзаголовок / альт. название", "Subtitle / Alt Title")}
+                        </div>
+                        <div className="font-medium text-[var(--koma-text)]">
+                          {detail.project.subtitle}
+                        </div>
+                      </div>
+                    )}
+                  </div>
                 </div>
               </div>
 

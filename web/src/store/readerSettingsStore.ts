@@ -3,13 +3,20 @@ import { persist } from "zustand/middleware";
 
 export type DirectionOverride = "auto" | "rtl" | "ltr" | "scroll";
 export type PageFitMode = "width" | "height";
+export type ReaderThemeMode = "site" | "dark" | "light" | "oled";
+export type TapZoneScope = "image" | "screen";
 
 interface ReaderSettingsState {
   directionOverride: DirectionOverride;
   pageFit: PageFitMode;
+  readerTheme: ReaderThemeMode;
+  tapZoneScope: TapZoneScope;
+  upscaleImages: boolean;
+  brightness: number;
   maxStripWidth: number;
   fontSize: number;
   oledBlack: boolean;
+  hidePageNumbers: boolean;
   reducedMotion: boolean;
   isMuted: boolean;
   ambientVolume: number;
@@ -18,9 +25,14 @@ interface ReaderSettingsState {
 
   setDirectionOverride: (v: DirectionOverride) => void;
   setPageFit: (v: PageFitMode) => void;
+  setReaderTheme: (v: ReaderThemeMode) => void;
+  setTapZoneScope: (v: TapZoneScope) => void;
+  setUpscaleImages: (v: boolean) => void;
+  setBrightness: (pct: number) => void;
   setMaxStripWidth: (px: number) => void;
   setFontSize: (px: number) => void;
   setOledBlack: (v: boolean) => void;
+  setHidePageNumbers: (v: boolean) => void;
   setReducedMotion: (v: boolean) => void;
   toggleMute: () => void;
   setAmbientVolume: (v: number) => void;
@@ -33,9 +45,14 @@ export const useReaderSettingsStore = create<ReaderSettingsState>()(
     (set, get) => ({
       directionOverride: "auto",
       pageFit: "width",
-      maxStripWidth: 800,
+      readerTheme: "dark",
+      tapZoneScope: "image",
+      upscaleImages: false,
+      brightness: 100,
+      maxStripWidth: 840,
       fontSize: 16,
       oledBlack: false,
+      hidePageNumbers: false,
       reducedMotion: false,
       isMuted: false,
       ambientVolume: 0.65,
@@ -44,9 +61,24 @@ export const useReaderSettingsStore = create<ReaderSettingsState>()(
 
       setDirectionOverride: (directionOverride) => set({ directionOverride }),
       setPageFit: (pageFit) => set({ pageFit }),
-      setMaxStripWidth: (maxStripWidth) => set({ maxStripWidth }),
+      setReaderTheme: (readerTheme) =>
+        set({
+          readerTheme,
+          oledBlack: readerTheme === "oled",
+        }),
+      setTapZoneScope: (tapZoneScope) => set({ tapZoneScope }),
+      setUpscaleImages: (upscaleImages) => set({ upscaleImages }),
+      setBrightness: (brightness) =>
+        set({ brightness: Math.max(35, Math.min(100, brightness)) }),
+      setMaxStripWidth: (maxStripWidth) =>
+        set({ maxStripWidth: Math.max(520, Math.min(1440, maxStripWidth)) }),
       setFontSize: (fontSize) => set({ fontSize }),
-      setOledBlack: (oledBlack) => set({ oledBlack }),
+      setOledBlack: (oledBlack) =>
+        set({
+          oledBlack,
+          readerTheme: oledBlack ? "oled" : "dark",
+        }),
+      setHidePageNumbers: (hidePageNumbers) => set({ hidePageNumbers }),
       setReducedMotion: (reducedMotion) => {
         if (reducedMotion) {
           document.documentElement.dataset.reducedMotion = "true";
@@ -61,7 +93,7 @@ export const useReaderSettingsStore = create<ReaderSettingsState>()(
       setShowAdultThumbnails: (showAdultThumbnails) => set({ showAdultThumbnails }),
     }),
     {
-      name: "koma-reader-settings-v5",
+      name: "koma-reader-settings-v6",
       onRehydrateStorage: () => (state) => {
         if (state?.reducedMotion) {
           document.documentElement.dataset.reducedMotion = "true";

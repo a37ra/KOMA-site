@@ -10,6 +10,8 @@ import {
   ArrowLeft,
   Bookmark,
   Bug,
+  ChevronLeft,
+  ChevronRight,
   ExternalLink,
   FastForward,
   GitBranch,
@@ -20,7 +22,7 @@ import {
   QrCode,
   Save,
   Send,
-  Sliders,
+  Settings,
   Volume2,
   VolumeX,
 } from "lucide-react";
@@ -165,6 +167,12 @@ export function ReaderPage() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
   const [ageGateOpen, setAgeGateOpen] = useState(false);
+  const [pageProg, setPageProg] = useState<{ cur: number; total: number }>({
+    cur: 1,
+    total: 1,
+  });
+  const [scrollProg, setScrollProg] = useState<number>(0);
+  const commentsSectionRef = useRef<HTMLElement | null>(null);
 
   const sessionRef = useRef<KomaRuntimeSession | null>(null);
   const scrollPctRef = useRef<number>(0);
@@ -694,171 +702,275 @@ export function ReaderPage() {
   const allowAudio =
     effectiveFormat === "visualNovel" || effectiveFormat === "hybridComic";
 
+  const sortedChapters = useMemo(
+    () =>
+      [...(detail?.chapters ?? [])].sort(
+        (a, b) => a.chapterNumber - b.chapterNumber,
+      ),
+    [detail?.chapters],
+  );
+
+  const currentChapterIdx = useMemo(
+    () =>
+      chapter
+        ? sortedChapters.findIndex((c) => c.slug === chapter.slug)
+        : -1,
+    [sortedChapters, chapter],
+  );
+
+  const prevChapter =
+    currentChapterIdx > 0 ? sortedChapters[currentChapterIdx - 1] : null;
+  const nextChapter =
+    currentChapterIdx >= 0 && currentChapterIdx + 1 < sortedChapters.length
+      ? sortedChapters[currentChapterIdx + 1]
+      : null;
+
+  const handleGoNextChapter = useCallback(() => {
+    if (!nextChapter) return;
+    window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
+    navigate(`/read/${slug}/${nextChapter.slug}?fresh=1`);
+  }, [nextChapter, navigate, slug]);
+
+  const handleGoPrevChapter = useCallback(() => {
+    if (!prevChapter) return;
+    window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
+    navigate(`/read/${slug}/${prevChapter.slug}?fresh=1`);
+  }, [prevChapter, navigate, slug]);
+
+  const isScrollMode =
+    settings.directionOverride === "scroll" ||
+    (settings.directionOverride === "auto" &&
+      effectiveFormat === "manhwaScroll");
+
+  const hudProgressPct = isScrollMode
+    ? Math.min(100, Math.max(2, Math.round(scrollProg * 100)))
+    : Math.min(
+        100,
+        Math.max(
+          2,
+          Math.round((pageProg.cur / Math.max(1, pageProg.total)) * 100),
+        ),
+      );
+
+  const readerBgStyle = useMemo(() => {
+    if (settings.readerTheme === "oled" || settings.oledBlack) {
+      return { backgroundColor: "#000000", color: "#f1f3f9" };
+    }
+    if (settings.readerTheme === "light") {
+      return { backgroundColor: "#f3f4f7", color: "#12151e" };
+    }
+    if (settings.readerTheme === "dark") {
+      return { backgroundColor: "#0c0f15", color: "#eef2f8" };
+    }
+    return undefined;
+  }, [settings.readerTheme, settings.oledBlack]);
+
   return (
     <div
-      style={settings.oledBlack ? { backgroundColor: "#000000" } : undefined}
-      className="min-h-dvh flex flex-col bg-[var(--koma-bg)] text-[var(--koma-text)] pb-safe"
+      style={readerBgStyle}
+      className="min-h-dvh flex flex-col bg-[var(--koma-bg)] text-[var(--koma-text)] pb-safe transition-colors"
     >
-      {/* Collapsible Distraction-Free Reader HUD */}
+      {/* MangaLib-Inspired Top Reader HUD with < Глава X > Switcher & Progress Bar */}
       {!hudHidden && (
-        <header className="sticky top-0 z-40 border-b border-[var(--koma-border)] bg-[var(--koma-header-bg)] pt-safe backdrop-blur-md">
-          <div className="mx-auto flex h-13 max-w-[1440px] items-center justify-between gap-2 px-3 sm:px-6">
-            <div className="flex items-center gap-2 min-w-0">
-              <Link to={`/title/${slug}`}>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  aria-label={isEn ? "Back to title page" : "К описанию тайтла"}
-                >
-                  <ArrowLeft className="h-4 w-4" />
-                </Button>
+        <header className="sticky top-0 z-40 border-b border-white/10 bg-[#14171f]/95 text-[#f1f3f9] pt-safe backdrop-blur-md">
+          <div className="mx-auto flex h-13 max-w-[1440px] items-center justify-between gap-2 px-2.5 sm:px-6">
+            {/* Left: Back + Title + < Оглавление · Глава X > */}
+            <div className="flex items-center gap-2 sm:gap-4 min-w-0">
+              <Link
+                to={`/title/${slug}`}
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-white/75 hover:bg-white/10 hover:text-white"
+                aria-label={isEn ? "Back to title page" : "К описанию тайтла"}
+              >
+                <ArrowLeft className="h-4 w-4" />
               </Link>
-              <div className="min-w-0">
-                <div className="truncate text-xs sm:text-sm font-bold">
-                  {detail?.project.title ?? (isEn ? "Loading..." : "Загрузка...")}
-                </div>
-                {chapter && (
-                  <div className="truncate text-[11px] text-[var(--koma-text-muted)]">
-                    {chapter.title}
+
+              <Link
+                to={`/title/${slug}`}
+                className="min-w-0 max-w-[125px] sm:max-w-[260px] hover:opacity-90"
+              >
+                {detail?.project.subtitle && (
+                  <div className="hidden sm:block truncate text-[10px] text-white/55 leading-tight">
+                    {detail.project.subtitle}
                   </div>
                 )}
-              </div>
+                <div className="truncate text-xs sm:text-sm font-bold leading-tight text-white">
+                  {detail?.project.title ?? (isEn ? "Loading..." : "Загрузка...")}
+                </div>
+              </Link>
+
+              {/* Chapter Switcher: < Оглавление / Глава X > */}
+              {chapter && (
+                <div className="flex items-center gap-0.5 sm:gap-1 border-l border-white/12 pl-2 sm:pl-3 min-w-0">
+                  <button
+                    type="button"
+                    disabled={!prevChapter}
+                    onClick={handleGoPrevChapter}
+                    title={
+                      prevChapter
+                        ? `${isEn ? "Prev:" : "Пред.:"} ${prevChapter.title}`
+                        : isEn
+                          ? "First chapter"
+                          : "Первая глава"
+                    }
+                    className="inline-flex h-8 w-7 items-center justify-center rounded-md text-white/75 hover:bg-white/10 hover:text-white disabled:opacity-25 disabled:pointer-events-none cursor-pointer"
+                  >
+                    <ChevronLeft className="h-4 w-4" />
+                  </button>
+
+                  {sortedChapters.length > 1 ? (
+                    <div className="relative min-w-0">
+                      <div className="hidden sm:block text-[10px] text-white/50 leading-none mb-0.5 px-1">
+                        {isEn ? "Table of contents" : "Оглавление"}
+                      </div>
+                      <select
+                        value={chapter.slug}
+                        onChange={(e) =>
+                          navigate(`/read/${slug}/${e.target.value}?fresh=1`)
+                        }
+                        className="max-w-[115px] sm:max-w-[190px] truncate rounded bg-transparent px-1 py-0.5 text-xs font-bold text-white focus:outline-none cursor-pointer"
+                      >
+                        {sortedChapters.map((ch) => (
+                          <option
+                            key={ch.id}
+                            value={ch.slug}
+                            className="bg-[#16181f] text-white"
+                          >
+                            #{ch.chapterNumber.toString().padStart(2, "0")} ·{" "}
+                            {ch.title}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  ) : (
+                    <div className="px-1.5 min-w-0">
+                      <div className="hidden sm:block text-[10px] text-white/50 leading-none mb-0.5">
+                        {isEn ? "Chapter" : "Оглавление"}
+                      </div>
+                      <div className="truncate max-w-[110px] sm:max-w-[180px] text-xs font-bold text-white">
+                        {chapter.title}
+                      </div>
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    disabled={!nextChapter}
+                    onClick={handleGoNextChapter}
+                    title={
+                      nextChapter
+                        ? `${isEn ? "Next:" : "След.:"} ${nextChapter.title}`
+                        : isEn
+                          ? "Latest chapter"
+                          : "Последняя глава"
+                    }
+                    className="inline-flex h-8 w-7 items-center justify-center rounded-md text-white/75 hover:bg-white/10 hover:text-white disabled:opacity-25 disabled:pointer-events-none cursor-pointer"
+                  >
+                    <ChevronRight className="h-4 w-4" />
+                  </button>
+                </div>
+              )}
             </div>
 
-            <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
-              {detail && detail.chapters.length > 1 && (
-                <select
-                  value={chapter?.slug ?? ""}
-                  onChange={(e) => navigate(`/read/${slug}/${e.target.value}`)}
-                  className="hidden md:block h-8 border border-[var(--koma-border)] bg-[var(--koma-surface)] px-2 text-xs"
-                >
-                  {detail.chapters.map((ch) => (
-                    <option key={ch.id} value={ch.slug}>
-                      {ch.title}
-                    </option>
-                  ))}
-                </select>
-              )}
-
-              {/* 1-Tap Instant Mute (only for Visual Novels & Hybrid Comics) */}
-              {allowAudio && (
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="h-8 w-8"
-                  onClick={settings.toggleMute}
-                  title={
-                    settings.isMuted
-                      ? isEn
-                        ? "Unmute audio"
-                        : "Включить звук"
-                      : isEn
-                        ? "Mute audio"
-                        : "Выключить звук (Mute)"
-                  }
-                >
-                  {settings.isMuted ? (
-                    <VolumeX className="h-4 w-4 text-rose-400" />
-                  ) : (
-                    <Volume2 className="h-4 w-4" />
-                  )}
-                </Button>
-              )}
-
-              {/* VN & Interactive Comic Nonlinear Tools: Skip Read, Backlog, Branch Map & Save Slots */}
+            {/* Right: Clean Reader Action Icons */}
+            <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
               {allowAudio && (
                 <>
+                  <button
+                    type="button"
+                    onClick={settings.toggleMute}
+                    title={isEn ? "Audio Mute" : "Звук"}
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-white/75 hover:bg-white/10 hover:text-white cursor-pointer"
+                  >
+                    {settings.isMuted ? (
+                      <VolumeX className="h-4 w-4 text-rose-400" />
+                    ) : (
+                      <Volume2 className="h-4 w-4" />
+                    )}
+                  </button>
                   {snapshot?.canAdvanceNext &&
                     snapshot.availableChoices.length === 0 && (
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        className="h-8 w-8"
+                      <button
+                        type="button"
                         onClick={handleSkipRead}
                         title={
                           isEn
                             ? "Skip already read scenes"
-                            : "Пропустить уже прочитанное"
+                            : "Пропустить прочитанное"
                         }
+                        className="hidden sm:inline-flex h-8 w-8 items-center justify-center rounded-lg text-white/75 hover:bg-white/10 hover:text-white cursor-pointer"
                       >
                         <FastForward className="h-4 w-4" />
-                      </Button>
+                      </button>
                     )}
-
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="h-8 w-8"
+                  <button
+                    type="button"
                     onClick={() => setBacklogOpen(true)}
-                    title={isEn ? "Dialogue backlog" : "История реплик (Backlog)"}
+                    title={isEn ? "Backlog" : "История реплик"}
+                    className="hidden sm:inline-flex h-8 w-8 items-center justify-center rounded-lg text-white/75 hover:bg-white/10 hover:text-white cursor-pointer"
                   >
                     <History className="h-4 w-4" />
-                  </Button>
-
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="h-8 px-2.5 text-xs"
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => setBranchMapOpen(true)}
-                    title={isEn ? "Chapter branch map" : "Карта развилок главы"}
+                    title={isEn ? "Branch Map" : "Карта развилок"}
+                    className="inline-flex h-8 items-center gap-1 rounded-lg border border-white/15 bg-white/5 px-2 text-xs font-semibold text-white hover:bg-white/15 cursor-pointer"
                   >
-                    <GitBranch className="h-3.5 w-3.5" />
+                    <GitBranch className="h-3.5 w-3.5 text-[var(--koma-accent)]" />
                     <span className="hidden lg:inline">
-                      {isEn ? "Branch Map" : "Карта веток"}
+                      {isEn ? "Branches" : "Ветки"}
                     </span>
-                  </Button>
-
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="h-8 w-8"
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => setSavesOpen(true)}
                     title={isEn ? "Save slots" : "Слоты сохранений"}
+                    className="hidden sm:inline-flex h-8 w-8 items-center justify-center rounded-lg text-white/75 hover:bg-white/10 hover:text-white cursor-pointer"
                   >
                     <Save className="h-4 w-4" />
-                  </Button>
+                  </button>
                 </>
               )}
 
-              {/* Bookmark current frame */}
-              <Button
-                variant="ghost"
-                size="icon"
-                className="h-8 w-8 hidden sm:inline-flex"
+              {/* Bookmark */}
+              <button
+                type="button"
                 onClick={handleBookmarkScene}
                 title={
-                  isEn
-                    ? "Bookmark this panel"
-                    : "Сохранить закладку на этот кадр"
+                  isEn ? "Bookmark this page" : "Закладка на текущей странице"
                 }
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-rose-400 hover:bg-white/10 cursor-pointer"
               >
-                <Bookmark className="h-4 w-4" />
-              </Button>
+                <Bookmark className="h-4 w-4 fill-current" />
+              </button>
 
-              {/* Reader Settings */}
-              <Button
-                variant="outline"
-                size="icon"
-                className="h-8 w-8"
-                onClick={() => setSettingsOpen(true)}
-                title={
-                  allowAudio
-                    ? isEn
-                      ? "Display, font & audio settings"
-                      : "Настройки экрана, шрифта и звука"
-                    : isEn
-                      ? "Display & reading settings"
-                      : "Настройки экрана и чтения"
+              {/* Jump to Chapter Comments */}
+              <button
+                type="button"
+                onClick={() =>
+                  commentsSectionRef.current?.scrollIntoView({
+                    behavior: "smooth",
+                  })
                 }
+                title={isEn ? "Chapter comments" : "Комментарии к главе"}
+                className="hidden sm:inline-flex h-8 w-8 items-center justify-center rounded-lg text-white/75 hover:bg-white/10 hover:text-white cursor-pointer"
               >
-                <Sliders className="h-4 w-4" />
-              </Button>
+                <MessageSquare className="h-4 w-4" />
+              </button>
 
-              {/* Fullscreen (+ Auto-Landscape for VN / Comics on Phones) */}
-              <Button
-                variant="ghost"
-                size="icon"
-                className="h-8 w-8 inline-flex"
+              {/* Report Issue */}
+              <button
+                type="button"
+                onClick={() => setReportOpen(true)}
+                title={isEn ? "Report issue" : "Сообщить об ошибке"}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-white/75 hover:bg-white/10 hover:text-amber-300 cursor-pointer"
+              >
+                <Bug className="h-4 w-4" />
+              </button>
+
+              {/* Fullscreen */}
+              <button
+                type="button"
                 onClick={() => {
                   if (document.fullscreenElement) {
                     (
@@ -886,40 +998,43 @@ export function ReaderPage() {
                       .catch(() => {});
                   }
                 }}
-                title={isEn ? "Fullscreen mode (F)" : "Полноэкранный режим (F)"}
+                title={isEn ? "Fullscreen (F)" : "Полный экран (F)"}
+                className="hidden sm:inline-flex h-8 w-8 items-center justify-center rounded-lg text-white/75 hover:bg-white/10 hover:text-white cursor-pointer"
               >
                 <Maximize2 className="h-4 w-4" />
-              </Button>
+              </button>
 
-              {/* Report Scene Bug */}
-              <Button
-                variant="ghost"
-                size="icon"
-                className="h-8 w-8"
-                onClick={() => setReportOpen(true)}
-                title={
-                  isEn
-                    ? "Report a bug in this scene"
-                    : "Сообщить о баге в сцене"
-                }
-              >
-                <Bug className="h-4 w-4 text-[var(--koma-text-muted)]" />
-              </Button>
-
-              <Button
-                variant="ghost"
-                size="icon"
-                className="h-8 w-8 hidden sm:inline-flex"
+              <button
+                type="button"
                 onClick={() => setQrOpen(true)}
-                title={
-                  isEn
-                    ? "Open on phone via QR"
-                    : "Открыть на смартфоне по QR"
-                }
+                title={isEn ? "QR Share" : "Открыть по QR"}
+                className="hidden md:inline-flex h-8 w-8 items-center justify-center rounded-lg text-white/75 hover:bg-white/10 hover:text-white cursor-pointer"
               >
                 <QrCode className="h-4 w-4" />
-              </Button>
+              </button>
+
+              {/* Right Slide-Over Settings Trigger */}
+              <button
+                type="button"
+                onClick={() => setSettingsOpen(true)}
+                title={isEn ? "Reader Settings" : "Настройки читалки"}
+                className={`inline-flex h-8 w-8 items-center justify-center rounded-lg transition-colors cursor-pointer ${
+                  settingsOpen
+                    ? "bg-[var(--koma-accent)] text-white"
+                    : "text-white/85 hover:bg-white/10 hover:text-white"
+                }`}
+              >
+                <Settings className="h-4 w-4" />
+              </button>
             </div>
+          </div>
+
+          {/* Thin Chapter Progress Bar at Bottom of HUD */}
+          <div className="h-[2px] w-full bg-white/10 overflow-hidden">
+            <div
+              style={{ width: `${hudProgressPct}%` }}
+              className="h-full bg-white transition-all duration-200"
+            />
           </div>
         </header>
       )}
@@ -1000,6 +1115,13 @@ export function ReaderPage() {
               }
               totalEndingsCount={totalEndingsCount}
               discoveredEndingsCount={discoveredEndingsCount}
+              nextChapterTitle={
+                nextChapter
+                  ? `#${nextChapter.chapterNumber.toString().padStart(2, "0")} ${nextChapter.title}`
+                  : undefined
+              }
+              onGoNextChapter={nextChapter ? handleGoNextChapter : undefined}
+              onPageProgress={(cur, total) => setPageProg({ cur, total })}
               onAdvanceNext={handleAdvance}
               onChoose={handleChoose}
               onResolvePuzzle={handleResolvePuzzle}
@@ -1010,6 +1132,7 @@ export function ReaderPage() {
               onToggleHud={() => setHudHidden((v) => !v)}
               onScrollProgress={(p) => {
                 scrollPctRef.current = p;
+                setScrollProg(p);
                 if (!detail || !chapter || !sessionRef.current) return;
                 if (scrollSaveTimerRef.current) {
                   window.clearTimeout(scrollSaveTimerRef.current);
@@ -1046,7 +1169,10 @@ export function ReaderPage() {
                 END-OF-CHAPTER ENGAGEMENT: REACTIONS + DIRECT DONATE + COMMENTS
                 ============================================================== */}
             {detail && chapter && (
-              <section className="mx-auto mt-10 max-w-3xl space-y-5 border-t border-[var(--koma-border)] pt-7">
+              <section
+                ref={commentsSectionRef}
+                className="mx-auto mt-10 max-w-3xl space-y-5 border-t border-[var(--koma-border)] pt-7"
+              >
                 {/* 1. 1-Tap Chapter Reactions */}
                 <div className="rounded-xl border border-[var(--koma-border)] bg-[var(--koma-surface)] p-4 sm:p-5 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
