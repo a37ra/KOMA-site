@@ -666,6 +666,7 @@ export interface FeedFrameDto {
   projectId: string;
   projectSlug: string;
   projectTitle: string;
+  authorId?: string | null;
   authorUsername: string;
   authorName: string;
   primaryFormat: RenderMode;
@@ -678,6 +679,9 @@ export interface FeedFrameDto {
   nodeId: string;
   nodeTitle: string;
   imageUrl: string;
+  coverUrl?: string | null;
+  spriteUrl?: string | null;
+  audioUrl?: string | null;
   thumbhash?: string | null;
   width: number;
   height: number;

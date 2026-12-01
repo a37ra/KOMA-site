@@ -54,11 +54,15 @@ interface AppShellProps {
   children: React.ReactNode;
   activeStudioSlug?: string;
   onProjectCreated?: (detail: ProjectDetailResponse) => void;
+  hideFooter?: boolean;
+  noMainPadding?: boolean;
 }
 
 export function AppShell({
   children,
   onProjectCreated,
+  hideFooter = false,
+  noMainPadding = false,
 }: AppShellProps) {
   const location = useLocation();
   const navigate = useNavigate();
@@ -386,12 +390,12 @@ export function AppShell({
   };
 
   return (
-    <div className="relative min-h-dvh flex flex-col bg-[var(--koma-bg)] text-[var(--koma-text)]">
+    <div className="koma-ambient-page relative min-h-dvh flex flex-col bg-[var(--koma-bg)] text-[var(--koma-text)]">
       <AmbientThemeBackdrop intensity={isHome ? "home" : "subtle"} />
       <header className="sticky top-0 z-40 border-b border-[var(--koma-border)] bg-[var(--koma-header-bg)] pt-safe backdrop-blur-md">
         <div className="mx-auto flex h-14 max-w-[1440px] items-center justify-between gap-1.5 md:gap-2.5 px-3 sm:px-6 xl:px-8">
           {/* Brand + Desktop Omnibox Search (`>= md`) */}
-          <div className="flex items-center gap-3 sm:gap-4 min-w-0 md:flex-1 md:max-w-xl">
+          <div className="flex items-center gap-3 sm:gap-4 min-w-0 md:flex-1 md:max-w-lg">
             <Link to="/" className="flex items-center gap-2 shrink-0 group">
               <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--koma-ink-plate)] text-[var(--koma-ink-plate-fg)] font-display text-base font-bold transition-all duration-200 group-hover:scale-105 group-hover:bg-[var(--koma-accent)] group-hover:text-[var(--koma-accent-fg)]">
                 駒
@@ -404,7 +408,7 @@ export function AppShell({
             {/* Desktop Inline Omnibox Search (`>= md`) */}
             <div
               ref={searchWrapRef}
-              className="hidden md:block relative flex-1 max-w-[350px]"
+              className="hidden md:block relative flex-1 min-w-[180px] max-w-[320px]"
             >
               <div className="relative flex items-center">
                 <Search className="pointer-events-none absolute left-3 h-3.5 w-3.5 text-[var(--koma-text-muted)]" />
@@ -419,10 +423,10 @@ export function AppShell({
                   }}
                   placeholder={
                     locale === "en"
-                      ? "Search titles, creators, jams..."
-                      : "Поиск тайтлов, авторов, джемов..."
+                      ? "Search KOMA..."
+                      : "Поиск по KOMA..."
                   }
-                  className="h-8.5 w-full rounded-full border border-[var(--koma-border)] bg-[var(--koma-surface)]/90 pl-8.5 pr-14 text-xs placeholder:text-[var(--koma-text-muted)] transition-colors focus:border-[var(--koma-accent)] focus:outline-none"
+                  className="h-8.5 w-full rounded-full border border-[var(--koma-border)] bg-[var(--koma-surface)]/90 pl-8.5 pr-16 text-xs placeholder:text-[var(--koma-text-muted)] transition-colors focus:border-[var(--koma-accent)] focus:outline-none"
                 />
                 {searchQuery ? (
                   <button
@@ -551,16 +555,13 @@ export function AppShell({
                     : "Админ-панель и модерация"
                 }
                 aria-label={locale === "en" ? "Admin Panel" : "Админ-панель"}
-                className={`inline-flex h-9 w-9 md:h-8 md:w-auto md:px-2.5 items-center justify-center gap-1.5 rounded-lg md:rounded-full border text-xs font-bold transition-colors ${
+                className={`inline-flex h-9 w-9 md:h-8 md:w-8 items-center justify-center rounded-lg md:rounded-full border text-xs font-medium transition-colors ${
                   isAdmin
-                    ? "border-[var(--koma-accent)] bg-[var(--koma-accent)] text-white"
-                    : "border-[var(--koma-accent)]/45 bg-[var(--koma-accent)]/12 text-[var(--koma-accent)] hover:bg-[var(--koma-accent)] hover:text-white"
+                    ? "border-[var(--koma-border-strong)] bg-[var(--koma-surface-elevated)] text-[var(--koma-text)]"
+                    : "border-[var(--koma-border)] bg-[var(--koma-surface)] text-[var(--koma-text-muted)] hover:border-[var(--koma-border-strong)] hover:text-[var(--koma-text)]"
                 }`}
               >
                 <ShieldCheck className="h-4 w-4 shrink-0" />
-                <span className="hidden lg:inline">
-                  {locale === "en" ? "Admin" : "Админка"}
-                </span>
               </Link>
             )}
 
@@ -755,222 +756,188 @@ export function AppShell({
         </div>
       )}
 
-      <main className="relative z-10 flex-1 pb-24 md:pb-14">{children}</main>
+      <main
+        className={`relative z-10 flex-1 ${noMainPadding ? "" : "pb-24 md:pb-14"}`}
+      >
+        {children}
+      </main>
 
-      {/* Editorial & Legal Footer (with Support Project, Cookie Settings, DMCA, Help & Rules) */}
-      <footer className="relative z-10 border-t border-[var(--koma-border)] bg-[var(--koma-surface)]/80 pb-24 pt-9 md:pb-10 text-xs text-[var(--koma-text-muted)] backdrop-blur-xs">
-        <div className="mx-auto max-w-[1400px] px-4 sm:px-8 space-y-8">
-          <div className="grid grid-cols-1 gap-8 sm:grid-cols-2 lg:grid-cols-4">
-            <div className="space-y-2.5">
-              <Link to="/" className="inline-flex items-center gap-2.5 text-[var(--koma-text)]">
-                <span className="flex h-6 w-6 items-center justify-center rounded bg-[var(--koma-ink-plate)] text-[var(--koma-ink-plate-fg)] font-display text-sm font-bold">
-                  駒
-                </span>
-                <span className="font-graphic text-sm font-bold tracking-[0.14em]">
-                  KOMA
-                </span>
-              </Link>
-              <p className="max-w-xs leading-relaxed">
-                {t("footerAbout")}
-              </p>
-            </div>
+      {/* Editorial & Legal Footer (hidden in fullscreen Feed Stream mode) */}
+      {!hideFooter && (
+        <footer className="relative z-10 border-t border-[var(--koma-border)] bg-[var(--koma-surface)]/85 pb-24 pt-9 md:pb-10 text-xs text-[var(--koma-text-muted)] backdrop-blur-xs">
+          <div className="mx-auto max-w-[1400px] px-4 sm:px-8 space-y-7">
+            <div className="grid grid-cols-1 gap-8 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="space-y-2.5">
+                <Link to="/" className="inline-flex items-center gap-2.5 text-[var(--koma-text)]">
+                  <span className="flex h-6 w-6 items-center justify-center rounded bg-[var(--koma-ink-plate)] text-[var(--koma-ink-plate-fg)] font-display text-sm font-bold">
+                    駒
+                  </span>
+                  <span className="font-graphic text-sm font-bold tracking-[0.14em]">
+                    KOMA
+                  </span>
+                </Link>
+                <p className="max-w-xs leading-relaxed text-[var(--koma-text-muted)]">
+                  {t("footerAbout")}
+                </p>
+              </div>
 
-            <div className="space-y-2">
-              <div className="font-semibold text-[var(--koma-text)]">{t("footerColDiscover")}</div>
-              <ul className="space-y-1.5">
-                <li>
-                  <Link to="/catalog" className="hover:text-[var(--koma-text)]">
-                    {t("navCatalog")}
-                  </Link>
-                </li>
-                <li>
-                  <Link to="/feed" className="hover:text-[var(--koma-text)]">
-                    {t("navFeed")}
-                  </Link>
-                </li>
-                <li>
-                  <Link to="/jams" className="hover:text-[var(--koma-text)]">
-                    {t("jamsTitle")}
-                  </Link>
-                </li>
-                <li>
-                  <Link to="/help" className="hover:text-[var(--koma-text)]">
-                    {locale === "en" ? "Help & FAQ" : "Помощь и частые вопросы"}
-                  </Link>
-                </li>
-              </ul>
-            </div>
-
-            <div className="space-y-2">
-              <div className="font-semibold text-[var(--koma-text)]">{t("footerColCommunity")}</div>
-              <ul className="space-y-1.5">
-                <li>
-                  <Link to="/collabs" className="hover:text-[var(--koma-text)]">
-                    {t("collabsTitle")}
-                  </Link>
-                </li>
-                <li>
-                  <button
-                    type="button"
-                    onClick={handleNewTitleClick}
-                    className="hover:text-[var(--koma-text)] cursor-pointer"
-                  >
-                    {t("navNewTitle")}
-                  </button>
-                </li>
-                <li>
-                  <Link
-                    to="/author"
-                    onClick={handleAuthorHubClick}
-                    className="hover:text-[var(--koma-text)]"
-                  >
-                    {t("navAuthorHub")}
-                  </Link>
-                </li>
-                {user?.isAdmin && (
+              <div className="space-y-2">
+                <div className="font-semibold text-[var(--koma-text)]">{t("footerColDiscover")}</div>
+                <ul className="space-y-1.5">
                   <li>
-                    <Link
-                      to="/author?tab=moderation"
-                      className="inline-flex items-center gap-1 text-[var(--koma-accent)] hover:underline"
-                    >
-                      <ShieldCheck className="h-3.5 w-3.5" />
-                      {locale === "en" ? "Moderation Queue" : "Модерация жалоб и тикетов"}
+                    <Link to="/catalog" className="hover:text-[var(--koma-text)]">
+                      {t("navCatalog")}
                     </Link>
                   </li>
-                )}
-              </ul>
+                  <li>
+                    <Link to="/feed" className="hover:text-[var(--koma-text)]">
+                      {t("navFeed")}
+                    </Link>
+                  </li>
+                  <li>
+                    <Link to="/jams" className="hover:text-[var(--koma-text)]">
+                      {t("jamsTitle")}
+                    </Link>
+                  </li>
+                  <li>
+                    <Link to="/help" className="hover:text-[var(--koma-text)]">
+                      {locale === "en" ? "Help & FAQ" : "Помощь и частые вопросы"}
+                    </Link>
+                  </li>
+                </ul>
+              </div>
+
+              <div className="space-y-2">
+                <div className="font-semibold text-[var(--koma-text)]">{t("footerColCommunity")}</div>
+                <ul className="space-y-1.5">
+                  <li>
+                    <Link to="/collabs" className="hover:text-[var(--koma-text)]">
+                      {t("collabsTitle")}
+                    </Link>
+                  </li>
+                  <li>
+                    <button
+                      type="button"
+                      onClick={handleNewTitleClick}
+                      className="hover:text-[var(--koma-text)] cursor-pointer"
+                    >
+                      {t("navNewTitle")}
+                    </button>
+                  </li>
+                  <li>
+                    <Link
+                      to="/author"
+                      onClick={handleAuthorHubClick}
+                      className="hover:text-[var(--koma-text)]"
+                    >
+                      {t("navAuthorHub")}
+                    </Link>
+                  </li>
+                  <li>
+                    <button
+                      type="button"
+                      onClick={() => setSupportOpen(true)}
+                      className="inline-flex items-center gap-1.5 hover:text-[var(--koma-text)] cursor-pointer"
+                    >
+                      <Bug className="h-3.5 w-3.5" />
+                      {locale === "en" ? "Report bug or idea" : "Сообщить о баге или идее"}
+                    </button>
+                  </li>
+                </ul>
+              </div>
+
+              <div className="space-y-2.5">
+                <div className="font-semibold text-[var(--koma-text)]">
+                  {locale === "en" ? "Support KOMA" : "Поддержка проекта"}
+                </div>
+                <p className="leading-relaxed text-[var(--koma-text-muted)]">
+                  {locale === "en"
+                    ? "KOMA runs ad-free with 0% creator commission. Support our servers and story jam prize pools."
+                    : "KOMA работает без навязчивой рекламы и берёт 0% комиссии с авторов. Поддержите серверы и призовые фонды джемов."}
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    size="sm"
+                    variant="plate"
+                    onClick={() => setDonatePlatformOpen(true)}
+                  >
+                    <Heart className="h-3.5 w-3.5 text-[var(--koma-accent)]" />
+                    {locale === "en" ? "Support KOMA" : "Поддержать проект"}
+                  </Button>
+                  <a
+                    href="https://t.me/koma_editorial"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[var(--koma-border-strong)] px-2.5 text-xs font-medium text-[var(--koma-text)] hover:border-[var(--koma-accent)]"
+                  >
+                    <SocialBrandIcon kind="telegram" className="h-3.5 w-3.5" />
+                    Telegram
+                  </a>
+                </div>
+              </div>
             </div>
 
-            <div className="space-y-2.5">
-              <div className="font-semibold text-[var(--koma-text)]">
-                {locale === "en" ? "Support KOMA" : "Поддержка проекта"}
-              </div>
-              <p className="leading-relaxed">
-                {locale === "en"
-                  ? "KOMA runs ad-free with 0% creator commission. You can support our servers and comic jam prize pools."
-                  : "KOMA работает без навязчивой рекламы и берёт 0% комиссии с авторов. Вы можете поддержать серверы и призовой фонд джемов."}
-              </p>
-              <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  size="sm"
-                  variant="plate"
-                  onClick={() => setDonatePlatformOpen(true)}
+            {/* Clean Single-Row Legal & Copyright Strip (no duplicate links) */}
+            <div className="flex flex-col items-center justify-between gap-3 border-t border-[var(--koma-border)] pt-5 text-xs sm:flex-row">
+              <div className="flex flex-wrap items-center justify-center gap-2 font-semibold text-[var(--koma-text)]">
+                <span>© 2026 KOMA</span>
+                <span className="rounded border border-[var(--koma-border-strong)] px-1.5 py-0.2 text-[10px] font-medium text-[var(--koma-text-muted)]">
+                  {locale === "en" ? "16+ / 18+ rated" : "16+ / 18+ по маркировке"}
+                </span>
+                <a
+                  href="mailto:support_koma@proton.me"
+                  className="inline-flex items-center gap-1 font-normal text-[var(--koma-text-muted)] hover:text-[var(--koma-text)]"
                 >
-                  <Heart className="h-3.5 w-3.5 text-rose-400" />
-                  {locale === "en" ? "Support KOMA" : "Поддержать проект"}
-                </Button>
+                  <Mail className="h-3 w-3" />
+                  support_koma@proton.me
+                </a>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[var(--koma-text-muted)]">
+                <button
+                  type="button"
+                  onClick={() => setLegalDoc("terms")}
+                  className="hover:text-[var(--koma-text)] cursor-pointer"
+                >
+                  {locale === "en" ? "Terms" : "Соглашение"}
+                </button>
+                <span className="opacity-35">·</span>
+                <button
+                  type="button"
+                  onClick={() => setLegalDoc("rules")}
+                  className="hover:text-[var(--koma-text)] cursor-pointer"
+                >
+                  {locale === "en" ? "Rules" : "Правила"}
+                </button>
+                <span className="opacity-35">·</span>
+                <button
+                  type="button"
+                  onClick={() => setLegalDoc("privacy")}
+                  className="hover:text-[var(--koma-text)] cursor-pointer"
+                >
+                  {locale === "en" ? "Privacy" : "Конфиденциальность"}
+                </button>
+                <span className="opacity-35">·</span>
+                <button
+                  type="button"
+                  onClick={() => setLegalDoc("dmca")}
+                  className="hover:text-[var(--koma-text)] cursor-pointer"
+                >
+                  {locale === "en" ? "DMCA" : "Правообладателям"}
+                </button>
+                <span className="opacity-35">·</span>
+                <button
+                  type="button"
+                  onClick={triggerOpenCookieSettings}
+                  className="hover:text-[var(--koma-text)] cursor-pointer"
+                >
+                  {locale === "en" ? "Cookies" : "Cookie"}
+                </button>
               </div>
             </div>
           </div>
-
-          {/* Centered Legal, Copyright & Action Row (matching best CIS manga platforms) */}
-          <div className="border-t border-[var(--koma-border)] pt-6 text-center space-y-3.5 text-[11px]">
-            <p className="text-[var(--koma-text-muted)]">
-              {locale === "en"
-                ? "For copyright inquiries, please contact "
-                : "В случаях нарушения авторских прав — обращайтесь на почту "}
-              <a
-                href="mailto:support_koma@proton.me"
-                className="underline underline-offset-2 hover:text-[var(--koma-text)]"
-              >
-                support_koma@proton.me
-              </a>
-            </p>
-
-            <div className="flex items-center justify-center gap-2 font-semibold text-[var(--koma-text)]">
-              <span>© 2026 KOMA</span>
-              <Heart className="h-3.5 w-3.5 fill-[var(--koma-accent)] text-[var(--koma-accent)]" />
-              <span className="rounded border border-[var(--koma-border-strong)] px-1.5 py-0.2 text-[10px]">
-                {locale === "en" ? "16+ / 18+ rated" : "16+ / 18+ по маркировке"}
-              </span>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 text-[var(--koma-text-muted)]">
-              <button
-                type="button"
-                onClick={() => setLegalDoc("terms")}
-                className="hover:text-[var(--koma-text)] cursor-pointer"
-              >
-                {locale === "en" ? "Terms of Service" : "Пользовательское соглашение"}
-              </button>
-              <span className="opacity-35">|</span>
-              <button
-                type="button"
-                onClick={() => setLegalDoc("rules")}
-                className="hover:text-[var(--koma-text)] cursor-pointer"
-              >
-                {locale === "en" ? "Community Rules" : "Правила сообщества"}
-              </button>
-              <span className="opacity-35">|</span>
-              <button
-                type="button"
-                onClick={() => setLegalDoc("privacy")}
-                className="hover:text-[var(--koma-text)] cursor-pointer"
-              >
-                {locale === "en" ? "Privacy Policy" : "Политика конфиденциальности"}
-              </button>
-              <span className="opacity-35">|</span>
-              <button
-                type="button"
-                onClick={() => setLegalDoc("dmca")}
-                className="hover:text-[var(--koma-text)] cursor-pointer"
-              >
-                {locale === "en" ? "Copyright / DMCA" : "Правообладателям"}
-              </button>
-              <span className="opacity-35">|</span>
-              <button
-                type="button"
-                onClick={triggerOpenCookieSettings}
-                className="hover:text-[var(--koma-text)] cursor-pointer"
-              >
-                {locale === "en" ? "Cookie Settings" : "Настройки cookie"}
-              </button>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2 pt-1 font-medium text-[var(--koma-text)]">
-              <button
-                type="button"
-                onClick={() => setDonatePlatformOpen(true)}
-                className="inline-flex items-center gap-1.5 hover:text-[var(--koma-accent)] cursor-pointer"
-              >
-                <Heart className="h-3.5 w-3.5 text-rose-400" />
-                {locale === "en" ? "Support KOMA" : "Поддержать проект"}
-              </button>
-              <a
-                href="https://t.me/koma_editorial"
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1.5 hover:text-[var(--koma-accent)]"
-              >
-                <SocialBrandIcon kind="telegram" className="h-3.5 w-3.5" />
-                Telegram
-              </a>
-              <button
-                type="button"
-                onClick={() => setSupportOpen(true)}
-                className="inline-flex items-center gap-1.5 hover:text-[var(--koma-accent)] cursor-pointer"
-              >
-                <Bug className="h-3.5 w-3.5" />
-                {locale === "en" ? "Bug or Idea" : "Баг или идея"}
-              </button>
-              <Link
-                to="/help"
-                className="inline-flex items-center gap-1.5 hover:text-[var(--koma-accent)]"
-              >
-                <CircleHelp className="h-3.5 w-3.5" />
-                {locale === "en" ? "Help" : "Помощь"}
-              </Link>
-              <a
-                href="mailto:support_koma@proton.me"
-                className="inline-flex items-center gap-1.5 hover:text-[var(--koma-accent)]"
-              >
-                <Mail className="h-3.5 w-3.5" />
-                support_koma@proton.me
-              </a>
-            </div>
-          </div>
-        </div>
-      </footer>
+        </footer>
+      )}
 
       {/* Mobile bottom bar with safe-area padding (5 core destinations) */}
       <nav className="fixed bottom-0 inset-x-0 z-40 grid grid-cols-5 border-t border-[var(--koma-border)] bg-[var(--koma-header-bg)] xl:hidden pb-safe backdrop-blur-md">

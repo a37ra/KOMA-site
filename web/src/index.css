@@ -22,10 +22,14 @@ html[data-palette="midnight-berry"][data-mode="dark"] {
   --koma-accent-soft: #6cc2dc;
   --koma-ink-plate: #f2f4f8;
   --koma-ink-plate-fg: #0a0e14;
-  --koma-text: #f0f3f7;
-  --koma-text-muted: #8a96a8;
-  --koma-border: rgba(240, 243, 247, 0.12);
-  --koma-border-strong: rgba(240, 243, 247, 0.28);
+  --koma-text: #f3f6fa;
+  --koma-text-muted: #a6b4c8;
+  --koma-warn-bg: #d97706;
+  --koma-warn-fg: #fffbeb;
+  --koma-warn-soft: rgba(245, 158, 11, 0.18);
+  --koma-warn-border: rgba(245, 158, 11, 0.55);
+  --koma-border: rgba(240, 243, 247, 0.13);
+  --koma-border-strong: rgba(240, 243, 247, 0.3);
   --koma-ring: rgba(184, 29, 78, 0.5);
   --koma-header-bg: rgba(10, 14, 20, 0.94);
 }
@@ -43,7 +47,11 @@ html[data-palette="midnight-berry"][data-mode="light"] {
   --koma-ink-plate: #121720;
   --koma-ink-plate-fg: #f7f6f8;
   --koma-text: #121720;
-  --koma-text-muted: #5b6270;
+  --koma-text-muted: #4b5463;
+  --koma-warn-bg: #b45309;
+  --koma-warn-fg: #ffffff;
+  --koma-warn-soft: rgba(217, 119, 6, 0.14);
+  --koma-warn-border: rgba(180, 83, 9, 0.45);
   --koma-border: rgba(18, 23, 32, 0.12);
   --koma-border-strong: rgba(18, 23, 32, 0.28);
   --koma-ring: rgba(140, 18, 59, 0.35);
@@ -66,7 +74,11 @@ html[data-palette="wind-atrium"][data-mode="light"] {
   --koma-ink-plate: #14181f;
   --koma-ink-plate-fg: #f8f7f3;
   --koma-text: #14181f;
-  --koma-text-muted: #5d5a53;
+  --koma-text-muted: #4b4942;
+  --koma-warn-bg: #c2410c;
+  --koma-warn-fg: #ffffff;
+  --koma-warn-soft: rgba(234, 88, 12, 0.14);
+  --koma-warn-border: rgba(194, 65, 12, 0.45);
   --koma-border: rgba(20, 24, 31, 0.13);
   --koma-border-strong: rgba(20, 24, 31, 0.32);
   --koma-ring: rgba(34, 118, 158, 0.38);
@@ -85,10 +97,14 @@ html[data-palette="wind-atrium"][data-mode="dark"] {
   --koma-accent-soft: #95c8cc;
   --koma-ink-plate: #eef2f3;
   --koma-ink-plate-fg: #0d1418;
-  --koma-text: #eceae4;
-  --koma-text-muted: #93a3a8;
-  --koma-border: rgba(185, 206, 206, 0.14);
-  --koma-border-strong: rgba(185, 206, 206, 0.3);
+  --koma-text: #f0eee8;
+  --koma-text-muted: #a9bcc2;
+  --koma-warn-bg: #d97706;
+  --koma-warn-fg: #fffbeb;
+  --koma-warn-soft: rgba(245, 158, 11, 0.18);
+  --koma-warn-border: rgba(245, 158, 11, 0.52);
+  --koma-border: rgba(185, 206, 206, 0.15);
+  --koma-border-strong: rgba(185, 206, 206, 0.32);
   --koma-ring: rgba(110, 193, 216, 0.45);
   --koma-header-bg: rgba(13, 20, 24, 0.94);
 }
@@ -109,7 +125,11 @@ html[data-palette="quiet-grove"][data-mode="light"] {
   --koma-ink-plate: #11201e;
   --koma-ink-plate-fg: #f2efe9;
   --koma-text: #11201e;
-  --koma-text-muted: #525953;
+  --koma-text-muted: #454d46;
+  --koma-warn-bg: #b45309;
+  --koma-warn-fg: #ffffff;
+  --koma-warn-soft: rgba(217, 119, 6, 0.14);
+  --koma-warn-border: rgba(180, 83, 9, 0.45);
   --koma-border: rgba(17, 32, 30, 0.14);
   --koma-border-strong: rgba(17, 32, 30, 0.3);
   --koma-ring: rgba(53, 89, 22, 0.38);
@@ -128,10 +148,14 @@ html[data-palette="quiet-grove"][data-mode="dark"] {
   --koma-accent-soft: #96b85c;
   --koma-ink-plate: #e8e4dc;
   --koma-ink-plate-fg: #0b1413;
-  --koma-text: #e6e2da;
-  --koma-text-muted: #939990;
-  --koma-border: rgba(197, 194, 134, 0.14);
-  --koma-border-strong: rgba(197, 194, 134, 0.3);
+  --koma-text: #eeeae2;
+  --koma-text-muted: #aeb6ac;
+  --koma-warn-bg: #d97706;
+  --koma-warn-fg: #fffbeb;
+  --koma-warn-soft: rgba(245, 158, 11, 0.18);
+  --koma-warn-border: rgba(245, 158, 11, 0.52);
+  --koma-border: rgba(197, 194, 134, 0.15);
+  --koma-border-strong: rgba(197, 194, 134, 0.32);
   --koma-ring: rgba(197, 194, 134, 0.42);
   --koma-header-bg: rgba(11, 20, 19, 0.94);
 }
@@ -497,4 +521,74 @@ html[data-mode="light"] .text-violet-300,
 html[data-mode="light"] .text-indigo-200,
 html[data-mode="light"] .text-indigo-300 {
   color: #4338ca !important;
+}
+
+/* Distinct 18+ warning badge (amber/orange warning semantics — never clashes with crimson CTA) */
+.koma-badge-18 {
+  background-color: var(--koma-warn-bg);
+  color: var(--koma-warn-fg);
+  border: 1px solid var(--koma-warn-border);
+}
+
+/* Subtle atmospheric corner radial glows + whisper-fine editorial grain */
+.koma-ambient-page {
+  background-image:
+    radial-gradient(ellipse 60% 42% at 6% 4%, rgba(184, 29, 78, 0.085), transparent 68%),
+    radial-gradient(ellipse 55% 44% at 94% 12%, rgba(56, 130, 198, 0.085), transparent 70%),
+    radial-gradient(ellipse 50% 40% at 50% 96%, rgba(124, 77, 214, 0.055), transparent 72%);
+}
+
+html[data-mode="light"] .koma-ambient-page {
+  background-image:
+    radial-gradient(ellipse 55% 40% at 6% 4%, rgba(184, 29, 78, 0.055), transparent 68%),
+    radial-gradient(ellipse 52% 40% at 94% 10%, rgba(34, 118, 158, 0.065), transparent 70%);
+}
+
+/* Realistic layered wooden/slate bookshelf plank for Profile shelves */
+.koma-shelf-plank {
+  height: 14px;
+  border-radius: 3px 3px 6px 6px;
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.14) 0%,
+    rgba(130, 148, 175, 0.16) 22%,
+    rgba(24, 34, 48, 0.92) 48%,
+    rgba(10, 14, 20, 0.98) 100%
+  );
+  box-shadow:
+    0 12px 24px -6px rgba(0, 0, 0, 0.65),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+
+html[data-mode="light"] .koma-shelf-plank {
+  background: linear-gradient(
+    180deg,
+    #d6cab9 0%,
+    #bfa98e 35%,
+    #9f8669 100%
+  );
+  box-shadow:
+    0 10px 18px -6px rgba(20, 18, 14, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.55);
+}
+
+/* Smooth fade mask for Ranobe excerpts in TikTok Feed */
+.koma-text-fade-bottom {
+  -webkit-mask-image: linear-gradient(to bottom, #000 78%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 78%, transparent 100%);
+}
+
+/* Hero auto-advance progress bar animation */
+@keyframes komaHeroProgress {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+.koma-hero-progress-bar {
+  transform-origin: left center;
+  animation: komaHeroProgress 7.5s linear forwards;
 }

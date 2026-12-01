@@ -17,6 +17,8 @@ pub struct FeedFrameDto {
     pub project_id: Uuid,
     pub project_slug: String,
     pub project_title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author_id: Option<Uuid>,
     pub author_username: String,
     pub author_name: String,
     pub primary_format: RenderMode,
@@ -29,6 +31,12 @@ pub struct FeedFrameDto {
     pub node_id: String,
     pub node_title: String,
     pub image_url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cover_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sprite_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_url: Option<String>,
     pub thumbhash: Option<String>,
     pub width: u32,
     pub height: u32,
@@ -299,6 +307,20 @@ pub async fn load_project_jam_badges(pool: &DbPool) -> Result<HashMap<Uuid, Stri
     Ok(map)
 }
 
+fn truncate_clean_excerpt(raw: &str, max_chars: usize) -> String {
+    let trimmed = raw.trim();
+    if trimmed.chars().count() <= max_chars {
+        return trimmed.to_string();
+    }
+    let slice: String = trimmed.chars().take(max_chars).collect();
+    if let Some(pos) = slice.rfind(|c: char| c.is_whitespace()) {
+        if pos > slice.len() / 2 {
+            return format!("{}…", slice[..pos].trim_end());
+        }
+    }
+    format!("{}…", slice.trim_end())
+}
+
 fn extract_project_frames(
     proj: &ProjectRecord,
     chapters: &[&RawPublishedChapter],
@@ -314,47 +336,78 @@ fn extract_project_frames(
     let mut seen_urls = HashSet::new();
 
     for ch in chapters {
+        let chapter_bgm_url: Option<String> = ch.graph.nodes.iter().find_map(|n| {
+            n.layers.iter().find_map(|l| match &l.content {
+                LayerContent::Audio { url, .. } if !url.trim().is_empty() => {
+                    Some(url.trim().to_string())
+                }
+                _ => None,
+            })
+        });
+
         for node in &ch.graph.nodes {
             // Collect all non-empty dialogue lines on this node so multi-tile Manhwa strips
             // receive distinct captions per tile instead of repeating the same quote!
             let mut node_dialogues: Vec<(Option<String>, String)> = Vec::new();
+            let mut node_audio_url: Option<String> = None;
             for l in &node.layers {
-                if let LayerContent::Dialogue {
-                    speaker: sp, text, ..
-                } = &l.content
-                {
-                    let trimmed = text.trim();
-                    if !trimmed.is_empty() {
-                        node_dialogues.push((sp.clone(), trimmed.to_string()));
-                    }
-                }
-            }
-
-            let choice_preview = ch
-                .graph
-                .edges
-                .iter()
-                .find_map(|e| {
-                    if e.from == node.id {
-                        if let EdgeTrigger::Choice { label, .. } = &e.trigger {
-                            return Some(label.clone());
+                match &l.content {
+                    LayerContent::Dialogue {
+                        speaker: sp, text, ..
+                    } => {
+                        let trimmed = text.trim();
+                        if !trimmed.is_empty()
+                            && trimmed != "Начните писать текст главы..."
+                            && trimmed != "Start writing chapter text..."
+                        {
+                            node_dialogues.push((sp.clone(), trimmed.to_string()));
                         }
                     }
-                    None
-                });
+                    LayerContent::Audio { url, .. }
+                        if node_audio_url.is_none() && !url.trim().is_empty() =>
+                    {
+                        node_audio_url = Some(url.trim().to_string());
+                    }
+                    _ => {}
+                }
+            }
+            let effective_audio = node_audio_url.or_else(|| chapter_bgm_url.clone());
+
+            let node_sprite_url: Option<String> = node
+                .sprites
+                .iter()
+                .find(|s| !s.image_url.trim().is_empty())
+                .map(|s| s.image_url.clone());
+
+            let choice_preview = ch.graph.edges.iter().find_map(|e| {
+                if e.from == node.id {
+                    if let EdgeTrigger::Choice { label, .. } = &e.trigger {
+                        return Some(label.clone());
+                    }
+                }
+                None
+            });
 
             let explicit_teaser = node
                 .teaser_caption
                 .clone()
                 .filter(|s| !s.trim().is_empty());
 
+            // For Visual Novels, NEVER emit empty scenes that lack dialogue, sprite, and teaser!
+            if proj.primary_format == RenderMode::VisualNovel
+                && node_dialogues.is_empty()
+                && node_sprite_url.is_none()
+                && explicit_teaser.is_none()
+            {
+                continue;
+            }
+
+            let mut emitted_tiled = false;
             for l in &node.layers {
                 if let LayerContent::TiledImage { tiles, .. } = &l.content {
                     if tiles.is_empty() {
                         continue;
                     }
-                    // For long Manhwa strips (multiple tiles in 1 node), extract interior tiles too
-                    // so hover previews & /feed show distinct interior panels rather than just tile_0!
                     let candidate_indices: Vec<usize> = if tiles.len() >= 3 {
                         vec![1, 2, 0]
                     } else if tiles.len() == 2 {
@@ -378,10 +431,10 @@ fn extract_project_frames(
                             if let Some(ref tc) = explicit_teaser {
                                 (
                                     node_dialogues.first().and_then(|(sp, _)| sp.clone()),
-                                    Some(tc.clone()),
+                                    Some(truncate_clean_excerpt(tc, 520)),
                                 )
                             } else if let Some((sp, txt)) = node_dialogues.first() {
-                                (sp.clone(), Some(txt.clone()))
+                                (sp.clone(), Some(truncate_clean_excerpt(txt, 520)))
                             } else {
                                 (None, None)
                             }
@@ -392,17 +445,19 @@ fn extract_project_frames(
                                 slice_rank
                             };
                             if let Some((sp, txt)) = node_dialogues.get(dlg_idx) {
-                                (sp.clone(), Some(txt.clone()))
+                                (sp.clone(), Some(truncate_clean_excerpt(txt, 520)))
                             } else {
                                 (None, None)
                             }
                         };
 
+                        emitted_tiled = true;
                         let frame = FeedFrameDto {
                             id: format!("{}-{}-{}-t{}", proj.slug, ch.slug, node.id, t_idx),
                             project_id: proj.id,
                             project_slug: proj.slug.clone(),
                             project_title: proj.title.clone(),
+                            author_id: proj.author_id,
                             author_username: proj.author_username.clone(),
                             author_name: proj.author_name.clone(),
                             primary_format: proj.primary_format,
@@ -415,6 +470,9 @@ fn extract_project_frames(
                             node_id: node.id.clone(),
                             node_title: node.title.clone(),
                             image_url: url,
+                            cover_url: proj.cover_url.clone(),
+                            sprite_url: node_sprite_url.clone(),
+                            audio_url: effective_audio.clone(),
                             thumbhash: Some(tile.thumbhash.clone()),
                             width: tile.width,
                             height: tile.height,
@@ -435,21 +493,85 @@ fn extract_project_frames(
                     }
                 }
             }
+
+            // Visual Novel scene with dialogue/sprite but no background image -> emit rich VN card using cover fallback
+            if proj.primary_format == RenderMode::VisualNovel
+                && !emitted_tiled
+                && (!node_dialogues.is_empty() || node_sprite_url.is_some())
+            {
+                let (speaker, hook_text) = if let Some(ref tc) = explicit_teaser {
+                    (
+                        node_dialogues.first().and_then(|(sp, _)| sp.clone()),
+                        Some(truncate_clean_excerpt(tc, 460)),
+                    )
+                } else if let Some((sp, txt)) = node_dialogues.first() {
+                    (sp.clone(), Some(truncate_clean_excerpt(txt, 460)))
+                } else {
+                    (None, None)
+                };
+
+                let frame = FeedFrameDto {
+                    id: format!("{}-{}-{}-vn", proj.slug, ch.slug, node.id),
+                    project_id: proj.id,
+                    project_slug: proj.slug.clone(),
+                    project_title: proj.title.clone(),
+                    author_id: proj.author_id,
+                    author_username: proj.author_username.clone(),
+                    author_name: proj.author_name.clone(),
+                    primary_format: proj.primary_format,
+                    age_rating: proj.age_rating.clone(),
+                    content_warnings: proj.content_warnings.clone(),
+                    tags: proj.tags.clone(),
+                    first_chapter_slug: first_chapter_slug.clone(),
+                    chapter_slug: ch.slug.clone(),
+                    chapter_title: ch.title.clone(),
+                    node_id: node.id.clone(),
+                    node_title: node.title.clone(),
+                    image_url: String::new(),
+                    cover_url: proj.cover_url.clone(),
+                    sprite_url: node_sprite_url.clone(),
+                    audio_url: effective_audio.clone(),
+                    thumbhash: proj.cover_thumbhash.clone(),
+                    width: 900,
+                    height: 1200,
+                    hook_text,
+                    speaker,
+                    choice_preview: choice_preview.clone(),
+                    is_pinned_teaser: node.is_teaser,
+                    likes_count: proj.likes_count,
+                    views_count: proj.views_count,
+                    jam_badge: jam_badge.cloned(),
+                };
+                if node.is_teaser {
+                    pinned.push(frame);
+                } else {
+                    automatic.push(frame);
+                }
+            }
         }
     }
 
     // For Light Novels without illustrations on a chapter, still emit a crisp prose excerpt card
-    // (using teaser_caption or the first dialogue / chat / prose paragraph <= 400 chars).
+    // (using teaser_caption or the first dialogue / chat / prose paragraphs cleanly truncated <= 520 chars).
     if proj.primary_format == RenderMode::LightNovel && pinned.is_empty() && automatic.is_empty() {
         for ch in chapters {
+            let chapter_bgm_url: Option<String> = ch.graph.nodes.iter().find_map(|n| {
+                n.layers.iter().find_map(|l| match &l.content {
+                    LayerContent::Audio { url, .. } if !url.trim().is_empty() => {
+                        Some(url.trim().to_string())
+                    }
+                    _ => None,
+                })
+            });
             if let Some(node) = ch.graph.nodes.first() {
                 let mut excerpt: Option<String> = node
                     .teaser_caption
                     .clone()
                     .filter(|s| !s.trim().is_empty())
-                    .map(|s| s.trim().chars().take(420).collect());
+                    .map(|s| truncate_clean_excerpt(&s, 520));
 
                 if excerpt.is_none() {
+                    let mut collected_paras: Vec<String> = Vec::new();
                     for l in &node.layers {
                         match &l.content {
                             LayerContent::PortraitQuote { speaker, text, .. }
@@ -460,25 +582,23 @@ fn extract_project_frames(
                                 } else {
                                     format!("{}: «{}»", speaker.trim(), text.trim())
                                 };
-                                excerpt = Some(s.chars().take(400).collect());
-                                break;
+                                collected_paras.push(s);
                             }
                             LayerContent::ChatThread { messages, .. } => {
                                 let lines: Vec<String> = messages
                                     .iter()
                                     .filter(|m| !m.text.trim().is_empty())
-                                    .take(3)
+                                    .take(4)
                                     .map(|m| {
                                         if m.side == "system" {
-                                            format!("[{}] {}", "СИСТЕМА", m.text.trim())
+                                            format!("[СИСТЕМА] {}", m.text.trim())
                                         } else {
                                             format!("{}: {}", m.sender.trim(), m.text.trim())
                                         }
                                     })
                                     .collect();
                                 if !lines.is_empty() {
-                                    excerpt = Some(lines.join("\n").chars().take(400).collect());
-                                    break;
+                                    collected_paras.push(lines.join("\n"));
                                 }
                             }
                             LayerContent::Dialogue { text, .. } if !text.trim().is_empty() => {
@@ -486,12 +606,17 @@ fn extract_project_frames(
                                 if cleaned != "Начните писать текст главы..."
                                     && cleaned != "Start writing chapter text..."
                                 {
-                                    excerpt = Some(cleaned.chars().take(400).collect());
-                                    break;
+                                    collected_paras.push(cleaned.to_string());
                                 }
                             }
                             _ => {}
                         }
+                        if collected_paras.join("\n\n").chars().count() >= 520 {
+                            break;
+                        }
+                    }
+                    if !collected_paras.is_empty() {
+                        excerpt = Some(truncate_clean_excerpt(&collected_paras.join("\n\n"), 520));
                     }
                 }
 
@@ -501,6 +626,7 @@ fn extract_project_frames(
                         project_id: proj.id,
                         project_slug: proj.slug.clone(),
                         project_title: proj.title.clone(),
+                        author_id: proj.author_id,
                         author_username: proj.author_username.clone(),
                         author_name: proj.author_name.clone(),
                         primary_format: proj.primary_format,
@@ -513,6 +639,9 @@ fn extract_project_frames(
                         node_id: node.id.clone(),
                         node_title: node.title.clone(),
                         image_url: proj.cover_url.clone().unwrap_or_default(),
+                        cover_url: proj.cover_url.clone(),
+                        sprite_url: None,
+                        audio_url: chapter_bgm_url,
                         thumbhash: proj.cover_thumbhash.clone(),
                         width: 600,
                         height: 800,

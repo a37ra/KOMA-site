@@ -1025,6 +1025,26 @@ export function ReaderPage() {
     return undefined;
   }, [settings.readerTheme, settings.oledBlack]);
 
+  const handleReaderBack = useCallback(() => {
+    if (document.fullscreenElement) {
+      void document.exitFullscreen().catch(() => {});
+    }
+    const targetSlug = detail?.project.slug ?? slug;
+    if (isPreviewMode) {
+      navigate(`/studio/${targetSlug}`);
+      return;
+    }
+    const histIdx =
+      typeof window.history.state?.idx === "number"
+        ? window.history.state.idx
+        : 0;
+    if (histIdx > 0) {
+      navigate(-1);
+    } else {
+      navigate(`/title/${targetSlug}`);
+    }
+  }, [detail?.project.slug, isPreviewMode, navigate, slug]);
+
   return (
     <div
       style={readerBgStyle}
@@ -1036,16 +1056,18 @@ export function ReaderPage() {
           <div className="mx-auto flex h-13 max-w-[1440px] items-center justify-between gap-2 px-2.5 sm:px-6">
             {/* Left: Back + Title + < Оглавление · Глава X > */}
             <div className="flex items-center gap-2 sm:gap-4 min-w-0">
-              <Link
-                to={`/title/${slug}`}
-                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-white/75 hover:bg-white/10 hover:text-white"
-                aria-label={isEn ? "Back to title page" : "К описанию тайтла"}
+              <button
+                type="button"
+                onClick={handleReaderBack}
+                className="relative z-10 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-white/80 hover:bg-white/15 hover:text-white active:scale-95 transition-all cursor-pointer"
+                title={isEn ? "Go back" : "Назад"}
+                aria-label={isEn ? "Go back" : "Назад"}
               >
                 <ArrowLeft className="h-4 w-4" />
-              </Link>
+              </button>
 
               <Link
-                to={`/title/${slug}`}
+                to={`/title/${detail?.project.slug ?? slug}`}
                 className="min-w-0 max-w-[125px] sm:max-w-[260px] hover:opacity-90"
               >
                 {detail?.project.subtitle && (
