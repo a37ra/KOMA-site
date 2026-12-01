@@ -246,6 +246,78 @@ export async function extractImagesFromZip(zipFile: File): Promise<File[]> {
 }
 
 /**
+ * Extracts all files from a `.zip` archive as a `Map<normalizedPath, Uint8Array>`
+ * (used for restoring portable `.zip` project backups with embedded `media/*`).
+ */
+export async function extractAllZipEntries(
+  zipFile: File,
+): Promise<Map<string, Uint8Array>> {
+  const buf = await zipFile.arrayBuffer();
+  const bytes = new Uint8Array(buf);
+  const view = new DataView(buf);
+  const decoder = new TextDecoder("utf-8");
+
+  let eocdPos = -1;
+  const minPos = Math.max(0, bytes.length - 65557);
+  for (let i = bytes.length - 22; i >= minPos; i--) {
+    if (view.getUint32(i, true) === 0x06054b50) {
+      eocdPos = i;
+      break;
+    }
+  }
+  if (eocdPos < 0) {
+    throw new Error("Invalid ZIP archive (EOCD not found).");
+  }
+
+  const totalEntries = view.getUint16(eocdPos + 10, true);
+  let cdOffset = view.getUint32(eocdPos + 16, true);
+  const out = new Map<string, Uint8Array>();
+
+  for (let idx = 0; idx < totalEntries; idx++) {
+    if (cdOffset + 46 > bytes.length) break;
+    if (view.getUint32(cdOffset, true) !== 0x02014b50) break;
+
+    const method = view.getUint16(cdOffset + 10, true);
+    const compSize = view.getUint32(cdOffset + 20, true);
+    const nameLen = view.getUint16(cdOffset + 28, true);
+    const extraLen = view.getUint16(cdOffset + 30, true);
+    const commentLen = view.getUint16(cdOffset + 32, true);
+    const localOffset = view.getUint32(cdOffset + 42, true);
+
+    const rawName = decoder
+      .decode(bytes.subarray(cdOffset + 46, cdOffset + 46 + nameLen))
+      .replace(/^\/+/, "");
+    cdOffset += 46 + nameLen + extraLen + commentLen;
+
+    if (
+      rawName.endsWith("/") ||
+      rawName.includes("__MACOSX/") ||
+      rawName.split("/").pop()?.startsWith("._")
+    ) {
+      continue;
+    }
+    if (localOffset + 30 > bytes.length) continue;
+    const lNameLen = view.getUint16(localOffset + 26, true);
+    const lExtraLen = view.getUint16(localOffset + 28, true);
+    const dataStart = localOffset + 30 + lNameLen + lExtraLen;
+    const rawSlice = bytes.subarray(dataStart, dataStart + compSize);
+
+    let fileData: Uint8Array;
+    if (method === 0) {
+      const copyBuf = new Uint8Array(rawSlice.byteLength);
+      copyBuf.set(rawSlice);
+      fileData = copyBuf;
+    } else if (method === 8) {
+      fileData = await inflateRawBytes(rawSlice);
+    } else {
+      continue;
+    }
+    out.set(rawName, fileData);
+  }
+  return out;
+}
+
+/**
  * Reliable cross-browser Blob downloader.
  * Appends `<a>` to `document.body` and waits 60s before revoking ObjectURL so
  * OS Save-As dialogs never write 0-byte files!

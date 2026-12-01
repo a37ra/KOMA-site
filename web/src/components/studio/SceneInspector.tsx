@@ -2262,18 +2262,31 @@ export function SceneInspector({
           />
         </div>
 
-        {/* 4 Clean Inspector Tabs */}
-        <div className="grid grid-cols-4 gap-1 rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)] p-0.5 text-[10px] font-semibold">
+        {/* Clean Inspector Tabs */}
+        <div
+          className={`grid ${
+            isLightNovel ? "grid-cols-3" : "grid-cols-4"
+          } gap-1 rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)] p-0.5 text-[10px] font-semibold`}
+        >
           {(
             [
-              { id: "scene" as const, label: tr("Сцена", "Scene") },
               {
-                id: "sprites" as const,
-                label: `${tr("Спрайты", "Sprites")} (${currentSpriteCount})`,
+                id: "scene" as const,
+                label: isLightNovel
+                  ? tr("Эпизод", "Episode")
+                  : tr("Сцена", "Scene"),
               },
+              ...(isLightNovel
+                ? []
+                : [
+                    {
+                      id: "sprites" as const,
+                      label: `${tr("Спрайты", "Sprites")} (${currentSpriteCount})`,
+                    },
+                  ]),
               {
                 id: "dialogues" as const,
-                label: `${tr("Диалоги", "Lines")} (${dialogueLayers.length})`,
+                label: `${isLightNovel ? tr("Абзацы", "Prose") : tr("Диалоги", "Lines")} (${dialogueLayers.length})`,
               },
               {
                 id: "logic" as const,
@@ -2302,7 +2315,7 @@ export function SceneInspector({
           ==================================================================== */}
       {inspectorTab === "scene" && (
         <div className="p-4 space-y-3">
-          {!isStageOpen && onOpenStageCanvas && (
+          {!isLightNovel && !isStageOpen && onOpenStageCanvas && (
             <button
               type="button"
               onClick={onOpenStageCanvas}
@@ -2326,39 +2339,62 @@ export function SceneInspector({
             </button>
           )}
 
-          {!isStageOpen && (
-            <InteractiveStagePreview
-              node={node}
-              renderMode={renderMode}
-              outgoingEdges={outgoingEdges}
-              characters={characters}
-              dialogueTheme={dialogueTheme}
-              onMoveDialogue={handleMoveDialogue}
-              onMoveGuidedFrame={(frameId, patch) => {
-                onChange({
-                  ...node,
-                  guidedFrames: (node.guidedFrames ?? []).map((gf) =>
-                    gf.id === frameId ? { ...gf, ...patch } : gf,
-                  ),
-                });
-              }}
-              onMoveEdgeHotspot={(edgeId, hotspot) => {
-                const target = outgoingEdges.find((e) => e.id === edgeId);
-                if (target) onUpdateEdge({ ...target, hotspot });
-              }}
-              onMovePuzzleClue={(clueId, patch) => {
-                if (!node.puzzle) return;
-                onChange({
-                  ...node,
-                  puzzle: {
-                    ...node.puzzle,
-                    clues: (node.puzzle.clues ?? []).map((cl) =>
-                      cl.id === clueId ? { ...cl, ...patch } : cl,
+          {isLightNovel ? (
+            <div className="rounded-lg border border-[#d4c5ab]/40 bg-[#f6efe2] p-3 text-[#2a2118] shadow-inner space-y-1.5">
+              <div className="flex items-center justify-between font-mono-tech text-[9px] uppercase tracking-wider text-[#6e5c49]">
+                <span>{tr("Превью книжного листа", "Book Page Preview")}</span>
+                <span>{node.title}</span>
+              </div>
+              <div className="max-h-40 overflow-y-auto pr-1 font-serif text-[11.5px] leading-relaxed space-y-2">
+                {dialogueLayers.map((dl) =>
+                  dl.content.type === "dialogue" ? (
+                    <p key={dl.id} className="indent-4">
+                      {dl.content.speaker ? (
+                        <strong className="mr-1.5 font-sans text-[10px] uppercase tracking-wide text-[#7c3f2c]">
+                          {dl.content.speaker}:
+                        </strong>
+                      ) : null}
+                      {dl.content.text}
+                    </p>
+                  ) : null,
+                )}
+              </div>
+            </div>
+          ) : (
+            !isStageOpen && (
+              <InteractiveStagePreview
+                node={node}
+                renderMode={renderMode}
+                outgoingEdges={outgoingEdges}
+                characters={characters}
+                dialogueTheme={dialogueTheme}
+                onMoveDialogue={handleMoveDialogue}
+                onMoveGuidedFrame={(frameId, patch) => {
+                  onChange({
+                    ...node,
+                    guidedFrames: (node.guidedFrames ?? []).map((gf) =>
+                      gf.id === frameId ? { ...gf, ...patch } : gf,
                     ),
-                  },
-                });
-              }}
-            />
+                  });
+                }}
+                onMoveEdgeHotspot={(edgeId, hotspot) => {
+                  const target = outgoingEdges.find((e) => e.id === edgeId);
+                  if (target) onUpdateEdge({ ...target, hotspot });
+                }}
+                onMovePuzzleClue={(clueId, patch) => {
+                  if (!node.puzzle) return;
+                  onChange({
+                    ...node,
+                    puzzle: {
+                      ...node.puzzle,
+                      clues: (node.puzzle.clues ?? []).map((cl) =>
+                        cl.id === clueId ? { ...cl, ...patch } : cl,
+                      ),
+                    },
+                  });
+                }}
+              />
+            )
           )}
 
           <div className="grid grid-cols-2 gap-1.5">

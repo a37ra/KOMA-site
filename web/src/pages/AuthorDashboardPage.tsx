@@ -57,6 +57,7 @@ import {
   resolveProjectIssue,
   setFeaturedProject,
   updateProject,
+  uploadAudioAsset,
   uploadMediaInstant,
 } from "@/lib/api";
 import {
@@ -71,6 +72,7 @@ import { renderModeLabelLocalized, useStudioLocale } from "@/lib/studioI18n";
 import {
   buildZipBlob,
   downloadBlob,
+  extractAllZipEntries,
   fetchAssetBytes,
 } from "@/lib/zipArchive";
 import { useAuthStore } from "@/store/authStore";
@@ -496,11 +498,7 @@ export function AuthorDashboardPage() {
       const blob = new Blob([JSON.stringify(bundle, null, 2)], {
         type: "application/json",
       });
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(blob);
-      a.download = `${detail.project.slug}-koma-backup.json`;
-      a.click();
-      URL.revokeObjectURL(a.href);
+      downloadBlob(`${detail.project.slug}-koma-backup.json`, blob);
       setBackupMenuOpen(false);
       showNotice(
         tr(
@@ -520,8 +518,83 @@ export function AuthorDashboardPage() {
 
   const handleImportJson = async (file: File) => {
     try {
-      const text = await file.text();
-      const bundle = JSON.parse(text) as ProjectExportBundle;
+      let jsonText: string;
+      let restoredFiles = 0;
+
+      if (file.name.toLowerCase().endsWith(".zip")) {
+        setZipBusy(true);
+        showNotice(
+          tr(
+            "Распаковка архива и загрузка медиафайлов...",
+            "Unpacking archive & uploading media assets...",
+          ),
+        );
+        const entries = await extractAllZipEntries(file);
+        const jsonBytes =
+          entries.get("project-backup.json") ??
+          entries.get("project-bundle.json") ??
+          Array.from(entries.entries()).find(([k]) => k.endsWith(".json"))?.[1];
+        if (!jsonBytes) {
+          throw new Error(
+            tr(
+              "В ZIP-архиве не найден файл project-backup.json.",
+              "project-backup.json not found inside ZIP archive.",
+            ),
+          );
+        }
+        jsonText = new TextDecoder("utf-8").decode(jsonBytes);
+
+        for (const [entryPath, bytes] of entries.entries()) {
+          if (!entryPath.startsWith("media/")) continue;
+          const localTokenA = `./${entryPath}`;
+          const localTokenB = `/${entryPath}`;
+          if (
+            !jsonText.includes(localTokenA) &&
+            !jsonText.includes(localTokenB)
+          ) {
+            continue;
+          }
+          const baseName = entryPath.split("/").pop() || "asset.webp";
+          const lower = baseName.toLowerCase();
+          const copyBuf = new Uint8Array(bytes.byteLength);
+          copyBuf.set(bytes);
+
+          let liveUrl: string | undefined;
+          if (/\.(png|jpe?g|webp|gif|avif)$/.test(lower)) {
+            const mime = lower.endsWith(".png")
+              ? "image/png"
+              : lower.endsWith(".webp")
+                ? "image/webp"
+                : lower.endsWith(".gif")
+                  ? "image/gif"
+                  : "image/jpeg";
+            const ev = await uploadMediaInstant(
+              new File([copyBuf], baseName, { type: mime }),
+              { maxTileHeight: 4096 },
+            );
+            const tile = ev.manifest?.tiles[0];
+            liveUrl = tile ? pickBestUrl(tile, 1920) : undefined;
+          } else {
+            const uploaded = await uploadAudioAsset(
+              new File([copyBuf], baseName),
+            );
+            liveUrl = uploaded.audioUrl ?? undefined;
+          }
+
+          if (liveUrl) {
+            jsonText = jsonText
+              .split(localTokenA)
+              .join(liveUrl)
+              .split(localTokenB)
+              .join(liveUrl);
+            restoredFiles++;
+          }
+        }
+      } else {
+        jsonText = await file.text();
+      }
+
+      const bundle = JSON.parse(jsonText) as ProjectExportBundle;
       const imported = await importProjectBundle(bundle);
       setMyProjects((prev) => [imported, ...prev]);
       setSelectedSlug(imported.slug);
@@ -529,21 +602,28 @@ export function AuthorDashboardPage() {
       setBackupMenuOpen(false);
       navigate(`/author/${imported.slug}`);
       showNotice(
-        tr(
-          `Проект «${imported.title}» импортирован.`,
-          `Project “${imported.title}” imported.`,
-        ),
+        restoredFiles > 0
+          ? tr(
+              `Проект «${imported.title}» восстановлен из ZIP (${restoredFiles} медиафайлов).`,
+              `Project “${imported.title}” restored from ZIP (${restoredFiles} media files).`,
+            )
+          : tr(
+              `Проект «${imported.title}» импортирован.`,
+              `Project “${imported.title}” imported.`,
+            ),
       );
     } catch (err) {
       showNotice(
         err instanceof Error
           ? err.message
           : tr(
-              "Некорректный JSON-бэкап проекта.",
-              "Invalid project JSON backup.",
+              "Некорректный файл бэкапа (.json / .zip).",
+              "Invalid project backup (.json / .zip).",
             ),
         "err",
       );
+    } finally {
+      setZipBusy(false);
     }
   };
 
@@ -1107,11 +1187,14 @@ export function AuthorDashboardPage() {
             <label className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg border border-[var(--koma-border-strong)] bg-[var(--koma-bg)] px-4 text-xs font-semibold hover:border-[var(--koma-accent)]">
               <Upload className="h-3.5 w-3.5" />
               <span>
-                {tr("Восстановить из бэкапа (.json)", "Restore from Backup (.json)")}
+                {tr(
+                  "Восстановить из бэкапа (.json / .zip)",
+                  "Restore from Backup (.json / .zip)",
+                )}
               </span>
               <input
                 type="file"
-                accept="application/json"
+                accept=".json,.zip,application/json,application/zip"
                 onChange={(e) => {
                   const f = e.target.files?.[0];
                   if (f) handleImportJson(f);
@@ -1362,13 +1445,13 @@ export function AuthorDashboardPage() {
                                   <Upload className="h-3.5 w-3.5 text-[var(--koma-accent)]" />
                                   <span>
                                     {tr(
-                                      "Импортировать бэкап (.json)",
-                                      "Import Backup (.json)",
+                                      "Импортировать бэкап (.json / .zip)",
+                                      "Import Backup (.json / .zip)",
                                     )}
                                   </span>
                                   <input
                                     type="file"
-                                    accept="application/json"
+                                    accept=".json,.zip,application/json,application/zip"
                                     onChange={(e) => {
                                       const f = e.target.files?.[0];
                                       if (f) handleImportJson(f);
@@ -2060,7 +2143,7 @@ export function AuthorDashboardPage() {
                                         setRenamingChSlug(null);
                                     }}
                                     autoFocus
-                                    className="h-8 w-64 rounded-md border border-[var(--koma-accent)] bg-[var(--koma-surface)] px-2.5 text-xs font-semibold"
+                                    className="h-8 w-full sm:w-64 rounded-md border border-[var(--koma-accent)] bg-[var(--koma-surface)] px-2.5 text-xs font-semibold"
                                   />
                                   <Button
                                     size="sm"
@@ -2174,10 +2257,18 @@ export function AuthorDashboardPage() {
 
                                 {!hasArt && (
                                   <span className="rounded bg-amber-500/15 px-2 py-0.5 font-medium text-amber-300">
-                                    {tr(
-                                      "Нет загруженных иллюстраций",
-                                      "No artwork uploaded",
-                                    )}
+                                    {detail.project.primaryFormat ===
+                                      "lightNovel" ||
+                                    detail.project.primaryFormat ===
+                                      "visualNovel"
+                                      ? tr(
+                                          "Добавьте текст или сцену главы",
+                                          "Add chapter text or scene",
+                                        )
+                                      : tr(
+                                          "Нет загруженных иллюстраций",
+                                          "No artwork uploaded",
+                                        )}
                                   </span>
                                 )}
                               </div>

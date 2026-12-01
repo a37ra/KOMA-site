@@ -2625,16 +2625,23 @@ function StudioWorkspace() {
   );
 
   const chapterHasPublishableArt = useMemo(() => {
-    if (renderMode === "lightNovel") {
-      return nodes.some((n) =>
-        n.data.sceneNode.layers.some(
-          (l) =>
-            l.content.type === "tiledImage" ||
-            (l.content.type === "dialogue" &&
-              l.content.text.trim().length > 0 &&
-              l.content.text.trim() !== "Введите реплику..." &&
-              l.content.text.trim() !== "Type dialogue..."),
-        ),
+    if (renderMode === "lightNovel" || renderMode === "visualNovel") {
+      return nodes.some(
+        (n) =>
+          (n.data.sceneNode.sprites?.length ?? 0) > 0 ||
+          Boolean(n.data.sceneNode.animatedLoopUrl) ||
+          n.data.sceneNode.layers.some(
+            (l) =>
+              l.content.type === "tiledImage" ||
+              (l.content.type === "dialogue" &&
+                l.content.text.trim().length > 0 &&
+                l.content.text.trim() !== "Введите реплику..." &&
+                l.content.text.trim() !== "Type dialogue..." &&
+                l.content.text.trim() !== "Финал сюжетной ветки." &&
+                l.content.text.trim() !== "End of story branch." &&
+                l.content.text.trim() !== "Начните писать текст главы..." &&
+                l.content.text.trim() !== "Start writing chapter text..."),
+          ),
       );
     }
     return nodes.some(
@@ -2656,6 +2663,12 @@ function StudioWorkspace() {
       if (isLinearFormat) {
         return !hasArt && !hasSpacerOrLoop;
       }
+      if (
+        sn.kind === "ending" &&
+        (renderMode === "visualNovel" || renderMode === "lightNovel")
+      ) {
+        return false;
+      }
       const hasSprites = (sn.sprites?.length ?? 0) > 0;
       const hasPuzzle = sn.kind === "puzzle" && Boolean(sn.puzzle);
       if (hasArt || hasSprites || hasPuzzle || hasSpacerOrLoop) return false;
@@ -2671,11 +2684,13 @@ function StudioWorkspace() {
           txt === "Введите реплику..." ||
           txt === "Type dialogue..." ||
           txt === "Введите следующую реплику..." ||
-          txt === "Type next dialogue line..."
+          txt === "Type next dialogue line..." ||
+          txt === "Начните писать текст главы..." ||
+          txt === "Start writing chapter text..."
         );
       });
     });
-  }, [isLinearFormat, orderedLinearNodes, nodes]);
+  }, [isLinearFormat, orderedLinearNodes, nodes, renderMode]);
 
   const isReadyToPublish =
     chapterHasPublishableArt &&
@@ -4151,44 +4166,56 @@ function StudioWorkspace() {
               </button>
             </div>
 
-            {stripWidths.length > 0 && (
-              <div className="flex flex-wrap items-center gap-1.5">
-                <button
-                  type="button"
-                  disabled={exportingCrossPost !== null}
-                  onClick={() => void handleRunCrossPostExport("webtoon_canvas")}
-                  title={tr(
-                    "Нарезать эпизод в архив JPG 800×1280px (<20 МБ) для Webtoon Canvas",
-                    "Slice episode into 800×1280px JPG ZIP for Webtoon Canvas",
-                  )}
-                  className="inline-flex items-center gap-1 rounded-lg border border-[var(--koma-border-strong)] bg-[var(--koma-bg)] px-2.5 py-1 text-[11px] font-semibold hover:border-[var(--koma-accent)] cursor-pointer"
-                >
-                  <Download className="h-3 w-3 text-emerald-400" />
-                  <span>
-                    {exportingCrossPost === "webtoon_canvas"
-                      ? tr("Нарезка...", "Slicing...")
-                      : "Webtoon 800×1280 .zip"}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  disabled={exportingCrossPost !== null}
-                  onClick={() => void handleRunCrossPostExport("tapas")}
-                  title={tr(
-                    "Нарезать эпизод шириной 940px в .zip для Tapas",
-                    "Slice episode at 940px width into .zip for Tapas",
-                  )}
-                  className="inline-flex items-center gap-1 rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)] px-2.5 py-1 text-[11px] font-semibold hover:border-[var(--koma-accent)] cursor-pointer"
-                >
-                  <Download className="h-3 w-3 text-sky-400" />
-                  <span>
-                    {exportingCrossPost === "tapas"
-                      ? tr("Нарезка...", "Slicing...")
-                      : "Tapas 940px .zip"}
-                  </span>
-                </button>
-              </div>
-            )}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                disabled={stripWidths.length === 0 || exportingCrossPost !== null}
+                onClick={() => void handleRunCrossPostExport("webtoon_canvas")}
+                title={
+                  stripWidths.length === 0
+                    ? tr(
+                        "Загрузите хотя бы одну полосу эпизода для экспорта в Webtoon Canvas (800×1280px .zip)",
+                        "Upload at least one strip to export a Webtoon Canvas 800×1280px .zip",
+                      )
+                    : tr(
+                        "Нарезать эпизод в архив JPG 800×1280px (<20 МБ) для Webtoon Canvas",
+                        "Slice episode into 800×1280px JPG ZIP for Webtoon Canvas",
+                      )
+                }
+                className="inline-flex items-center gap-1 rounded-lg border border-[var(--koma-border-strong)] bg-[var(--koma-bg)] px-2.5 py-1 text-[11px] font-semibold hover:border-[var(--koma-accent)] disabled:opacity-50 cursor-pointer"
+              >
+                <Download className="h-3 w-3 text-emerald-400" />
+                <span>
+                  {exportingCrossPost === "webtoon_canvas"
+                    ? tr("Нарезка...", "Slicing...")
+                    : "Webtoon 800×1280 .zip"}
+                </span>
+              </button>
+              <button
+                type="button"
+                disabled={stripWidths.length === 0 || exportingCrossPost !== null}
+                onClick={() => void handleRunCrossPostExport("tapas")}
+                title={
+                  stripWidths.length === 0
+                    ? tr(
+                        "Загрузите хотя бы одну полосу эпизода для экспорта в Tapas (940px .zip)",
+                        "Upload at least one strip to export a Tapas 940px .zip",
+                      )
+                    : tr(
+                        "Нарезать эпизод шириной 940px в .zip для Tapas",
+                        "Slice episode at 940px width into .zip for Tapas",
+                      )
+                }
+                className="inline-flex items-center gap-1 rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)] px-2.5 py-1 text-[11px] font-semibold hover:border-[var(--koma-accent)] disabled:opacity-50 cursor-pointer"
+              >
+                <Download className="h-3 w-3 text-sky-400" />
+                <span>
+                  {exportingCrossPost === "tapas"
+                    ? tr("Нарезка...", "Slicing...")
+                    : "Tapas 940px .zip"}
+                </span>
+              </button>
+            </div>
           </div>
 
           {(hasNarrowStrip || hasMixedWidths) && (
@@ -4219,12 +4246,13 @@ function StudioWorkspace() {
         <div className="relative mx-auto w-full" style={{ maxWidth: `${manhwaPreviewWidth}px` }}>
           {/* Sticky 390x844 Smartphone Screen Viewport Guide */}
           {showPhoneViewportOverlay && (
-            <div className="pointer-events-none sticky top-3 z-30 mx-auto -mb-[844px] h-[844px] w-full rounded-[28px] border-2 border-dashed border-sky-400/85 shadow-[0_0_0_9999px_rgba(0,0,0,0.28)]">
-              <div className="flex items-center justify-between rounded-t-[26px] bg-sky-500/20 px-3 py-1 font-mono-tech text-[10px] font-bold text-sky-200 backdrop-blur-xs">
+            <>
+              <div className="mb-2 flex items-center justify-between rounded-lg border border-sky-400/50 bg-sky-500/15 px-3 py-1 font-mono-tech text-[10px] font-bold text-sky-200">
                 <span>390 × 844 px · 1 ЭКРАН ТЕЛЕФОНА</span>
                 <span>iPhone / Android</span>
               </div>
-            </div>
+              <div className="pointer-events-none sticky top-3 z-30 mx-auto -mb-[844px] h-[844px] w-full rounded-[28px] border-2 border-dashed border-sky-400/85 shadow-[0_0_0_9999px_rgba(0,0,0,0.28)]" />
+            </>
           )}
 
           <div className="w-full overflow-hidden rounded-xl border border-[var(--koma-border-strong)] bg-[#070a0f] shadow-2xl">
