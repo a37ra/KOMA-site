@@ -5,6 +5,7 @@ import {
   uploadAudioAsset,
   uploadMediaInstant,
 } from "@/lib/api";
+import { extractImagesFromZip, naturalCompareFilenames } from "@/lib/zipArchive";
 import { useStudioLocale } from "@/lib/studioI18n";
 import { CoverThumbnail, pickBestUrl } from "@/components/TiledArtwork";
 import {
@@ -45,31 +46,39 @@ export function BulkUploadModal({
   const [doneCount, setDoneCount] = useState(0);
   const [error, setError] = useState<string | null>(null);
 
-  const collator = new Intl.Collator(undefined, {
-    numeric: true,
-    sensitivity: "base",
-  });
-
   const isManhwa = renderMode === "manhwaScroll";
   const isComic = renderMode === "comicPagedLtr";
 
-  const handleSelectFiles = (list: FileList | null) => {
+  const handleSelectFiles = async (list: FileList | null) => {
     if (!list) return;
-    const sorted = Array.from(list)
-      .filter((f) => {
+    setError(null);
+    const collected: File[] = [];
+    try {
+      for (const f of Array.from(list)) {
         const low = f.name.toLowerCase();
-        return (
+        if (low.endsWith(".zip") || f.type === "application/zip") {
+          const unzipped = await extractImagesFromZip(f);
+          collected.push(...unzipped);
+        } else if (
           !low.endsWith(".svg") &&
           (f.type.startsWith("image/") ||
             low.endsWith(".png") ||
             low.endsWith(".jpg") ||
             low.endsWith(".jpeg") ||
             low.endsWith(".webp"))
-        );
-      })
-      .sort((a, b) => collator.compare(a.name, b.name));
-    setFiles(sorted);
-    setError(null);
+        ) {
+          collected.push(f);
+        }
+      }
+      collected.sort((a, b) => naturalCompareFilenames(a.name, b.name));
+      setFiles(collected);
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : tr("Не удалось распаковать ZIP-архив", "Failed to unpack ZIP archive"),
+      );
+    }
   };
 
   const handleStartBulk = async () => {
@@ -160,21 +169,21 @@ export function BulkUploadModal({
             <UploadCloud className="h-7 w-7 text-[var(--koma-accent)]" />
             <span className="font-semibold">
               {tr(
-                "Выберите файлы изображений (PNG / JPG / WebP)",
-                "Select image files (PNG / JPG / WebP)",
+                "Выберите изображения или ZIP-архив главы (PNG / JPG / WebP / .ZIP)",
+                "Select images or a chapter .ZIP archive (PNG / JPG / WebP / .ZIP)",
               )}
             </span>
             <span className="text-[11px] text-[var(--koma-text-muted)]">
               {tr(
-                "Автоматическая сортировка по номерам в названии файлов",
-                "Automatically sorted by numbers in filenames",
+                "Естественная сортировка номеров (1, 2, ... 10) и авто-распаковка ZIP",
+                "Natural number sorting (1, 2, ... 10) & automatic ZIP unpacking",
               )}
             </span>
             <input
               type="file"
               multiple
-              accept="image/png,image/jpeg,image/webp"
-              onChange={(e) => handleSelectFiles(e.target.files)}
+              accept="image/png,image/jpeg,image/webp,.zip,application/zip"
+              onChange={(e) => void handleSelectFiles(e.target.files)}
               className="hidden"
             />
           </label>

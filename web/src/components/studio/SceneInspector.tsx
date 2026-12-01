@@ -41,10 +41,12 @@ import {
   STORY_ACHIEVEMENT_ICONS,
   isCustomAchievementImageUrl,
 } from "@/components/AchievementIcon";
+import { pickBestUrl } from "@/components/TiledArtwork";
 import { InteractiveStagePreview } from "@/components/studio/InteractiveStagePreview";
 import { Button } from "@/components/ui/Button";
-import { uploadAudioAsset } from "@/lib/api";
+import { uploadAudioAsset, uploadMediaInstant } from "@/lib/api";
 import { readerAudio } from "@/lib/readerAudio";
+import { sampleStripEdgeColor } from "@/lib/webtoonStudioTools";
 import {
   DEFAULT_BUBBLE_STYLE,
   findCharacterDef,
@@ -219,6 +221,7 @@ export function SceneInspector({
   const isManga = renderMode === "mangaPagedRtl";
   const isComic = renderMode === "comicPagedLtr";
   const isManhwa = renderMode === "manhwaScroll";
+  const isLightNovel = renderMode === "lightNovel";
   const isLinearComic = isManga || isComic || isManhwa;
 
   const dialogueLayers = node.layers.filter(
@@ -226,9 +229,14 @@ export function SceneInspector({
   );
   const hasDialogueLayers = dialogueLayers.length > 0;
   const allowAudio =
-    renderMode === "visualNovel" || renderMode === "hybridComic";
+    renderMode === "visualNovel" ||
+    renderMode === "hybridComic" ||
+    renderMode === "manhwaScroll" ||
+    renderMode === "lightNovel";
   const allowBranching =
-    renderMode === "visualNovel" || renderMode === "hybridComic";
+    renderMode === "visualNovel" ||
+    renderMode === "hybridComic" ||
+    renderMode === "lightNovel";
 
   const artLayer = node.layers.find((l) => l.content.type === "tiledImage");
   const audioLayers = node.layers.filter(
@@ -294,17 +302,24 @@ export function SceneInspector({
           `Кадр / стрип ${(pageIndex + 1).toString().padStart(2, "0")} из ${totalPages.toString().padStart(2, "0")}`,
           `Panel / strip ${(pageIndex + 1).toString().padStart(2, "0")} of ${totalPages.toString().padStart(2, "0")}`,
         )
-      : isManhwa
-        ? tr(
-            `Полоса ${(pageIndex + 1).toString().padStart(2, "0")} из ${totalPages.toString().padStart(2, "0")}`,
-            `Strip ${(pageIndex + 1).toString().padStart(2, "0")} of ${totalPages.toString().padStart(2, "0")}`,
-          )
-        : renderMode === "hybridComic"
-          ? `${tr("Кадр", "Frame")} · #${node.id.slice(-4)}`
-          : `${tr("Сцена", "Scene")} · #${node.id.slice(-4)}`;
+        : isManhwa
+          ? tr(
+              `Полоса ${(pageIndex + 1).toString().padStart(2, "0")} из ${totalPages.toString().padStart(2, "0")}`,
+              `Strip ${(pageIndex + 1).toString().padStart(2, "0")} of ${totalPages.toString().padStart(2, "0")}`,
+            )
+          : isLightNovel
+            ? tr(
+                `Эпизод ${(pageIndex + 1).toString().padStart(2, "0")} из ${totalPages.toString().padStart(2, "0")}`,
+                `Episode ${(pageIndex + 1).toString().padStart(2, "0")} of ${totalPages.toString().padStart(2, "0")}`,
+              )
+            : renderMode === "hybridComic"
+              ? `${tr("Кадр", "Frame")} · #${node.id.slice(-4)}`
+              : `${tr("Сцена", "Scene")} · #${node.id.slice(-4)}`;
 
   const defaultDialogueStyle: DialogueStyle =
-    renderMode === "visualNovel" ? "novelBox" : "speechBubble";
+    renderMode === "visualNovel" || renderMode === "lightNovel"
+      ? "novelBox"
+      : "speechBubble";
 
   const appendNewDialogueLayer = (afterSpeaker?: string) => {
     const newId = `dlg-${Math.random().toString(36).slice(2, 7)}`;
@@ -1609,10 +1624,20 @@ export function SceneInspector({
                   </Button>
                 </div>
                 <p className="text-[10px] text-[var(--koma-text-muted)]">
-                  {tr(
-                    "Подсказка: страницы также можно перетаскивать зажатой кнопкой мыши прямо на столе раскадровки.",
-                    "Tip: you can also drag & drop pages directly with the mouse.",
-                  )}
+                  {isManhwa
+                    ? tr(
+                        "Подсказка: полосы также можно перетаскивать зажатой кнопкой мыши прямо в вертикальной ленте.",
+                        "Tip: you can also drag & drop strips directly in the vertical feed.",
+                      )
+                    : isComic
+                      ? tr(
+                          "Подсказка: кадры также можно перетаскивать зажатой кнопкой мыши на столе раскадровки.",
+                          "Tip: you can also drag & drop panels directly with the mouse.",
+                        )
+                      : tr(
+                          "Подсказка: страницы также можно перетаскивать зажатой кнопкой мыши прямо на столе раскадровки.",
+                          "Tip: you can also drag & drop pages directly with the mouse.",
+                        )}
                 </p>
               </div>
             )}
@@ -1644,27 +1669,38 @@ export function SceneInspector({
             )}
 
             {isManhwa && (
-              <div className="space-y-2">
+              <div className="space-y-2.5">
                 {artLayer && artLayer.content.type === "tiledImage" && (
-                  <div className="rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)] px-3 py-2 text-[11px] text-[var(--koma-text-muted)]">
-                    {tr("Размер полосы:", "Strip dimensions:")}{" "}
-                    <strong className="text-[var(--koma-text)]">
-                      {artLayer.content.totalWidth}×
-                      {artLayer.content.totalHeight}px
-                    </strong>{" "}
-                    · {tr("нарезано на", "sliced into")}{" "}
-                    <strong className="text-[var(--koma-text)]">
-                      {artLayer.content.tiles.length}
-                    </strong>{" "}
-                    {pluralizeTilesRu(artLayer.content.tiles.length, locale)}.
+                  <div className="rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)] px-3 py-2 text-[11px] text-[var(--koma-text-muted)] space-y-1">
+                    <div>
+                      {tr("Размер полосы:", "Strip dimensions:")}{" "}
+                      <strong className="text-[var(--koma-text)]">
+                        {artLayer.content.totalWidth}×
+                        {artLayer.content.totalHeight}px
+                      </strong>{" "}
+                      · {tr("умная нарезка:", "smart sliced:")}{" "}
+                      <strong className="text-[var(--koma-text)]">
+                        {artLayer.content.tiles.length}
+                      </strong>{" "}
+                      {pluralizeTilesRu(artLayer.content.tiles.length, locale)}.
+                    </div>
+                    {artLayer.content.totalWidth < 800 && (
+                      <div className="text-[10px] text-amber-300">
+                        {tr(
+                          `Мягкое предупреждение: ширина ${artLayer.content.totalWidth}px меньше рекомендуемых 800px — на больших экранах лайн может мылиться.`,
+                          `Soft warning: width ${artLayer.content.totalWidth}px is below recommended 800px.`,
+                        )}
+                      </div>
+                    )}
                   </div>
                 )}
 
+                {/* 1. Custom HEX Background + Auto Edge Eyedropper */}
                 <div className="rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)] p-2.5 space-y-2">
                   <div className="flex items-center justify-between gap-2">
                     <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold">
                       <Palette className="h-3.5 w-3.5 text-[var(--koma-accent)]" />
-                      {tr("Фон экрана на этой полосе", "Viewport background")}
+                      {tr("Цвет подложки полосы (HEX)", "Strip background (HEX)")}
                     </span>
                     {node.stripBgColor && (
                       <button
@@ -1678,11 +1714,86 @@ export function SceneInspector({
                       </button>
                     )}
                   </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <input
+                      type="color"
+                      value={
+                        node.stripBgColor && /^#[0-9a-fA-F]{6}$/.test(node.stripBgColor)
+                          ? node.stripBgColor
+                          : "#070a0f"
+                      }
+                      onChange={(e) =>
+                        onChange({ ...node, stripBgColor: e.target.value })
+                      }
+                      className="h-7 w-8 cursor-pointer rounded border border-[var(--koma-border)] bg-transparent p-0"
+                    />
+                    <input
+                      type="text"
+                      value={node.stripBgColor ?? ""}
+                      onChange={(e) =>
+                        onChange({
+                          ...node,
+                          stripBgColor: e.target.value.trim() || undefined,
+                        })
+                      }
+                      placeholder="#0d1117"
+                      className="h-7 w-22 rounded border border-[var(--koma-border)] bg-[var(--koma-surface)] px-2 font-mono-tech text-[11px]"
+                    />
+                    {artLayer &&
+                      artLayer.content.type === "tiledImage" &&
+                      artLayer.content.tiles[0] && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const firstTile =
+                                artLayer.content.type === "tiledImage"
+                                  ? artLayer.content.tiles[0]
+                                  : undefined;
+                              const url = firstTile
+                                ? pickBestUrl(firstTile, 480)
+                                : "";
+                              if (!url) return;
+                              const hex = await sampleStripEdgeColor(url, "top");
+                              if (hex) onChange({ ...node, stripBgColor: hex });
+                            }}
+                            className="rounded border border-[var(--koma-border-strong)] bg-[var(--koma-surface)] px-2 py-1 text-[10px] font-semibold text-[var(--koma-accent)] hover:border-[var(--koma-accent)] cursor-pointer"
+                          >
+                            {tr("Пипетка (верх)", "Sample top")}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const tiles =
+                                artLayer.content.type === "tiledImage"
+                                  ? artLayer.content.tiles
+                                  : [];
+                              const lastTile = tiles[tiles.length - 1];
+                              const url = lastTile
+                                ? pickBestUrl(lastTile, 480)
+                                : "";
+                              if (!url) return;
+                              const hex = await sampleStripEdgeColor(
+                                url,
+                                "bottom",
+                              );
+                              if (hex) onChange({ ...node, stripBgColor: hex });
+                            }}
+                            className="rounded border border-[var(--koma-border)] bg-[var(--koma-surface)] px-2 py-1 text-[10px] font-medium hover:border-[var(--koma-accent)] cursor-pointer"
+                          >
+                            {tr("Пипетка (низ)", "Sample bottom")}
+                          </button>
+                        </>
+                      )}
+                  </div>
+
                   <div className="flex flex-wrap items-center gap-1.5">
                     {[
-                      { label: tr("Тёмный", "Dark"), hex: "#06090f" },
-                      { label: tr("Светлый", "Paper"), hex: "#f4f1ea" },
-                      { label: tr("Сумерки", "Dusk"), hex: "#0d1829" },
+                      { label: tr("Чёрный", "Black"), hex: "#06090f" },
+                      { label: tr("Белый", "White"), hex: "#ffffff" },
+                      { label: tr("Крем", "Paper"), hex: "#f5efe6" },
+                      { label: tr("Сумерки", "Dusk"), hex: "#0d1117" },
                       { label: tr("Багровый", "Crimson"), hex: "#21090e" },
                     ].map((sw) => (
                       <button
@@ -1691,7 +1802,7 @@ export function SceneInspector({
                         onClick={() =>
                           onChange({ ...node, stripBgColor: sw.hex })
                         }
-                        className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-[10px] font-medium cursor-pointer ${
+                        className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-medium cursor-pointer ${
                           node.stripBgColor === sw.hex
                             ? "border-[var(--koma-accent)] bg-[var(--koma-surface)] font-bold"
                             : "border-[var(--koma-border)] bg-[var(--koma-surface)]/60 text-[var(--koma-text-muted)]"
@@ -1704,6 +1815,241 @@ export function SceneInspector({
                         {sw.label}
                       </button>
                     ))}
+                  </div>
+                </div>
+
+                {/* 2. Air / Spacer Block (Pacing Pause Without Uploading Blank PNGs!) */}
+                <div className="rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)] p-2.5 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold">
+                      {tr("Блок-«воздух» (отступ для саспенса)", "Air spacer (pacing gap)")}
+                    </span>
+                    <span className="font-mono-tech text-[10px] text-[var(--koma-accent)]">
+                      {node.spacerHeightPx ? `${node.spacerHeightPx}px` : tr("Нет", "0px")}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1">
+                    {[0, 400, 800, 1400, 2400].map((px) => (
+                      <button
+                        key={px}
+                        type="button"
+                        onClick={() =>
+                          onChange({
+                            ...node,
+                            spacerHeightPx: px > 0 ? px : undefined,
+                          })
+                        }
+                        className={`rounded border px-2 py-0.5 text-[10px] font-semibold cursor-pointer ${
+                          (node.spacerHeightPx ?? 0) === px
+                            ? "border-[var(--koma-accent)] bg-[var(--koma-accent)]/20 text-[var(--koma-accent)]"
+                            : "border-[var(--koma-border)] bg-[var(--koma-surface)] text-[var(--koma-text-muted)]"
+                        }`}
+                      >
+                        {px === 0 ? tr("Выкл", "Off") : `${px}px`}
+                      </button>
+                    ))}
+                  </div>
+                  {(node.spacerHeightPx ?? 0) > 0 && (
+                    <div className="space-y-1.5 pt-1">
+                      <input
+                        type="range"
+                        min={120}
+                        max={4000}
+                        step={40}
+                        value={node.spacerHeightPx ?? 800}
+                        onChange={(e) =>
+                          onChange({
+                            ...node,
+                            spacerHeightPx: Number(e.target.value),
+                          })
+                        }
+                        className="w-full accent-[var(--koma-accent)]"
+                      />
+                      <div className="flex items-center justify-between gap-2 text-[10px]">
+                        <span className="text-[var(--koma-text-muted)]">
+                          {tr("Переход в цвет (градиент):", "Gradient end HEX:")}
+                        </span>
+                        <div className="flex items-center gap-1">
+                          <input
+                            type="color"
+                            value={
+                              node.spacerBgEnd &&
+                              /^#[0-9a-fA-F]{6}$/.test(node.spacerBgEnd)
+                                ? node.spacerBgEnd
+                                : "#000000"
+                            }
+                            onChange={(e) =>
+                              onChange({ ...node, spacerBgEnd: e.target.value })
+                            }
+                            className="h-5 w-6 cursor-pointer rounded border border-[var(--koma-border)] bg-transparent p-0"
+                          />
+                          <input
+                            type="text"
+                            value={node.spacerBgEnd ?? ""}
+                            onChange={(e) =>
+                              onChange({
+                                ...node,
+                                spacerBgEnd: e.target.value.trim() || undefined,
+                              })
+                            }
+                            placeholder={tr("Без градиента", "Solid")}
+                            className="h-6 w-24 rounded border border-[var(--koma-border)] bg-[var(--koma-surface)] px-1.5 font-mono-tech text-[10px]"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* 3. Scroll-Triggered BGM / SFX & Micro-Shake + Animated Loop */}
+                <div className="rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)] p-2.5 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold">
+                      <Music className="h-3.5 w-3.5 text-[var(--koma-accent)]" />
+                      {tr("Звук и живые эффекты на скролле", "Scroll audio & motion")}
+                    </span>
+                  </div>
+
+                  <label className="flex items-center justify-between gap-2 text-[11px] cursor-pointer">
+                    <span className="text-[var(--koma-text-muted)]">
+                      {tr("Встряска экрана при доскролле (Удар)", "Screen shake on scroll")}
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={node.sceneEffect === "screenShake"}
+                      onChange={(e) =>
+                        onChange({
+                          ...node,
+                          sceneEffect: e.target.checked ? "screenShake" : undefined,
+                        })
+                      }
+                      className="h-3.5 w-3.5 accent-[var(--koma-accent)]"
+                    />
+                  </label>
+
+                  {onUploadAudioDirect && (
+                    <div className="flex flex-wrap gap-1.5 pt-1">
+                      <label className="inline-flex h-7 cursor-pointer items-center gap-1 rounded border border-[var(--koma-border-strong)] bg-[var(--koma-surface)] px-2 text-[10px] font-semibold hover:border-[var(--koma-accent)]">
+                        <Music className="h-3 w-3 text-[var(--koma-accent)]" />
+                        <span>{tr("+ Музыка с этой полосы", "+ Scroll BGM")}</span>
+                        <input
+                          type="file"
+                          accept="audio/*,.mp3,.ogg,.wav,.m4a"
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            e.target.value = "";
+                            if (f) onUploadAudioDirect(f, "bgm");
+                          }}
+                          className="hidden"
+                        />
+                      </label>
+                      <label className="inline-flex h-7 cursor-pointer items-center gap-1 rounded border border-[var(--koma-border)] bg-[var(--koma-surface)] px-2 text-[10px] font-semibold hover:border-[var(--koma-accent)]">
+                        <Volume2 className="h-3 w-3 text-amber-400" />
+                        <span>{tr("+ Звук удара (SFX)", "+ Scroll SFX")}</span>
+                        <input
+                          type="file"
+                          accept="audio/*,.mp3,.ogg,.wav,.m4a"
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            e.target.value = "";
+                            if (f) onUploadAudioDirect(f, "sfx");
+                          }}
+                          className="hidden"
+                        />
+                      </label>
+                    </div>
+                  )}
+
+                  {audioLayers.length > 0 && (
+                    <div className="space-y-1 pt-1">
+                      {audioLayers.map((al) => (
+                        <div
+                          key={al.id}
+                          className="flex items-center justify-between gap-1 rounded border border-[var(--koma-border)] bg-[var(--koma-surface)] px-2 py-1 text-[10px]"
+                        >
+                          <span className="truncate font-mono-tech">
+                            {al.content.channel.toUpperCase()} ·{" "}
+                            {al.content.url.split("/").pop()}
+                          </span>
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                readerAudio.toggleStudioPreview(
+                                  al.content.url,
+                                  al.content.volume,
+                                )
+                              }
+                              className="text-[var(--koma-accent)] hover:underline cursor-pointer"
+                            >
+                              {previewPlayingUrl === al.content.url
+                                ? tr("Стоп", "Stop")
+                                : tr("Тест", "Play")}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onChange({
+                                  ...node,
+                                  layers: node.layers.filter((l) => l.id !== al.id),
+                                })
+                              }
+                              className="text-[var(--koma-text-muted)] hover:text-rose-400 cursor-pointer"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Animated WebP / GIF Loop Upload */}
+                  <div className="flex items-center justify-between gap-1.5 border-t border-[var(--koma-border)]/60 pt-1.5 text-[10px]">
+                    <span className="truncate text-[var(--koma-text-muted)]">
+                      {node.animatedLoopUrl
+                        ? tr("Анимированный кадр прикреплён", "Animated loop attached")
+                        : tr("Анимированный кадр (GIF / WebP):", "Animated panel (GIF/WebP):")}
+                    </span>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <label className="inline-flex h-6 cursor-pointer items-center gap-1 rounded border border-[var(--koma-border)] bg-[var(--koma-surface)] px-2 font-semibold hover:border-[var(--koma-accent)]">
+                        <Upload className="h-2.5 w-2.5 text-[var(--koma-accent)]" />
+                        <span>{tr("Файл", "Upload")}</span>
+                        <input
+                          type="file"
+                          accept="image/webp,image/gif,image/png"
+                          onChange={async (e) => {
+                            const f = e.target.files?.[0];
+                            e.target.value = "";
+                            if (!f) return;
+                            try {
+                              const ev = await uploadMediaInstant(f, {
+                                maxTileHeight: 1600,
+                              });
+                              const t0 = ev.manifest?.tiles[0];
+                              const u = t0 ? pickBestUrl(t0, 1280) : undefined;
+                              if (u) {
+                                onChange({ ...node, animatedLoopUrl: u });
+                              }
+                            } catch {
+                              // ignore
+                            }
+                          }}
+                          className="hidden"
+                        />
+                      </label>
+                      {node.animatedLoopUrl && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onChange({ ...node, animatedLoopUrl: undefined })
+                          }
+                          className="p-0.5 text-[var(--koma-text-muted)] hover:text-rose-400 cursor-pointer"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
               </div>

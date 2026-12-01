@@ -26,6 +26,7 @@ import {
   BookOpen,
   CheckCircle2,
   CopyPlus,
+  Download,
   FolderOpen,
   GitBranch,
   GripVertical,
@@ -35,8 +36,10 @@ import {
   Lock,
   Map as MapIcon,
   Maximize2,
+  MessageSquare,
   Monitor,
   MonitorPlay,
+  Music,
   Palette,
   PanelLeft,
   PanelRight,
@@ -47,6 +50,7 @@ import {
   Rocket,
   Save,
   Search,
+  ShieldCheck,
   Sliders,
   Smartphone,
   Trash2,
@@ -70,6 +74,11 @@ import {
   useStudioLocale,
 } from "@/lib/studioI18n";
 import { validateStoryGraphWasm } from "@/lib/wasmCore";
+import {
+  cropSquareThumbnailFile,
+  exportWebtoonCrossPostZip,
+} from "@/lib/webtoonStudioTools";
+import { downloadBlob, extractImagesFromZip } from "@/lib/zipArchive";
 import { useAuthStore } from "@/store/authStore";
 import {
   RENDER_MODE_FULL_LABELS,
@@ -84,6 +93,7 @@ import {
   type NodeKind,
   type ProjectDetailResponse,
   type RenderMode,
+  type ReviewPin,
   type SceneNode,
   type SceneSprite,
   type Severity,
@@ -362,10 +372,33 @@ function StudioWorkspace() {
   const [draggedPageId, setDraggedPageId] = useState<string | null>(null);
   const [dragOverPageId, setDragOverPageId] = useState<string | null>(null);
 
-  // Manhwa seam checker controls
+  // Manhwa seam checker & Pro toolkit controls
   const [manhwaPreviewWidth, setManhwaPreviewWidth] = useState<390 | 680>(390);
   const [showManhwaSeamBorders, setShowManhwaSeamBorders] = useState(false);
+  const [showPhoneViewportOverlay, setShowPhoneViewportOverlay] =
+    useState(false);
+  const [pinModeActive, setPinModeActive] = useState(false);
+  const [exportingCrossPost, setExportingCrossPost] = useState<
+    "webtoon_canvas" | "tapas" | null
+  >(null);
+  const [thumbCropPct, setThumbCropPct] = useState(25);
+  const [lnShowGraph, setLnShowGraph] = useState(false);
   const manhwaScrollerRef = useRef<HTMLDivElement | null>(null);
+
+  // Chapter afterword, square thumb, and anti-scraping protection
+  const [afterwordTitle, setAfterwordTitle] = useState<string | undefined>(
+    undefined,
+  );
+  const [afterwordText, setAfterwordText] = useState<string | undefined>(
+    undefined,
+  );
+  const [afterwordImageUrl, setAfterwordImageUrl] = useState<
+    string | undefined
+  >(undefined);
+  const [chapterThumbUrl, setChapterThumbUrl] = useState<string | undefined>(
+    undefined,
+  );
+  const [protectArtwork, setProtectArtwork] = useState(false);
 
   // Character speaker roster, emotion cards, global dialogue window & bubble presets
   const [customSpeakers, setCustomSpeakers] = useState<string[]>([]);
@@ -421,9 +454,13 @@ function StudioWorkspace() {
   const isManga = renderMode === "mangaPagedRtl";
   const isComic = renderMode === "comicPagedLtr";
   const isManhwa = renderMode === "manhwaScroll";
+  const isLightNovel = renderMode === "lightNovel";
   const isLinearFormat = isManga || isComic || isManhwa;
   const allowAudio =
-    renderMode === "visualNovel" || renderMode === "hybridComic";
+    renderMode === "visualNovel" ||
+    renderMode === "hybridComic" ||
+    renderMode === "manhwaScroll" ||
+    renderMode === "lightNovel";
   const isBusyUploading = uploadingArt || Boolean(quickBatchProgress);
 
   // ==========================================================================
@@ -467,6 +504,11 @@ function StudioWorkspace() {
         renderMode === "mangaPagedRtl" && coverSpreadOffset ? true : undefined,
       screentoneCrisp:
         renderMode === "mangaPagedRtl" && screentoneCrisp ? true : undefined,
+      afterwordTitle: afterwordTitle?.trim() || undefined,
+      afterwordText: afterwordText?.trim() || undefined,
+      afterwordImageUrl: afterwordImageUrl || undefined,
+      chapterThumbUrl: chapterThumbUrl || undefined,
+      protectArtwork: protectArtwork ? true : undefined,
       variables,
       characters: characters.length > 0 ? characters : undefined,
       dialogueTheme,
@@ -488,6 +530,11 @@ function StudioWorkspace() {
     stageAspect,
     coverSpreadOffset,
     screentoneCrisp,
+    afterwordTitle,
+    afterwordText,
+    afterwordImageUrl,
+    chapterThumbUrl,
+    protectArtwork,
     variables,
     characters,
     dialogueTheme,
@@ -688,6 +735,11 @@ function StudioWorkspace() {
       setStageAspect(g.stageAspect);
       setCoverSpreadOffset(Boolean(g.coverSpreadOffset));
       setScreentoneCrisp(Boolean(g.screentoneCrisp));
+      setAfterwordTitle(g.afterwordTitle);
+      setAfterwordText(g.afterwordText);
+      setAfterwordImageUrl(g.afterwordImageUrl);
+      setChapterThumbUrl(g.chapterThumbUrl);
+      setProtectArtwork(Boolean(g.protectArtwork));
       setVariables(g.variables ?? {});
       setCharacters(g.characters ?? []);
       setDialogueTheme(g.dialogueTheme);
@@ -701,8 +753,7 @@ function StudioWorkspace() {
 
   /**
    * Builds a clean linear chain (`page[0] -> page[1] -> ... -> page[n-1]`).
-   * Strips audio & floating dialogue layers in Manga/Comic/Manhwa so linear formats stay pure,
-   * while preserving `characters` & `dialogueTheme` in project state in case author switches back.
+   * Preserves per-strip audio in `manhwaScroll` while keeping Manga/Comic pure.
    */
   const commitLinearSequence = useCallback(
     (orderedScenes: SceneNode[], modeOverride?: RenderMode) => {
@@ -720,10 +771,13 @@ function StudioWorkspace() {
           kind: isLast ? "ending" : "scene",
           sprites: isLinearTarget ? undefined : sn.sprites,
           layers: isLinearTarget
-            ? sn.layers.filter(
-                (l) =>
-                  l.content.type !== "audio" && l.content.type !== "dialogue",
-              )
+            ? sn.layers.filter((l) => {
+                if (l.content.type === "dialogue") return false;
+                if (l.content.type === "audio") {
+                  return activeMode === "manhwaScroll";
+                }
+                return true;
+              })
             : sn.layers,
           onEnterActions: isLinearTarget ? [] : sn.onEnterActions,
           viewportTriggers: isLinearTarget ? [] : sn.viewportTriggers,
@@ -758,6 +812,11 @@ function StudioWorkspace() {
             : undefined,
         screentoneCrisp:
           activeMode === "mangaPagedRtl" && screentoneCrisp ? true : undefined,
+        afterwordTitle: afterwordTitle?.trim() || undefined,
+        afterwordText: afterwordText?.trim() || undefined,
+        afterwordImageUrl: afterwordImageUrl || undefined,
+        chapterThumbUrl: chapterThumbUrl || undefined,
+        protectArtwork: protectArtwork ? true : undefined,
         variables: isLinearTarget ? {} : variables,
         characters: characters.length > 0 ? characters : undefined,
         dialogueTheme,
@@ -774,6 +833,11 @@ function StudioWorkspace() {
       stageAspect,
       coverSpreadOffset,
       screentoneCrisp,
+      afterwordTitle,
+      afterwordText,
+      afterwordImageUrl,
+      chapterThumbUrl,
+      protectArtwork,
       variables,
       characters,
       dialogueTheme,
@@ -2162,32 +2226,49 @@ function StudioWorkspace() {
       setAuthModalOpen(true);
       return;
     }
-    const imageFiles = Array.from(rawFiles)
-      .filter((f) => {
+    const collected: File[] = [];
+    try {
+      for (const f of Array.from(rawFiles)) {
         const low = f.name.toLowerCase();
-        return (
+        if (low.endsWith(".zip") || f.type === "application/zip") {
+          const unzipped = await extractImagesFromZip(f);
+          collected.push(...unzipped);
+        } else if (
           !low.endsWith(".svg") &&
           (f.type.startsWith("image/") ||
             low.endsWith(".png") ||
             low.endsWith(".jpg") ||
             low.endsWith(".jpeg") ||
             low.endsWith(".webp"))
-        );
-      })
+        ) {
+          collected.push(f);
+        }
+      }
+    } catch (err) {
+      showMessage(
+        "err",
+        err instanceof Error
+          ? err.message
+          : tr("Не удалось распаковать ZIP-архив", "Failed to unpack ZIP archive"),
+      );
+      return;
+    }
+
+    const imageFiles = collected
       .sort((a, b) =>
         a.name.localeCompare(b.name, undefined, {
           numeric: true,
           sensitivity: "base",
         }),
       )
-      .slice(0, 40);
+      .slice(0, 60);
 
     if (imageFiles.length === 0) {
       showMessage(
         "err",
         tr(
-          "Выберите изображения в формате PNG, JPG или WebP.",
-          "Select PNG, JPG, or WebP images.",
+          "Выберите изображения (PNG, JPG, WebP) или ZIP-архив со страницами.",
+          "Select PNG, JPG, WebP images or a .ZIP archive of pages.",
         ),
       );
       return;
@@ -2543,15 +2624,26 @@ function StudioWorkspace() {
     [orderedLinearNodes],
   );
 
-  const chapterHasPublishableArt = useMemo(
-    () =>
-      nodes.some(
-        (n) =>
-          (n.data.sceneNode.sprites?.length ?? 0) > 0 ||
-          n.data.sceneNode.layers.some((l) => l.content.type === "tiledImage"),
-      ),
-    [nodes],
-  );
+  const chapterHasPublishableArt = useMemo(() => {
+    if (renderMode === "lightNovel") {
+      return nodes.some((n) =>
+        n.data.sceneNode.layers.some(
+          (l) =>
+            l.content.type === "tiledImage" ||
+            (l.content.type === "dialogue" &&
+              l.content.text.trim().length > 0 &&
+              l.content.text.trim() !== "Введите реплику..." &&
+              l.content.text.trim() !== "Type dialogue..."),
+        ),
+      );
+    }
+    return nodes.some(
+      (n) =>
+        (n.data.sceneNode.sprites?.length ?? 0) > 0 ||
+        Boolean(n.data.sceneNode.animatedLoopUrl) ||
+        n.data.sceneNode.layers.some((l) => l.content.type === "tiledImage"),
+    );
+  }, [nodes, renderMode]);
 
   const emptyNodes = useMemo(() => {
     const sourceList = isLinearFormat
@@ -2559,12 +2651,14 @@ function StudioWorkspace() {
       : nodes.map((n) => n.data.sceneNode);
     return sourceList.filter((sn) => {
       const hasArt = sn.layers.some((l) => l.content.type === "tiledImage");
+      const hasSpacerOrLoop =
+        (sn.spacerHeightPx ?? 0) > 0 || Boolean(sn.animatedLoopUrl);
       if (isLinearFormat) {
-        return !hasArt;
+        return !hasArt && !hasSpacerOrLoop;
       }
       const hasSprites = (sn.sprites?.length ?? 0) > 0;
       const hasPuzzle = sn.kind === "puzzle" && Boolean(sn.puzzle);
-      if (hasArt || hasSprites || hasPuzzle) return false;
+      if (hasArt || hasSprites || hasPuzzle || hasSpacerOrLoop) return false;
       const dlgs = sn.layers.filter((l) => l.content.type === "dialogue");
       if (dlgs.length === 0) return true;
       return dlgs.every((d) => {
@@ -2792,10 +2886,15 @@ function StudioWorkspace() {
                 )
               : isManhwa
                 ? tr(
-                    "Вертикальный вебтун: авто-нарезка полос до 20 000 px и смена фона на скролле.",
-                    "Vertical webtoon: seamless auto-sliced strips up to 20,000px.",
+                    "Вертикальный вебтун: умная авто-нарезка до 85 000 px по пустым полям, блоки-«воздух», звук на скролле и экспорт в Webtoon / Tapas.",
+                    "Vertical webtoon: smart gutter auto-slicing up to 85,000px, air spacers, scroll BGM, and Webtoon / Tapas export.",
                   )
-                : renderMode === "hybridComic"
+                : isLightNovel
+                  ? tr(
+                      "Ранобэ и текстовая новелла: удобный книжный редактор глав с абзацами, встроенными иллюстрациями, музыкой и развилками по желанию.",
+                      "Light novel & prose: distraction-free chapter editor with inline illustrations, BGM, and optional branching.",
+                    )
+                  : renderMode === "hybridComic"
                   ? tr(
                       "Интерактивный комикс: кликабельные хотспоты прямо на рисунке, облачка и развилки.",
                       "Interactive comic: clickable hotspots, vector speech bubbles, and branching.",
@@ -2817,7 +2916,9 @@ function StudioWorkspace() {
                 ? `${tr("Кадры", "Panels")} (${orderedLinearNodes.length})`
                 : isManhwa
                   ? `${tr("Полосы", "Strips")} (${orderedLinearNodes.length})`
-                  : `${tr("Сцены", "Scenes")} (${nodes.length})`}
+                  : isLightNovel
+                    ? `${tr("Эпизоды", "Episodes")} (${nodes.length})`
+                    : `${tr("Сцены", "Scenes")} (${nodes.length})`}
           </span>
           <button
             type="button"
@@ -3198,6 +3299,198 @@ function StudioWorkspace() {
           </div>
         </>
       )}
+
+      {/* Chapter Afterword, Square Thumbnail Cropper, & Anti-Scraping Guard */}
+      <div className="p-3.5 space-y-3">
+        <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--koma-text-muted)]">
+          {tr("Послесловие, превью и защита главы", "Chapter afterword, thumb & guard")}
+        </div>
+
+        <label className="flex items-center justify-between gap-2 rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)] px-2.5 py-2 cursor-pointer">
+          <div className="flex items-center gap-2 min-w-0">
+            <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+            <span className="text-[11px] font-semibold">
+              {tr("Защита от копирования и парсеров", "Anti-scraping & right-click guard")}
+            </span>
+          </div>
+          <input
+            type="checkbox"
+            checked={protectArtwork}
+            onChange={(e) => {
+              pushHistoryBeforeMutation();
+              setProtectArtwork(e.target.checked);
+            }}
+            className="h-3.5 w-3.5 accent-[var(--koma-accent)]"
+          />
+        </label>
+
+        {/* Square Thumbnail Cropper from First Strip/Page */}
+        <div className="rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)] p-2.5 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-semibold">
+              {tr("Квадратное превью главы (1:1)", "Chapter square thumbnail (1:1)")}
+            </span>
+            {chapterThumbUrl && (
+              <button
+                type="button"
+                onClick={() => {
+                  pushHistoryBeforeMutation();
+                  setChapterThumbUrl(undefined);
+                }}
+                className="text-[10px] text-rose-400 hover:underline cursor-pointer"
+              >
+                {tr("Сброс", "Reset")}
+              </button>
+            )}
+          </div>
+          <div className="flex items-center gap-2.5">
+            {chapterThumbUrl && (
+              <img
+                src={chapterThumbUrl}
+                alt="Thumb"
+                className="h-11 w-11 shrink-0 rounded-lg border border-[var(--koma-border)] object-cover"
+              />
+            )}
+            <div className="flex-1 space-y-1">
+              <input
+                type="range"
+                min={0}
+                max={100}
+                value={thumbCropPct}
+                onChange={(e) => setThumbCropPct(Number(e.target.value))}
+                className="w-full accent-[var(--koma-accent)]"
+              />
+              <button
+                type="button"
+                onClick={async () => {
+                  const firstArtNode = (
+                    isLinearFormat
+                      ? orderedLinearNodes
+                      : nodes.map((n) => n.data.sceneNode)
+                  ).find((sn) =>
+                    sn.layers.some((l) => l.content.type === "tiledImage"),
+                  );
+                  const artL = firstArtNode?.layers.find(
+                    (
+                      l,
+                    ): l is Layer & {
+                      content: Extract<Layer["content"], { type: "tiledImage" }>;
+                    } => l.content.type === "tiledImage",
+                  );
+                  const t0 = artL?.content.tiles[0];
+                  const srcUrl = t0 ? pickBestUrl(t0, 800) : "";
+                  if (!srcUrl || !detail) {
+                    showMessage(
+                      "err",
+                      tr(
+                        "Сначала загрузите хотя бы одну иллюстрацию в главу.",
+                        "Upload at least one illustration first.",
+                      ),
+                    );
+                    return;
+                  }
+                  const cropped = await cropSquareThumbnailFile(
+                    srcUrl,
+                    thumbCropPct,
+                  );
+                  if (!cropped) return;
+                  const ev = await uploadMediaInstant(cropped, {
+                    projectId: detail.project.id,
+                    maxTileHeight: 400,
+                  });
+                  const uploadedUrl = ev.manifest?.tiles[0]
+                    ? pickBestUrl(ev.manifest.tiles[0], 480)
+                    : undefined;
+                  if (uploadedUrl) {
+                    pushHistoryBeforeMutation();
+                    setChapterThumbUrl(uploadedUrl);
+                    showMessage(
+                      "ok",
+                      tr("Превью главы 1:1 сохранено!", "Square chapter thumbnail saved!"),
+                    );
+                  }
+                }}
+                className="w-full rounded border border-[var(--koma-border-strong)] bg-[var(--koma-surface)] px-2 py-1 text-[10px] font-semibold hover:border-[var(--koma-accent)] cursor-pointer"
+              >
+                {tr(
+                  `Вырезать кадр 1:1 (${thumbCropPct}% высоты)`,
+                  `Crop 1:1 thumb (${thumbCropPct}% height)`,
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Author Afterword Block */}
+        <div className="rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)] p-2.5 space-y-2">
+          <div className="text-[11px] font-semibold">
+            {tr("Блок послесловия автора в конце главы", "Creator afterword at chapter end")}
+          </div>
+          <input
+            type="text"
+            value={afterwordTitle ?? ""}
+            onChange={(e) => {
+              pushHistoryBeforeMutation();
+              setAfterwordTitle(e.target.value);
+            }}
+            placeholder={tr("Заголовок (Спасибо за чтение!)", "Heading (Thanks for reading!)")}
+            className="w-full rounded border border-[var(--koma-border)] bg-[var(--koma-surface)] px-2 py-1 text-xs"
+          />
+          <textarea
+            rows={2}
+            value={afterwordText ?? ""}
+            onChange={(e) => {
+              pushHistoryBeforeMutation();
+              setAfterwordText(e.target.value);
+            }}
+            placeholder={tr(
+              "Заметка от автора, расписание следующей главы или ссылка на соцсети...",
+              "Creator note, next release schedule, or social update...",
+            )}
+            className="w-full rounded border border-[var(--koma-border)] bg-[var(--koma-surface)] px-2 py-1 text-xs"
+          />
+          <div className="flex items-center justify-between gap-2 text-[10px]">
+            <label className="inline-flex h-6 cursor-pointer items-center gap-1 rounded border border-[var(--koma-border)] bg-[var(--koma-surface)] px-2 font-semibold hover:border-[var(--koma-accent)]">
+              <ImagePlus className="h-3 w-3 text-[var(--koma-accent)]" />
+              <span>
+                {afterwordImageUrl
+                  ? tr("Заменить скетч", "Replace sketch")
+                  : tr("+ Скетч / чиби-арт", "+ Chibi / sketch")}
+              </span>
+              <input
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                onChange={async (e) => {
+                  const f = e.target.files?.[0];
+                  e.target.value = "";
+                  if (!f) return;
+                  const u = await handleUploadSpriteOrFramePng(
+                    f,
+                    tr("Иллюстрация послесловия загружена.", "Afterword sketch uploaded."),
+                  );
+                  if (u) {
+                    pushHistoryBeforeMutation();
+                    setAfterwordImageUrl(u);
+                  }
+                }}
+                className="hidden"
+              />
+            </label>
+            {afterwordImageUrl && (
+              <button
+                type="button"
+                onClick={() => {
+                  pushHistoryBeforeMutation();
+                  setAfterwordImageUrl(undefined);
+                }}
+                className="text-rose-400 hover:underline cursor-pointer"
+              >
+                {tr("Убрать скетч", "Clear")}
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
     </div>
   );
 
@@ -3345,7 +3638,7 @@ function StudioWorkspace() {
                 <input
                   type="file"
                   multiple
-                  accept="image/png,image/jpeg,image/webp"
+                  accept="image/png,image/jpeg,image/webp,.zip,application/zip"
                   onChange={(e) => {
                     if (e.target.files?.length) {
                       void handleQuickDropOrPickFiles(e.target.files);
@@ -3447,8 +3740,14 @@ function StudioWorkspace() {
                 e.dataTransfer.setData("application/x-koma-page", page.id);
               }}
               onDragOver={(e) => {
-                if (!canManage || !draggedPageId || draggedPageId === page.id)
+                if (!canManage) return;
+                if (Array.from(e.dataTransfer.types).includes("Files")) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setDragOverPageId(page.id);
                   return;
+                }
+                if (!draggedPageId || draggedPageId === page.id) return;
                 e.preventDefault();
                 e.stopPropagation();
                 e.dataTransfer.dropEffect = "move";
@@ -3459,7 +3758,19 @@ function StudioWorkspace() {
               }}
               onDrop={(e) => {
                 if (!canManage) return;
-                if (Array.from(e.dataTransfer.types).includes("Files")) return;
+                if (Array.from(e.dataTransfer.types).includes("Files")) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setDragOverPageId(null);
+                  setDropActive(false);
+                  const f = e.dataTransfer.files?.[0];
+                  if (f && f.type.startsWith("image/")) {
+                    void handleUploadSceneArtwork(page.id, f);
+                  } else if (e.dataTransfer.files?.length) {
+                    void handleQuickDropOrPickFiles(e.dataTransfer.files);
+                  }
+                  return;
+                }
                 e.preventDefault();
                 e.stopPropagation();
                 const fromId =
@@ -3611,275 +3922,975 @@ function StudioWorkspace() {
   );
 
   // ==========================================================================
-  // SPECIALIZED WORKSPACE 2: MANHWA / WEBTOON GAPLESS VERTICAL SEAM CHECKER (WITH MOUSE DND!)
+  // SPECIALIZED WORKSPACE 2: MANHWA / WEBTOON PRO VERTICAL STUDIO
   // ==========================================================================
-  const renderManhwaSeamWorkspace = () => (
-    <div
-      ref={manhwaScrollerRef}
-      onDragOver={(e) => {
-        if (!Array.from(e.dataTransfer.types).includes("Files")) return;
-        e.preventDefault();
-        if (canManage) setDropActive(true);
-      }}
-      onDragLeave={(e) => {
-        if (e.currentTarget === e.target) setDropActive(false);
-      }}
-      onDrop={(e) => {
-        if (!Array.from(e.dataTransfer.types).includes("Files")) return;
-        e.preventDefault();
-        setDropActive(false);
-        if (e.dataTransfer.files?.length) {
-          void handleQuickDropOrPickFiles(e.dataTransfer.files);
-        }
-      }}
-      className={`flex-1 h-full overflow-y-auto p-4 sm:p-6 space-y-5 transition-colors ${
-        dropActive
-          ? "bg-[var(--koma-accent)]/10 ring-2 ring-inset ring-[var(--koma-accent)]"
-          : ""
-      }`}
-    >
-      <div className="mx-auto max-w-4xl flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--koma-border-strong)] bg-[var(--koma-surface)] p-4">
-        <div>
-          <h2 className="font-display text-xl sm:text-2xl font-bold">
-            {tr(
-              "Вертикальная лента и проверка стыков",
-              "Vertical strip & seam checker",
-            )}
-          </h2>
-          <p className="text-xs text-[var(--koma-text-muted)]">
-            {tr("Фрагментов в эпизоде:", "Strips in episode:")}{" "}
-            <strong>{orderedLinearNodes.length}</strong> ·{" "}
-            {tr(
-              "Полосы склеиваются без зазоров и перетаскиваются мышью",
-              "Gapless strips with mouse drag-and-drop ordering",
-            )}
-          </p>
-        </div>
+  const addAirSpacerBlock = () => {
+    pushHistoryBeforeMutation();
+    const nextNum = orderedLinearNodes.length + 1;
+    const id = `spacer-${nextNum}-${Math.random().toString(36).slice(2, 5)}`;
+    const spacerNode: SceneNode = {
+      id,
+      title: `${tr("Воздух", "Spacer")} ${nextNum.toString().padStart(2, "0")}`,
+      kind: "ending",
+      stripBgColor: "#070a0f",
+      spacerHeightPx: 800,
+      editorPos: { x: 80, y: 90 },
+      layers: [],
+      onEnterActions: [],
+      viewportTriggers: [],
+    };
+    const copy = [...orderedLinearNodes];
+    if (selectedNodeId) {
+      const idx = copy.findIndex((n) => n.id === selectedNodeId);
+      if (idx >= 0) copy.splice(idx + 1, 0, spacerNode);
+      else copy.push(spacerNode);
+    } else {
+      copy.push(spacerNode);
+    }
+    commitLinearSequence(copy);
+    setSelectedNodeId(id);
+    setRightOpen(true);
+  };
 
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-          <div className="inline-flex items-center rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)] p-0.5">
-            <button
-              type="button"
-              onClick={() => setManhwaPreviewWidth(390)}
-              className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-semibold cursor-pointer ${
-                manhwaPreviewWidth === 390
-                  ? "bg-[var(--koma-ink-plate)] text-[var(--koma-ink-plate-fg)]"
-                  : "text-[var(--koma-text-muted)]"
-              }`}
-            >
-              <Smartphone className="h-3 w-3" />
-              390px
-            </button>
-            <button
-              type="button"
-              onClick={() => setManhwaPreviewWidth(680)}
-              className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-semibold cursor-pointer ${
-                manhwaPreviewWidth === 680
-                  ? "bg-[var(--koma-ink-plate)] text-[var(--koma-ink-plate-fg)]"
-                  : "text-[var(--koma-text-muted)]"
-              }`}
-            >
-              <Monitor className="h-3 w-3" />
-              680px
-            </button>
-          </div>
+  const handleRunCrossPostExport = async (
+    preset: "webtoon_canvas" | "tapas",
+  ) => {
+    if (!detail || orderedLinearNodes.length === 0) return;
+    setExportingCrossPost(preset);
+    try {
+      const res = await exportWebtoonCrossPostZip(orderedLinearNodes, preset);
+      const mb = (res.totalBytes / (1024 * 1024)).toFixed(1);
+      const tag = preset === "webtoon_canvas" ? "webtoon-800x1280" : "tapas-940w";
+      downloadBlob(`${detail.project.slug}-${tag}.zip`, res.blob);
+      showMessage(
+        "ok",
+        tr(
+          `Готово: нарезано ${res.sliceCount} фрагментов (${mb} МБ) в архив .zip!`,
+          `Exported ${res.sliceCount} slices (${mb} MB) to .zip!`,
+        ),
+      );
+    } catch (err) {
+      showMessage(
+        "err",
+        err instanceof Error
+          ? err.message
+          : tr("Не удалось экспортировать эпизод", "Cross-post export failed"),
+      );
+    } finally {
+      setExportingCrossPost(null);
+    }
+  };
 
-          <button
-            type="button"
-            onClick={() => setShowManhwaSeamBorders((v) => !v)}
-            className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold cursor-pointer ${
-              showManhwaSeamBorders
-                ? "border-[var(--koma-accent)] bg-[var(--koma-accent)]/15 text-[var(--koma-accent)]"
-                : "border-[var(--koma-border)] bg-[var(--koma-bg)] text-[var(--koma-text-muted)]"
-            }`}
-          >
-            {showManhwaSeamBorders
-              ? tr("Скрыть швы", "Hide seams")
-              : tr("Показать швы", "Show seams")}
-          </button>
+  const renderManhwaSeamWorkspace = () => {
+    const stripWidths = orderedLinearNodes
+      .map((sn) => {
+        const l = sn.layers.find((ly) => ly.content.type === "tiledImage");
+        return l?.content.type === "tiledImage" ? l.content.totalWidth : null;
+      })
+      .filter((w): w is number => w !== null && w > 0);
+    const uniqueWidths = Array.from(new Set(stripWidths));
+    const hasNarrowStrip = stripWidths.some((w) => w < 800);
+    const hasMixedWidths = uniqueWidths.length > 1;
 
-          {canManage && (
-            <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md bg-[var(--koma-ink-plate)] px-3 text-xs font-bold text-[var(--koma-ink-plate-fg)] hover:bg-[var(--koma-accent)] hover:text-white">
-              <Layers className="h-3.5 w-3.5" />
-              <span>
-                {quickBatchProgress
-                  ? `${quickBatchProgress.done}/${quickBatchProgress.total}`
-                  : tr("+ Загрузить полосы", "+ Upload strips")}
-              </span>
-              <input
-                type="file"
-                multiple
-                accept="image/png,image/jpeg,image/webp"
-                onChange={(e) => {
-                  if (e.target.files?.length) {
-                    void handleQuickDropOrPickFiles(e.target.files);
-                  }
-                  e.target.value = "";
-                }}
-                className="hidden"
-              />
-            </label>
-          )}
-        </div>
-      </div>
-
+    return (
       <div
-        style={{ maxWidth: `${manhwaPreviewWidth}px` }}
-        className="mx-auto w-full overflow-hidden rounded-xl border border-[var(--koma-border-strong)] bg-[#070a0f] shadow-2xl"
+        ref={manhwaScrollerRef}
+        onDragOver={(e) => {
+          if (!Array.from(e.dataTransfer.types).includes("Files")) return;
+          e.preventDefault();
+          if (canManage) setDropActive(true);
+        }}
+        onDragLeave={(e) => {
+          if (e.currentTarget === e.target) setDropActive(false);
+        }}
+        onDrop={(e) => {
+          if (!Array.from(e.dataTransfer.types).includes("Files")) return;
+          e.preventDefault();
+          setDropActive(false);
+          if (e.dataTransfer.files?.length) {
+            void handleQuickDropOrPickFiles(e.dataTransfer.files);
+          }
+        }}
+        className={`flex-1 h-full overflow-y-auto p-4 sm:p-6 space-y-4 transition-colors ${
+          dropActive
+            ? "bg-[var(--koma-accent)]/10 ring-2 ring-inset ring-[var(--koma-accent)]"
+            : ""
+        }`}
       >
-        {orderedLinearNodes.map((sliceNode, idx) => {
-          const isSelected = sliceNode.id === selectedNodeId;
-          const isDropTarget =
-            dragOverPageId === sliceNode.id && draggedPageId !== sliceNode.id;
-          const imgLayer = sliceNode.layers.find(
-            (
-              l,
-            ): l is Layer & {
-              content: Extract<Layer["content"], { type: "tiledImage" }>;
-            } => l.content.type === "tiledImage",
-          );
+        <div className="mx-auto max-w-4xl rounded-xl border border-[var(--koma-border-strong)] bg-[var(--koma-surface)] p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="font-display text-xl sm:text-2xl font-bold">
+                {tr(
+                  "Вертикальная лента вебтуна и стыковка полос",
+                  "Webtoon vertical feed & smart seam studio",
+                )}
+              </h2>
+              <p className="text-xs text-[var(--koma-text-muted)]">
+                {tr("Фрагментов:", "Strips:")}{" "}
+                <strong>{orderedLinearNodes.length}</strong> ·{" "}
+                {tr(
+                  "Умная нарезка до 85 000 px, замена перетаскиванием прямо на полосу и поддержка .ZIP",
+                  "Smart gutter slicing up to 85,000px, targeted drop-to-replace, and .ZIP upload",
+                )}
+              </p>
+            </div>
 
-          return (
-            <div
-              key={sliceNode.id}
-              draggable={canManage && orderedLinearNodes.length > 1}
-              onDragStart={(e) => {
-                if (!canManage) return;
-                setDraggedPageId(sliceNode.id);
-                e.dataTransfer.effectAllowed = "move";
-                e.dataTransfer.setData("application/x-koma-page", sliceNode.id);
-              }}
-              onDragOver={(e) => {
-                if (
-                  !canManage ||
-                  !draggedPageId ||
-                  draggedPageId === sliceNode.id
-                )
-                  return;
-                e.preventDefault();
-                e.stopPropagation();
-                setDragOverPageId(sliceNode.id);
-              }}
-              onDrop={(e) => {
-                if (!canManage) return;
-                if (Array.from(e.dataTransfer.types).includes("Files")) return;
-                e.preventDefault();
-                e.stopPropagation();
-                const fromId =
-                  draggedPageId ||
-                  e.dataTransfer.getData("application/x-koma-page");
-                setDraggedPageId(null);
-                setDragOverPageId(null);
-                if (fromId && fromId !== sliceNode.id) {
-                  reorderLinearNodeByDrop(fromId, sliceNode.id);
-                }
-              }}
-              onDragEnd={() => {
-                setDraggedPageId(null);
-                setDragOverPageId(null);
-              }}
-              onClick={() => focusScene(sliceNode.id, false)}
-              className={`group relative cursor-pointer ${
-                showManhwaSeamBorders
-                  ? "border-b-2 border-dashed border-amber-400/80"
-                  : ""
-              } ${
-                isDropTarget
-                  ? "ring-4 ring-inset ring-emerald-400"
-                  : isSelected
-                    ? "ring-2 ring-inset ring-[var(--koma-accent)]"
-                    : ""
-              }`}
-            >
-              {imgLayer ? (
-                <VirtualizedTileStrip
-                  tiles={imgLayer.content.tiles}
-                  totalWidth={imgLayer.content.totalWidth}
-                  totalHeight={imgLayer.content.totalHeight}
-                  scrollContainerRef={manhwaScrollerRef}
-                />
-              ) : (
-                <label
-                  onClick={(e) => e.stopPropagation()}
-                  className="flex min-h-[220px] flex-col items-center justify-center gap-2 border-b border-[var(--koma-border)] bg-[var(--koma-surface)] p-6 text-center text-xs text-[var(--koma-text-muted)] hover:text-[var(--koma-text)] cursor-pointer"
-                >
-                  <ImagePlus className="h-6 w-6 text-[var(--koma-accent)]" />
-                  <span className="font-semibold text-[var(--koma-text)]">
-                    {sliceNode.title}
-                  </span>
+            {canManage && (
+              <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md bg-[var(--koma-ink-plate)] px-3 text-xs font-bold text-[var(--koma-ink-plate-fg)] hover:bg-[var(--koma-accent)] hover:text-white">
+                  <Layers className="h-3.5 w-3.5" />
                   <span>
-                    {tr(
-                      "Загрузить вертикальную полосу (PNG / JPG / WebP)",
-                      "Upload vertical strip (PNG / JPG / WebP)",
-                    )}
+                    {quickBatchProgress
+                      ? `${quickBatchProgress.done}/${quickBatchProgress.total}`
+                      : tr("+ Полосы / .ZIP", "+ Strips / .ZIP")}
                   </span>
                   <input
                     type="file"
-                    accept="image/png,image/jpeg,image/webp"
+                    multiple
+                    accept="image/png,image/jpeg,image/webp,.zip,application/zip"
                     onChange={(e) => {
-                      const f = e.target.files?.[0];
-                      if (f) handleUploadSceneArtwork(sliceNode.id, f);
+                      if (e.target.files?.length) {
+                        void handleQuickDropOrPickFiles(e.target.files);
+                      }
                       e.target.value = "";
                     }}
                     className="hidden"
                   />
                 </label>
-              )}
 
-              <div
-                onClick={(e) => e.stopPropagation()}
-                className={`absolute right-2 top-2 z-20 flex items-center gap-1 rounded-lg border border-white/20 bg-black/80 px-2 py-1 text-[10px] text-white backdrop-blur-sm transition-opacity ${
-                  isSelected || showManhwaSeamBorders
-                    ? "opacity-100"
-                    : "opacity-100 sm:opacity-0 sm:group-hover:opacity-100"
-                }`}
-              >
-                {canManage && orderedLinearNodes.length > 1 && (
-                  <GripVertical className="h-3 w-3 text-white/60 cursor-grab" />
-                )}
-                <span className="font-mono-tech font-bold px-1">
-                  #{(idx + 1).toString().padStart(2, "0")}
-                </span>
                 <button
                   type="button"
-                  disabled={idx === 0}
-                  onClick={() => moveLinearNodeOrder(sliceNode.id, -1)}
-                  title={tr("Поднять выше", "Move up")}
-                  className="p-1 hover:text-[var(--koma-accent)] disabled:opacity-30 cursor-pointer"
+                  onClick={addAirSpacerBlock}
+                  className="inline-flex h-8 items-center gap-1 rounded-md border border-[var(--koma-border-strong)] bg-[var(--koma-bg)] px-2.5 text-[11px] font-semibold hover:border-[var(--koma-accent)] cursor-pointer"
                 >
-                  <ArrowUp className="h-3 w-3" />
-                </button>
-                <button
-                  type="button"
-                  disabled={idx === orderedLinearNodes.length - 1}
-                  onClick={() => moveLinearNodeOrder(sliceNode.id, 1)}
-                  title={tr("Опустить ниже", "Move down")}
-                  className="p-1 hover:text-[var(--koma-accent)] disabled:opacity-30 cursor-pointer"
-                >
-                  <ArrowDown className="h-3 w-3" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => focusScene(sliceNode.id, true)}
-                  className="rounded bg-white/15 px-1.5 py-0.5 font-semibold hover:bg-[var(--koma-accent)] cursor-pointer"
-                >
-                  {tr("Опции", "Setup")}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => deleteSceneNodes([sliceNode.id])}
-                  title={tr("Удалить полосу", "Delete strip")}
-                  className="p-1 hover:text-rose-400 cursor-pointer"
-                >
-                  <Trash2 className="h-3 w-3" />
+                  <Plus className="h-3.5 w-3.5 text-[var(--koma-accent)]" />
+                  <span>{tr("Блок-воздух", "Air Spacer")}</span>
                 </button>
               </div>
+            )}
+          </div>
+
+          {/* Pro Webtoon Tools Row: Viewport Frame, Seams, Team Pins, & Cross-Post ZIP */}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--koma-border)] pt-2.5 text-xs">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <div className="inline-flex items-center rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)] p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setManhwaPreviewWidth(390)}
+                  className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-semibold cursor-pointer ${
+                    manhwaPreviewWidth === 390
+                      ? "bg-[var(--koma-ink-plate)] text-[var(--koma-ink-plate-fg)]"
+                      : "text-[var(--koma-text-muted)]"
+                  }`}
+                >
+                  <Smartphone className="h-3 w-3" />
+                  390px
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setManhwaPreviewWidth(680)}
+                  className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-semibold cursor-pointer ${
+                    manhwaPreviewWidth === 680
+                      ? "bg-[var(--koma-ink-plate)] text-[var(--koma-ink-plate-fg)]"
+                      : "text-[var(--koma-text-muted)]"
+                  }`}
+                >
+                  <Monitor className="h-3 w-3" />
+                  680px
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setManhwaPreviewWidth(390);
+                  setShowPhoneViewportOverlay((v) => !v);
+                }}
+                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-semibold cursor-pointer ${
+                  showPhoneViewportOverlay
+                    ? "border-sky-400 bg-sky-500/15 text-sky-300"
+                    : "border-[var(--koma-border)] bg-[var(--koma-bg)] text-[var(--koma-text-muted)]"
+                }`}
+              >
+                <Smartphone className="h-3 w-3" />
+                <span>
+                  {tr("Рамка экрана 390×844", "Phone 390×844 frame")}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowManhwaSeamBorders((v) => !v)}
+                className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold cursor-pointer ${
+                  showManhwaSeamBorders
+                    ? "border-[var(--koma-accent)] bg-[var(--koma-accent)]/15 text-[var(--koma-accent)]"
+                    : "border-[var(--koma-border)] bg-[var(--koma-bg)] text-[var(--koma-text-muted)]"
+                }`}
+              >
+                {showManhwaSeamBorders
+                  ? tr("Скрыть швы", "Hide seams")
+                  : tr("Швы", "Seams")}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setPinModeActive((v) => !v)}
+                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-semibold cursor-pointer ${
+                  pinModeActive
+                    ? "border-amber-400 bg-amber-500/15 text-amber-200"
+                    : "border-[var(--koma-border)] bg-[var(--koma-bg)] text-[var(--koma-text-muted)]"
+                }`}
+              >
+                <MessageSquare className="h-3 w-3" />
+                <span>
+                  {pinModeActive
+                    ? tr("Режим пинов: ВКЛ (клик по арту)", "Pin mode: ON")
+                    : tr("Пины правок", "Review pins")}
+                </span>
+              </button>
             </div>
-          );
-        })}
+
+            {stripWidths.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={exportingCrossPost !== null}
+                  onClick={() => void handleRunCrossPostExport("webtoon_canvas")}
+                  title={tr(
+                    "Нарезать эпизод в архив JPG 800×1280px (<20 МБ) для Webtoon Canvas",
+                    "Slice episode into 800×1280px JPG ZIP for Webtoon Canvas",
+                  )}
+                  className="inline-flex items-center gap-1 rounded-lg border border-[var(--koma-border-strong)] bg-[var(--koma-bg)] px-2.5 py-1 text-[11px] font-semibold hover:border-[var(--koma-accent)] cursor-pointer"
+                >
+                  <Download className="h-3 w-3 text-emerald-400" />
+                  <span>
+                    {exportingCrossPost === "webtoon_canvas"
+                      ? tr("Нарезка...", "Slicing...")
+                      : "Webtoon 800×1280 .zip"}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  disabled={exportingCrossPost !== null}
+                  onClick={() => void handleRunCrossPostExport("tapas")}
+                  title={tr(
+                    "Нарезать эпизод шириной 940px в .zip для Tapas",
+                    "Slice episode at 940px width into .zip for Tapas",
+                  )}
+                  className="inline-flex items-center gap-1 rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)] px-2.5 py-1 text-[11px] font-semibold hover:border-[var(--koma-accent)] cursor-pointer"
+                >
+                  <Download className="h-3 w-3 text-sky-400" />
+                  <span>
+                    {exportingCrossPost === "tapas"
+                      ? tr("Нарезка...", "Slicing...")
+                      : "Tapas 940px .zip"}
+                  </span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {(hasNarrowStrip || hasMixedWidths) && (
+            <div className="flex items-start gap-2 rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
+              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
+              <div>
+                {hasNarrowStrip && (
+                  <div>
+                    {tr(
+                      "Рекомендация: часть полос уже 800px — для чёткого лайна на планшетах и ПК оптимальна ширина 800–1280px.",
+                      "Tip: one or more strips are narrower than 800px (800–1280px recommended for crisp linework).",
+                    )}
+                  </div>
+                )}
+                {hasMixedWidths && (
+                  <div>
+                    {tr(
+                      `Загружены полосы разной ширины (${uniqueWidths.join("px, ")}px) — KOMA автоматически выровняет их по колонке без ступенек.`,
+                      `Mixed strip widths detected (${uniqueWidths.join("px, ")}px) — KOMA aligns them automatically.`,
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+
+        <div className="relative mx-auto w-full" style={{ maxWidth: `${manhwaPreviewWidth}px` }}>
+          {/* Sticky 390x844 Smartphone Screen Viewport Guide */}
+          {showPhoneViewportOverlay && (
+            <div className="pointer-events-none sticky top-3 z-30 mx-auto -mb-[844px] h-[844px] w-full rounded-[28px] border-2 border-dashed border-sky-400/85 shadow-[0_0_0_9999px_rgba(0,0,0,0.28)]">
+              <div className="flex items-center justify-between rounded-t-[26px] bg-sky-500/20 px-3 py-1 font-mono-tech text-[10px] font-bold text-sky-200 backdrop-blur-xs">
+                <span>390 × 844 px · 1 ЭКРАН ТЕЛЕФОНА</span>
+                <span>iPhone / Android</span>
+              </div>
+            </div>
+          )}
+
+          <div className="w-full overflow-hidden rounded-xl border border-[var(--koma-border-strong)] bg-[#070a0f] shadow-2xl">
+            {orderedLinearNodes.map((sliceNode, idx) => {
+              const isSelected = sliceNode.id === selectedNodeId;
+              const isDropTarget =
+                dragOverPageId === sliceNode.id && draggedPageId !== sliceNode.id;
+              const imgLayer = sliceNode.layers.find(
+                (
+                  l,
+                ): l is Layer & {
+                  content: Extract<Layer["content"], { type: "tiledImage" }>;
+                } => l.content.type === "tiledImage",
+              );
+              const spacerH = sliceNode.spacerHeightPx ?? 0;
+              const animUrl = sliceNode.animatedLoopUrl;
+              const pins = sliceNode.reviewPins ?? [];
+              const hasScrollAudio = sliceNode.layers.some(
+                (l) => l.content.type === "audio",
+              );
+
+              return (
+                <div
+                  key={sliceNode.id}
+                  draggable={canManage && orderedLinearNodes.length > 1 && !pinModeActive}
+                  onDragStart={(e) => {
+                    if (!canManage || pinModeActive) return;
+                    setDraggedPageId(sliceNode.id);
+                    e.dataTransfer.effectAllowed = "move";
+                    e.dataTransfer.setData("application/x-koma-page", sliceNode.id);
+                  }}
+                  onDragOver={(e) => {
+                    if (!canManage) return;
+                    if (Array.from(e.dataTransfer.types).includes("Files")) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setDragOverPageId(sliceNode.id);
+                      return;
+                    }
+                    if (!draggedPageId || draggedPageId === sliceNode.id) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setDragOverPageId(sliceNode.id);
+                  }}
+                  onDragLeave={() => {
+                    if (dragOverPageId === sliceNode.id) setDragOverPageId(null);
+                  }}
+                  onDrop={(e) => {
+                    if (!canManage) return;
+                    if (Array.from(e.dataTransfer.types).includes("Files")) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setDragOverPageId(null);
+                      setDropActive(false);
+                      const f = e.dataTransfer.files?.[0];
+                      if (f && f.type.startsWith("image/")) {
+                        void handleUploadSceneArtwork(sliceNode.id, f);
+                      } else if (e.dataTransfer.files?.length) {
+                        void handleQuickDropOrPickFiles(e.dataTransfer.files);
+                      }
+                      return;
+                    }
+                    e.preventDefault();
+                    e.stopPropagation();
+                    const fromId =
+                      draggedPageId ||
+                      e.dataTransfer.getData("application/x-koma-page");
+                    setDraggedPageId(null);
+                    setDragOverPageId(null);
+                    if (fromId && fromId !== sliceNode.id) {
+                      reorderLinearNodeByDrop(fromId, sliceNode.id);
+                    }
+                  }}
+                  onDragEnd={() => {
+                    setDraggedPageId(null);
+                    setDragOverPageId(null);
+                  }}
+                  onClick={(e) => {
+                    if (pinModeActive && canManage) {
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      const rx = Math.max(
+                        0.04,
+                        Math.min(
+                          0.96,
+                          (e.clientX - rect.left) / Math.max(1, rect.width),
+                        ),
+                      );
+                      const ry = Math.max(
+                        0.02,
+                        Math.min(
+                          0.98,
+                          (e.clientY - rect.top) / Math.max(1, rect.height),
+                        ),
+                      );
+                      const note = window.prompt(
+                        tr(
+                          "Комментарий пина для соавтора / тайпера / клинера:",
+                          "Team review note on this spot:",
+                        ),
+                      );
+                      if (note && note.trim()) {
+                        const newPin: ReviewPin = {
+                          id: `pin-${Math.random().toString(36).slice(2, 7)}`,
+                          x: Number(rx.toFixed(3)),
+                          y: Number(ry.toFixed(3)),
+                          author: user?.username ? `@${user.username}` : "author",
+                          text: note.trim(),
+                          resolved: false,
+                        };
+                        updateSceneNode(sliceNode.id, (sn) => ({
+                          ...sn,
+                          reviewPins: [...(sn.reviewPins ?? []), newPin],
+                        }));
+                      }
+                      return;
+                    }
+                    focusScene(sliceNode.id, false);
+                  }}
+                  style={{
+                    backgroundColor: sliceNode.stripBgColor || undefined,
+                  }}
+                  className={`group relative ${
+                    pinModeActive ? "cursor-crosshair" : "cursor-pointer"
+                  } ${
+                    showManhwaSeamBorders
+                      ? "border-b-2 border-dashed border-amber-400/80"
+                      : ""
+                  } ${
+                    isDropTarget
+                      ? "ring-4 ring-inset ring-emerald-400"
+                      : isSelected
+                        ? "ring-2 ring-inset ring-[var(--koma-accent)]"
+                        : ""
+                  }`}
+                >
+                  {animUrl && (
+                    <img
+                      src={animUrl}
+                      alt={sliceNode.title}
+                      className="block w-full select-none"
+                    />
+                  )}
+
+                  {imgLayer ? (
+                    <VirtualizedTileStrip
+                      tiles={imgLayer.content.tiles}
+                      totalWidth={imgLayer.content.totalWidth}
+                      totalHeight={imgLayer.content.totalHeight}
+                      scrollContainerRef={manhwaScrollerRef}
+                    />
+                  ) : spacerH <= 0 && !animUrl ? (
+                    <label
+                      onClick={(e) => e.stopPropagation()}
+                      className="flex min-h-[220px] flex-col items-center justify-center gap-2 border-b border-[var(--koma-border)] bg-[var(--koma-surface)] p-6 text-center text-xs text-[var(--koma-text-muted)] hover:text-[var(--koma-text)] cursor-pointer"
+                    >
+                      <ImagePlus className="h-6 w-6 text-[var(--koma-accent)]" />
+                      <span className="font-semibold text-[var(--koma-text)]">
+                        {sliceNode.title}
+                      </span>
+                      <span>
+                        {tr(
+                          "Загрузить полосу или перетащить файл прямо сюда",
+                          "Upload vertical strip or drop file right here",
+                        )}
+                      </span>
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          if (f) void handleUploadSceneArtwork(sliceNode.id, f);
+                          e.target.value = "";
+                        }}
+                        className="hidden"
+                      />
+                    </label>
+                  ) : null}
+
+                  {spacerH > 0 && (
+                    <div
+                      style={{
+                        height: `${spacerH}px`,
+                        background: sliceNode.spacerBgEnd
+                          ? `linear-gradient(180deg, ${
+                              sliceNode.stripBgColor || "#070a0f"
+                            } 0%, ${sliceNode.spacerBgEnd} 100%)`
+                          : sliceNode.stripBgColor || "#070a0f",
+                      }}
+                      className="flex w-full items-center justify-center border-y border-dashed border-white/10 text-[11px] font-mono-tech text-white/45"
+                    >
+                      {tr(
+                        `Блок-«воздух» · ${spacerH}px`,
+                        `Air Spacer · ${spacerH}px`,
+                      )}
+                    </div>
+                  )}
+
+                  {/* Team Collaborative Review Pins */}
+                  {pins.map((pin, pIdx) => (
+                    <div
+                      key={pin.id}
+                      onClick={(e) => e.stopPropagation()}
+                      style={{
+                        left: `${pin.x * 100}%`,
+                        top: `${pin.y * 100}%`,
+                      }}
+                      className={`absolute z-25 -translate-x-1/2 -translate-y-1/2 rounded-xl border px-2.5 py-1.5 text-[10px] shadow-2xl backdrop-blur-md max-w-[210px] ${
+                        pin.resolved
+                          ? "border-emerald-400/60 bg-emerald-950/90 text-emerald-200 opacity-65"
+                          : "border-amber-400 bg-[#1a1408]/95 text-amber-100"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 font-bold">
+                        <span>
+                          #{pIdx + 1} {pin.author}
+                        </span>
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateSceneNode(sliceNode.id, (sn) => ({
+                                ...sn,
+                                reviewPins: (sn.reviewPins ?? []).map((p) =>
+                                  p.id === pin.id
+                                    ? { ...p, resolved: !p.resolved }
+                                    : p,
+                                ),
+                              }))
+                            }
+                            title={tr("Отметить решённым", "Toggle resolved")}
+                            className="text-emerald-300 hover:underline cursor-pointer"
+                          >
+                            ✓
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateSceneNode(sliceNode.id, (sn) => ({
+                                ...sn,
+                                reviewPins: (sn.reviewPins ?? []).filter(
+                                  (p) => p.id !== pin.id,
+                                ),
+                              }))
+                            }
+                            className="text-rose-300 hover:text-rose-400 cursor-pointer"
+                          >
+                            ✕
+                          </button>
+                        </div>
+                      </div>
+                      <div className={pin.resolved ? "line-through" : ""}>
+                        {pin.text}
+                      </div>
+                    </div>
+                  ))}
+
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    className={`absolute right-2 top-2 z-20 flex items-center gap-1 rounded-lg border border-white/20 bg-black/80 px-2 py-1 text-[10px] text-white backdrop-blur-sm transition-opacity ${
+                      isSelected || showManhwaSeamBorders
+                        ? "opacity-100"
+                        : "opacity-100 sm:opacity-0 sm:group-hover:opacity-100"
+                    }`}
+                  >
+                    {canManage && orderedLinearNodes.length > 1 && (
+                      <GripVertical className="h-3 w-3 text-white/60 cursor-grab" />
+                    )}
+                    <span className="font-mono-tech font-bold px-1">
+                      #{(idx + 1).toString().padStart(2, "0")}
+                    </span>
+                    {hasScrollAudio && (
+                      <Music className="h-3 w-3 text-amber-300" />
+                    )}
+                    <button
+                      type="button"
+                      disabled={idx === 0}
+                      onClick={() => moveLinearNodeOrder(sliceNode.id, -1)}
+                      title={tr("Поднять выше", "Move up")}
+                      className="p-1 hover:text-[var(--koma-accent)] disabled:opacity-30 cursor-pointer"
+                    >
+                      <ArrowUp className="h-3 w-3" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={idx === orderedLinearNodes.length - 1}
+                      onClick={() => moveLinearNodeOrder(sliceNode.id, 1)}
+                      title={tr("Опустить ниже", "Move down")}
+                      className="p-1 hover:text-[var(--koma-accent)] disabled:opacity-30 cursor-pointer"
+                    >
+                      <ArrowDown className="h-3 w-3" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => focusScene(sliceNode.id, true)}
+                      className="rounded bg-white/15 px-1.5 py-0.5 font-semibold hover:bg-[var(--koma-accent)] cursor-pointer"
+                    >
+                      {tr("Опции", "Setup")}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => deleteSceneNodes([sliceNode.id])}
+                      title={tr("Удалить полосу", "Delete strip")}
+                      className="p-1 hover:text-rose-400 cursor-pointer"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
       </div>
-    </div>
-  );
+    );
+  };
+
+  // ==========================================================================
+  // SPECIALIZED WORKSPACE 2B: LIGHT NOVEL / RANOBE LITERARY PROSE WORKSPACE
+  // ==========================================================================
+  const renderLightNovelWorkspace = () => {
+    if (lnShowGraph) {
+      return (
+        <div className="relative flex-1 h-full flex flex-col">
+          <div className="z-20 flex items-center justify-between border-b border-[var(--koma-border)] bg-[var(--koma-surface)] px-4 py-2 text-xs">
+            <span className="font-semibold">
+              {tr(
+                "Граф эпизодов и интерактивных развилок ранобэ",
+                "Light Novel episode & branching graph",
+              )}
+            </span>
+            <Button
+              size="sm"
+              variant="plate"
+              onClick={() => setLnShowGraph(false)}
+            >
+              <BookOpen className="h-3.5 w-3.5" />
+              {tr("Вернуться к тексту главы", "Back to Prose Editor")}
+            </Button>
+          </div>
+          <div className="flex-1 overflow-hidden">
+            {renderNonlinearGraphWorkspace()}
+          </div>
+        </div>
+      );
+    }
+
+    const activeEp = selectedNode ?? nodes[0]?.data.sceneNode ?? null;
+    const totalWords = nodes.reduce((acc, fn) => {
+      for (const l of fn.data.sceneNode.layers) {
+        if (l.content.type === "dialogue") {
+          acc += l.content.text.trim().split(/\s+/).filter(Boolean).length;
+        }
+      }
+      return acc;
+    }, 0);
+    const totalChars = nodes.reduce((acc, fn) => {
+      for (const l of fn.data.sceneNode.layers) {
+        if (l.content.type === "dialogue") {
+          acc += l.content.text.length;
+        }
+      }
+      return acc;
+    }, 0);
+    const estReadMin = Math.max(1, Math.round(totalWords / 200));
+
+    return (
+      <div className="flex-1 h-full overflow-y-auto p-4 sm:p-7">
+        <div className="mx-auto max-w-3xl space-y-5">
+          {/* Literary Top Bar */}
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--koma-border-strong)] bg-[var(--koma-surface)] p-4">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2">
+                <BookOpen className="h-4 w-4 text-[var(--koma-accent)]" />
+                <h2 className="font-display text-xl sm:text-2xl font-bold">
+                  {tr(
+                    "Редактор ранобэ и текстовой новеллы",
+                    "Light Novel & Prose Editor",
+                  )}
+                </h2>
+              </div>
+              <div className="font-mono-tech text-[11px] text-[var(--koma-text-muted)]">
+                {tr(
+                  `Слов: ${totalWords.toLocaleString("ru-RU")} · Знаков: ${totalChars.toLocaleString("ru-RU")} · Чтение: ~${estReadMin} мин · Эпизодов: ${nodes.length}`,
+                  `Words: ${totalWords.toLocaleString()} · Chars: ${totalChars.toLocaleString()} · ~${estReadMin} min read · Episodes: ${nodes.length}`,
+                )}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => setLnShowGraph(true)}
+              >
+                <GitBranch className="h-3.5 w-3.5 text-[var(--koma-accent)]" />
+                {tr("Граф развилок", "Branch Graph")}
+              </Button>
+              {canManage && (
+                <Button
+                  size="sm"
+                  variant="plate"
+                  onClick={() => addSceneNode("scene", activeEp?.id)}
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  {tr("Новый эпизод", "New Episode")}
+                </Button>
+              )}
+            </div>
+          </div>
+
+          {/* Episode Tabs when Chapter has Multiple Episodes / Branches */}
+          {nodes.length > 1 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {nodes.map((fn, idx) => {
+                const sn = fn.data.sceneNode;
+                const active = sn.id === activeEp?.id;
+                return (
+                  <button
+                    key={sn.id}
+                    type="button"
+                    onClick={() => focusScene(sn.id, false)}
+                    className={`rounded-lg border px-3 py-1.5 text-xs font-semibold cursor-pointer ${
+                      active
+                        ? "border-[var(--koma-accent)] bg-[var(--koma-accent)]/15 text-[var(--koma-text)]"
+                        : "border-[var(--koma-border)] bg-[var(--koma-surface)] text-[var(--koma-text-muted)] hover:text-[var(--koma-text)]"
+                    }`}
+                  >
+                    {idx + 1}. {sn.title}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {activeEp && (
+            <div className="rounded-2xl border border-[var(--koma-border)] bg-[var(--koma-surface)] p-5 sm:p-7 space-y-5 shadow-xl">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--koma-border)] pb-3.5">
+                <input
+                  type="text"
+                  value={activeEp.title}
+                  onChange={(e) =>
+                    updateSceneNode(activeEp.id, (sn) => ({
+                      ...sn,
+                      title: e.target.value,
+                    }))
+                  }
+                  placeholder={tr("Заголовок эпизода / сцены", "Episode heading")}
+                  className="min-w-0 flex-1 bg-transparent font-display text-2xl font-bold focus:outline-none"
+                />
+
+                {canManage && (
+                  <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateSceneNode(activeEp.id, (sn) => ({
+                          ...sn,
+                          layers: [
+                            ...sn.layers,
+                            {
+                              id: `prose-${Math.random().toString(36).slice(2, 7)}`,
+                              zIndex: sn.layers.length + 1,
+                              content: {
+                                type: "dialogue",
+                                speaker: undefined,
+                                text: "",
+                                style: "narrationBox",
+                                anchorX: 0.5,
+                                anchorY: 0.5,
+                                typingSpeedCps: 0,
+                              },
+                            },
+                          ],
+                        }))
+                      }
+                      className="inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--koma-border-strong)] bg-[var(--koma-bg)] px-3 font-semibold hover:border-[var(--koma-accent)] cursor-pointer"
+                    >
+                      <Plus className="h-3.5 w-3.5 text-[var(--koma-accent)]" />
+                      <span>{tr("Абзац / блок текста", "Text Block")}</span>
+                    </button>
+
+                    <label className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)] px-3 font-semibold hover:border-[var(--koma-accent)]">
+                      <ImagePlus className="h-3.5 w-3.5 text-[var(--koma-accent)]" />
+                      <span>{tr("+ Иллюстрация", "+ Illustration")}</span>
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp"
+                        onChange={async (e) => {
+                          const f = e.target.files?.[0];
+                          e.target.value = "";
+                          if (!f || !detail) return;
+                          setUploadingArt(true);
+                          try {
+                            const ev = await uploadMediaInstant(f, {
+                              projectId: detail.project.id,
+                              maxTileHeight: 1600,
+                            });
+                            if (ev.manifest) {
+                              const m = ev.manifest;
+                              updateSceneNode(activeEp.id, (sn) => ({
+                                ...sn,
+                                layers: [
+                                  ...sn.layers,
+                                  {
+                                    id: `ill-${m.assetId.slice(0, 6)}`,
+                                    zIndex: sn.layers.length + 1,
+                                    content: {
+                                      type: "tiledImage",
+                                      assetId: m.assetId,
+                                      totalWidth: m.totalWidth,
+                                      totalHeight: m.totalHeight,
+                                      tiles: m.tiles,
+                                      parallaxFactor: 0,
+                                      objectFit: "contain",
+                                    },
+                                  },
+                                ],
+                              }));
+                            }
+                          } finally {
+                            setUploadingArt(false);
+                          }
+                        }}
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
+                )}
+              </div>
+
+              <div className="space-y-4">
+                {[...activeEp.layers]
+                  .sort((a, b) => a.zIndex - b.zIndex)
+                  .map((layer, lIdx) => {
+                    if (layer.content.type === "tiledImage") {
+                      const t0 = layer.content.tiles[0];
+                      const u = t0 ? pickBestUrl(t0, 800) : "";
+                      return (
+                        <div
+                          key={layer.id}
+                          className="relative overflow-hidden rounded-xl border border-[var(--koma-border)] bg-[var(--koma-bg)] p-2"
+                        >
+                          {u && (
+                            <img
+                              src={u}
+                              alt="Inline illustration"
+                              className="max-h-80 w-full rounded-lg object-contain"
+                            />
+                          )}
+                          {canManage && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateSceneNode(activeEp.id, (sn) => ({
+                                  ...sn,
+                                  layers: sn.layers.filter(
+                                    (x) => x.id !== layer.id,
+                                  ),
+                                }))
+                              }
+                              className="absolute right-3 top-3 rounded-md bg-black/75 p-1.5 text-white hover:bg-rose-500 cursor-pointer"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      );
+                    }
+
+                    if (layer.content.type === "dialogue") {
+                      return (
+                        <div
+                          key={layer.id}
+                          className="rounded-xl border border-[var(--koma-border)] bg-[var(--koma-bg)] p-3.5 space-y-2"
+                        >
+                          <div className="flex items-center justify-between gap-2 text-xs">
+                            <input
+                              type="text"
+                              value={layer.content.speaker ?? ""}
+                              onChange={(e) =>
+                                updateSceneNode(activeEp.id, (sn) => ({
+                                  ...sn,
+                                  layers: sn.layers.map((x) =>
+                                    x.id === layer.id &&
+                                    x.content.type === "dialogue"
+                                      ? {
+                                          ...x,
+                                          content: {
+                                            ...x.content,
+                                            speaker:
+                                              e.target.value || undefined,
+                                          },
+                                        }
+                                      : x,
+                                  ),
+                                }))
+                              }
+                              placeholder={tr(
+                                "Авторский текст (или укажите имя говорящего)...",
+                                "Narration (or optional speaker name)...",
+                              )}
+                              className="w-64 rounded border border-[var(--koma-border)] bg-[var(--koma-surface)] px-2.5 py-1 text-[11px] font-semibold"
+                            />
+                            <div className="flex items-center gap-2 text-[10px] text-[var(--koma-text-muted)]">
+                              <span>#{lIdx + 1}</span>
+                              {canManage && activeEp.layers.length > 1 && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateSceneNode(activeEp.id, (sn) => ({
+                                      ...sn,
+                                      layers: sn.layers.filter(
+                                        (x) => x.id !== layer.id,
+                                      ),
+                                    }))
+                                  }
+                                  className="hover:text-rose-400 cursor-pointer"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+
+                          <textarea
+                            rows={8}
+                            value={layer.content.text}
+                            onChange={(e) =>
+                              updateSceneNode(activeEp.id, (sn) => ({
+                                ...sn,
+                                layers: sn.layers.map((x) =>
+                                  x.id === layer.id &&
+                                  x.content.type === "dialogue"
+                                    ? {
+                                        ...x,
+                                        content: {
+                                          ...x.content,
+                                          text: e.target.value,
+                                        },
+                                      }
+                                    : x,
+                                ),
+                              }))
+                            }
+                            placeholder={tr(
+                              "Пишите или вставьте текст главы ранобэ. Пустая строка разделяет абзацы...",
+                              "Write or paste your light novel chapter prose here. Blank lines separate paragraphs...",
+                            )}
+                            style={{
+                              fontFamily:
+                                "'Georgia', 'Cambria', 'Times New Roman', serif",
+                            }}
+                            className="w-full resize-y rounded-lg border border-transparent bg-transparent p-1 text-base leading-relaxed focus:border-[var(--koma-accent)]/40 focus:outline-none"
+                          />
+                        </div>
+                      );
+                    }
+                    return null;
+                  })}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  };
 
   // ==========================================================================
   // SPECIALIZED WORKSPACE 3 & 4: VN & INTERACTIVE COMIC NODE GRAPH + STAGE CANVAS
@@ -4743,7 +5754,9 @@ function StudioWorkspace() {
             ? renderMangaStoryboardWorkspace()
             : isManhwa
               ? renderManhwaSeamWorkspace()
-              : renderNonlinearGraphWorkspace()}
+              : isLightNovel
+                ? renderLightNovelWorkspace()
+                : renderNonlinearGraphWorkspace()}
         </div>
 
         <aside
@@ -4952,7 +5965,9 @@ function StudioWorkspace() {
                 ? `${tr("Кадры", "Panels")} (${orderedLinearNodes.length})`
                 : isManhwa
                   ? `${tr("Лента", "Strips")} (${orderedLinearNodes.length})`
-                  : `${tr("Сцены", "Scenes")} (${nodes.length})`}
+                  : isLightNovel
+                    ? `${tr("Текст", "Prose")} (${nodes.length})`
+                    : `${tr("Сцены", "Scenes")} (${nodes.length})`}
           </span>
         </button>
 
