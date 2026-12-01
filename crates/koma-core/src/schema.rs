@@ -12,6 +12,7 @@ pub enum RenderMode {
     ComicPagedLtr,
     ManhwaScroll,
     VisualNovel,
+    LightNovel,
     #[default]
     HybridComic,
 }
@@ -616,6 +617,19 @@ fn is_false(b: &bool) -> bool {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 #[serde(rename_all = "camelCase")]
+pub struct ReviewPin {
+    pub id: String,
+    pub x: f32,
+    pub y: f32,
+    #[serde(default)]
+    pub author: String,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub resolved: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
 pub struct SceneNode {
     pub id: String,
     pub title: String,
@@ -654,6 +668,14 @@ pub struct SceneNode {
     pub bg_fit: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub strip_bg_color: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spacer_height_px: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spacer_bg_end: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub animated_loop_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub review_pins: Vec<ReviewPin>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub progressive_reveal: bool,
     #[serde(default)]
@@ -765,6 +787,16 @@ pub struct StoryGraph {
     pub dialogue_theme: Option<DialogueBoxTheme>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bubble_presets: Vec<BubblePreset>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub afterword_title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub afterword_text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub afterword_image_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chapter_thumb_url: Option<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub protect_artwork: bool,
     #[serde(default)]
     pub nodes: Vec<SceneNode>,
     #[serde(default)]

@@ -91,10 +91,28 @@ pub struct ChapterSummary {
 
 pub fn inspect_story_graph_artwork(graph: &StoryGraph) -> (usize, bool) {
     let page_count = graph.nodes.len();
+    let is_prose_or_vn = matches!(
+        graph.render_mode,
+        RenderMode::LightNovel | RenderMode::VisualNovel
+    );
     let has_artwork = graph.nodes.iter().any(|n| {
         !n.sprites.is_empty()
+            || n.animated_loop_url
+                .as_deref()
+                .map(|s| !s.trim().is_empty())
+                .unwrap_or(false)
             || n.layers.iter().any(|l| match &l.content {
                 koma_core::LayerContent::TiledImage { tiles, .. } => !tiles.is_empty(),
+                koma_core::LayerContent::Dialogue { text, .. } if is_prose_or_vn => {
+                    let t = text.trim();
+                    !t.is_empty()
+                        && t != "Введите реплику..."
+                        && t != "Type dialogue..."
+                        && t != "Финал сюжетной ветки."
+                        && t != "End of story branch."
+                        && t != "Начните писать текст главы..."
+                        && t != "Start writing chapter text..."
+                }
                 _ => false,
             })
     });

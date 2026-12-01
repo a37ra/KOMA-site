@@ -24,11 +24,12 @@ pub struct UnlockStoryAchievementRequest {
     pub chapter_slug: String,
     pub node_id: String,
     pub ach_id: String,
-    pub title: String,
     #[serde(default)]
-    pub description: String,
+    pub _title: Option<String>,
     #[serde(default)]
-    pub icon: String,
+    pub _description: Option<String>,
+    #[serde(default)]
+    pub _icon: Option<String>,
 }
 
 #[derive(Serialize)]

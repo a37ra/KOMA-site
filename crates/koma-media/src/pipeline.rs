@@ -13,10 +13,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 use thiserror::Error;
 
-pub const DEFAULT_TARGET_WIDTHS: [u32; 3] = [480, 800, 1280];
+pub const DEFAULT_TARGET_WIDTHS: [u32; 4] = [480, 800, 1280, 1920];
 pub const MAX_SOURCE_WIDTH: u32 = 8_192;
-pub const MAX_SOURCE_HEIGHT: u32 = 40_000;
-pub const MAX_SOURCE_PIXELS: u64 = 64_000_000;
+pub const MAX_SOURCE_HEIGHT: u32 = 85_000;
+pub const MAX_SOURCE_PIXELS: u64 = 120_000_000;
 
 #[derive(Debug, Error)]
 pub enum MediaError {
@@ -24,7 +24,7 @@ pub enum MediaError {
     ImageDecode(#[from] image::ImageError),
     #[error("empty image provided")]
     EmptyImage,
-    #[error("image dimensions {width}x{height} exceed safe limits (max {MAX_SOURCE_WIDTH}x{MAX_SOURCE_HEIGHT}, 64 MP)")]
+    #[error("image dimensions {width}x{height} exceed safe limits (max {MAX_SOURCE_WIDTH}x{MAX_SOURCE_HEIGHT}, 120 MP)")]
     DimensionsExceeded { width: u32, height: u32 },
     #[error("SIMD resize failed: {0}")]
     Resize(String),
@@ -83,8 +83,8 @@ impl Default for PipelineConfig {
         Self {
             max_tile_height: DEFAULT_MAX_TILE_HEIGHT,
             target_widths: DEFAULT_TARGET_WIDTHS.to_vec(),
-            webp_quality: 78.0,
-            avif_quality: 72.0,
+            webp_quality: 86.0,
+            avif_quality: 78.0,
             avif_speed: 8,
             encode_avif: true,
         }

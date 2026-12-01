@@ -1057,10 +1057,18 @@ pub async fn publish_chapter(
                 .nodes
                 .iter()
                 .filter(|n| {
-                    !n.layers.iter().any(|l| match &l.content {
-                        koma_core::LayerContent::TiledImage { tiles, .. } => !tiles.is_empty(),
-                        _ => false,
-                    })
+                    let is_spacer = n.spacer_height_px.unwrap_or(0) > 0;
+                    let has_anim = n
+                        .animated_loop_url
+                        .as_deref()
+                        .map(|s| !s.trim().is_empty())
+                        .unwrap_or(false);
+                    !is_spacer
+                        && !has_anim
+                        && !n.layers.iter().any(|l| match &l.content {
+                            koma_core::LayerContent::TiledImage { tiles, .. } => !tiles.is_empty(),
+                            _ => false,
+                        })
                 })
                 .count();
             if empty_pages > 0 {
@@ -1699,12 +1707,50 @@ async fn verify_project_id_ownership(
 }
 
 fn build_starter_graph(format: RenderMode) -> StoryGraph {
+    if format == RenderMode::LightNovel {
+        return StoryGraph {
+            schema_version: 1,
+            entry_node_id: "scene-1".to_string(),
+            render_mode: format,
+            variables: BTreeMap::new(),
+            nodes: vec![SceneNode {
+                id: "scene-1".to_string(),
+                title: "Эпизод 1".to_string(),
+                kind: NodeKind::Ending,
+                group: Some("Том 1".to_string()),
+                editor_pos: EditorPosition { x: 80.0, y: 120.0 },
+                layers: vec![koma_core::Layer {
+                    id: "prose-1".to_string(),
+                    z_index: 1,
+                    visible_if: None,
+                    content: koma_core::LayerContent::Dialogue {
+                        speaker: None,
+                        text: "Начните писать текст главы...".to_string(),
+                        style: koma_core::DialogueStyle::NarrationBox,
+                        anchor_x: 0.5,
+                        anchor_y: 0.5,
+                        typing_speed_cps: Some(0),
+                        voice_pitch: None,
+                        speaker_emotion: None,
+                        bubble_style: None,
+                    },
+                }],
+                ..Default::default()
+            }],
+            edges: Vec::new(),
+            locales: BTreeMap::new(),
+            ..Default::default()
+        };
+    }
+
     let (first_title, second_title, group) = match format {
         RenderMode::MangaPagedRtl => ("Стр. 01", "Стр. 02", None),
         RenderMode::ComicPagedLtr => ("Кадр 01", "Кадр 02", None),
         RenderMode::ManhwaScroll => ("Полоса 01", "Полоса 02", None),
         RenderMode::HybridComic => ("Кадр 01", "Финал главы", Some("Акт 1".to_string())),
-        RenderMode::VisualNovel => ("Сцена 01", "Финал главы", Some("Акт 1".to_string())),
+        RenderMode::VisualNovel | RenderMode::LightNovel => {
+            ("Сцена 01", "Финал главы", Some("Акт 1".to_string()))
+        }
     };
 
     StoryGraph {

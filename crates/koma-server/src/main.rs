@@ -457,8 +457,8 @@ fn make_absolute_media_url(base: &str, raw: Option<&str>) -> Option<String> {
 }
 
 async fn resolve_opengraph_tags(state: &AppState, path: &str) -> (String, String, Option<String>, String) {
-    let default_title = "KOMA — Авторская манга, манхва и интерактивные новеллы".to_string();
-    let default_desc = "Платформа оригинальных комиксов, вебтунов, ваншот-джемов и визуальных новелл на едином графовом движке.".to_string();
+    let default_title = "KOMA — Авторская манга, манхва, новеллы и ранобэ".to_string();
+    let default_desc = "Платформа оригинальной манги, вебтунов, визуальных новелл, ранобэ и ваншот-джемов на едином графовом движке.".to_string();
     let base = state.public_base_url.trim_end_matches('/');
     let full_url = format!("{base}{path}");
 
@@ -477,6 +477,7 @@ async fn resolve_opengraph_tags(state: &AppState, path: &str) -> (String, String
                         koma_core::RenderMode::ComicPagedLtr => "Комикс / Стрип",
                         koma_core::RenderMode::ManhwaScroll => "Манхва / Вебтун",
                         koma_core::RenderMode::VisualNovel => "Визуальная новелла",
+                        koma_core::RenderMode::LightNovel => "Ранобэ / Текстовая новелла",
                         koma_core::RenderMode::HybridComic => "Интерактивный комикс",
                     };
                     let age_prefix = if proj.age_rating == "18+" { "[18+] " } else { "" };

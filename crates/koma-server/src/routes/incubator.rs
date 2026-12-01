@@ -135,6 +135,7 @@ pub async fn create_jam(
             RenderMode::ComicPagedLtr,
             RenderMode::ManhwaScroll,
             RenderMode::VisualNovel,
+            RenderMode::LightNovel,
             RenderMode::HybridComic,
         ]
     } else {

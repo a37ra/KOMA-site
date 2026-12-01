@@ -128,8 +128,8 @@ pub struct AchievementDef {
 pub const ACHIEVEMENT_CATALOG: &[AchievementDef] = &[
     AchievementDef {
         code: "read_1",
-        title: "Первая прочитанная история",
-        description: "Открыть и начать чтение первого произведения на платформе.",
+        title: "Первая глава",
+        description: "Начать чтение первого произведения на KOMA.",
         rarity: "common",
         icon: "book",
         metric: "titles",
@@ -137,8 +137,8 @@ pub const ACHIEVEMENT_CATALOG: &[AchievementDef] = &[
     },
     AchievementDef {
         code: "read_3",
-        title: "Трилогия в архиве",
-        description: "Прочитать 3 разных манги, манхвы или визуальных новеллы.",
+        title: "Своя полка",
+        description: "Ознакомиться с 3 произведениями разных авторов или форматов.",
         rarity: "rare",
         icon: "layers",
         metric: "titles",
@@ -146,8 +146,8 @@ pub const ACHIEVEMENT_CATALOG: &[AchievementDef] = &[
     },
     AchievementDef {
         code: "read_5",
-        title: "Книжный зал",
-        description: "Познакомиться с 5 произведениями из каталога KOMA.",
+        title: "Постоянный читатель",
+        description: "Прочитать 5 манги, манхв, новелл или ранобэ из каталога.",
         rarity: "epic",
         icon: "library",
         metric: "titles",
@@ -155,8 +155,8 @@ pub const ACHIEVEMENT_CATALOG: &[AchievementDef] = &[
     },
     AchievementDef {
         code: "read_10",
-        title: "Архивариус десяти миров",
-        description: "Прочитать 10 различных историй на платформе.",
+        title: "Коллекционер историй",
+        description: "Собрать в истории чтения 10 разных произведений.",
         rarity: "legendary",
         icon: "crown",
         metric: "titles",
@@ -164,8 +164,8 @@ pub const ACHIEVEMENT_CATALOG: &[AchievementDef] = &[
     },
     AchievementDef {
         code: "streak_3",
-        title: "Искра постоянства · 3 дня",
-        description: "Заходить и читать истории 3 дня подряд без перерыва.",
+        title: "В ритме онгоинга · 3 дня",
+        description: "Читать главы 3 дня подряд без пропусков.",
         rarity: "rare",
         icon: "flame",
         metric: "streak",
@@ -173,8 +173,8 @@ pub const ACHIEVEMENT_CATALOG: &[AchievementDef] = &[
     },
     AchievementDef {
         code: "streak_7",
-        title: "Неугасимое пламя · 7 дней",
-        description: "Удерживать ежедневный огонёк чтения целую неделю подряд.",
+        title: "Недельный марафон · 7 дней",
+        description: "Проводить время за чтением целую неделю подряд.",
         rarity: "epic",
         icon: "flame",
         metric: "streak",

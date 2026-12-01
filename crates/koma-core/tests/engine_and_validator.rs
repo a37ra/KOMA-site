@@ -27,13 +27,14 @@ fn make_edge(id: &str, from: &str, to: &str, trigger: EdgeTrigger) -> StoryEdge 
 }
 
 #[test]
-fn test_all_five_render_modes_and_hybrid_override() {
+fn test_all_six_render_modes_and_hybrid_override() {
     for mode in [
         RenderMode::MangaPagedRtl,
         RenderMode::ComicPagedLtr,
         RenderMode::ManhwaScroll,
         RenderMode::VisualNovel,
         RenderMode::HybridComic,
+        RenderMode::LightNovel,
     ] {
         let mut n1 = make_node("start", NodeKind::Scene);
         n1.layers.push(Layer {

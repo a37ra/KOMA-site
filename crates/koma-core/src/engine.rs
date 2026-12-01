@@ -181,6 +181,20 @@ pub struct RuntimeSnapshot {
     pub stage_aspect: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub strip_bg_color: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spacer_height_px: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spacer_bg_end: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub animated_loop_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub afterword_title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub afterword_text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub afterword_image_url: Option<String>,
+    #[serde(default)]
+    pub protect_artwork: bool,
     #[serde(default)]
     pub progressive_reveal: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -567,6 +581,13 @@ impl RuntimeSession {
             bg_fit: node.bg_fit.clone(),
             stage_aspect: self.graph.stage_aspect.clone(),
             strip_bg_color: node.strip_bg_color.clone(),
+            spacer_height_px: node.spacer_height_px,
+            spacer_bg_end: node.spacer_bg_end.clone(),
+            animated_loop_url: node.animated_loop_url.clone(),
+            afterword_title: self.graph.afterword_title.clone(),
+            afterword_text: self.graph.afterword_text.clone(),
+            afterword_image_url: self.graph.afterword_image_url.clone(),
+            protect_artwork: self.graph.protect_artwork,
             progressive_reveal: node.progressive_reveal,
             comic_submode: self.graph.comic_submode.clone(),
             cover_spread_offset: self.graph.cover_spread_offset,

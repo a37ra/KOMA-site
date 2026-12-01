@@ -15,7 +15,7 @@ pub use schema::{
     DialogueStyle, Dimensions, EdgeTrigger, EditorPosition, GraphLocalePack, GuidedFrameRect,
     HotspotRect, ImageFormat, ImageVariant, Layer, LayerContent, LocalizedChoice,
     LocalizedDialogue, LocalizedPuzzle, NodeAchievement, NodeKind, PuzzleClueRect, RenderMode,
-    SceneEffect,
+    ReviewPin, SceneEffect,
     SceneNode, ScenePuzzle, SceneSprite, SpriteKeyframe, StateAction, StateValue, StoryEdge,
     StoryGraph, TileSlice, TriggerEffect, ValueType, VariableDef, ViewportTrigger, WeatherParams,
 };

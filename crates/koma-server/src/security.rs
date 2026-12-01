@@ -308,6 +308,12 @@ pub fn validate_story_graph_media_urls(graph: &koma_core::StoryGraph) -> Result<
             ensure_internal_media_path(font_url, "пользовательский шрифт", false)?;
         }
     }
+    if let Some(ref aw_img) = graph.afterword_image_url {
+        ensure_internal_media_path(aw_img, "иллюстрация послесловия", false)?;
+    }
+    if let Some(ref thumb_url) = graph.chapter_thumb_url {
+        ensure_internal_media_path(thumb_url, "миниатюра главы", false)?;
+    }
 
     for ch in &graph.characters {
         if let Some(ref blip) = ch.voice_blip_url {
@@ -325,6 +331,9 @@ pub fn validate_story_graph_media_urls(graph: &koma_core::StoryGraph) -> Result<
     for node in &graph.nodes {
         if let Some(ref blip) = node.voice_blip_url {
             ensure_internal_media_path(blip, &format!("звук печати сцены «{}»", node.title), false)?;
+        }
+        if let Some(ref anim) = node.animated_loop_url {
+            ensure_internal_media_path(anim, &format!("анимационная вставка в сцене «{}»", node.title), false)?;
         }
         for sp in &node.sprites {
             ensure_internal_media_path(
