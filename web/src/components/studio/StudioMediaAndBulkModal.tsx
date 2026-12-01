@@ -42,6 +42,9 @@ export function BulkUploadModal({
   const { tr } = useStudioLocale();
   const [files, setFiles] = useState<File[]>([]);
   const [appendMode, setAppendMode] = useState(false);
+  const [autoTrim, setAutoTrim] = useState(false);
+  const [autoLevels, setAutoLevels] = useState(false);
+  const [dragActive, setDragActive] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [doneCount, setDoneCount] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -56,7 +59,12 @@ export function BulkUploadModal({
     try {
       for (const f of Array.from(list)) {
         const low = f.name.toLowerCase();
-        if (low.endsWith(".zip") || f.type === "application/zip") {
+        if (
+          low.endsWith(".zip") ||
+          low.endsWith(".cbz") ||
+          f.type === "application/zip" ||
+          f.type === "application/vnd.comicbook+zip"
+        ) {
           const unzipped = await extractImagesFromZip(f);
           collected.push(...unzipped);
         } else if (
@@ -76,7 +84,7 @@ export function BulkUploadModal({
       setError(
         err instanceof Error
           ? err.message
-          : tr("Не удалось распаковать ZIP-архив", "Failed to unpack ZIP archive"),
+          : tr("Не удалось распаковать ZIP/CBZ-архив", "Failed to unpack ZIP/CBZ archive"),
       );
     }
   };
@@ -96,6 +104,8 @@ export function BulkUploadModal({
             const ev = await uploadMediaInstant(file, {
               projectId,
               maxTileHeight,
+              autoTrim,
+              autoLevels,
             });
             setDoneCount((prev) => prev + 1);
             if (!ev.manifest) {
@@ -165,43 +175,102 @@ export function BulkUploadModal({
         </DialogHeader>
 
         <div className="mt-3 space-y-4 text-xs">
-          <label className="flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-[var(--koma-border-strong)] bg-[var(--koma-bg)] p-6 text-center cursor-pointer hover:border-[var(--koma-accent)]">
+          <label
+            onDragOver={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              setDragActive(true);
+            }}
+            onDragLeave={(e) => {
+              e.preventDefault();
+              setDragActive(false);
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              setDragActive(false);
+              if (e.dataTransfer?.files?.length) {
+                void handleSelectFiles(e.dataTransfer.files);
+              }
+            }}
+            className={`flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed p-6 text-center cursor-pointer transition-colors ${
+              dragActive
+                ? "border-[var(--koma-accent)] bg-[var(--koma-accent)]/12"
+                : "border-[var(--koma-border-strong)] bg-[var(--koma-bg)] hover:border-[var(--koma-accent)]"
+            }`}
+          >
             <UploadCloud className="h-7 w-7 text-[var(--koma-accent)]" />
             <span className="font-semibold">
-              {tr(
-                "Выберите изображения или ZIP-архив главы (PNG / JPG / WebP / .ZIP)",
-                "Select images or a chapter .ZIP archive (PNG / JPG / WebP / .ZIP)",
-              )}
+              {dragActive
+                ? tr("Отпустите файлы или архив .zip / .cbz!", "Drop images or .zip / .cbz archive!")
+                : tr(
+                    "Перетащите сюда или выберите картинки / архив (.png, .jpg, .webp, .zip, .cbz)",
+                    "Drag & drop or select images / archive (.png, .jpg, .webp, .zip, .cbz)",
+                  )}
             </span>
             <span className="text-[11px] text-[var(--koma-text-muted)]">
               {tr(
-                "Естественная сортировка номеров (1, 2, ... 10) и авто-распаковка ZIP",
-                "Natural number sorting (1, 2, ... 10) & automatic ZIP unpacking",
+                "Естественная сортировка (1, 2, ... 10), распаковка .zip/.cbz и очистка __MACOSX / .DS_Store",
+                "Natural number sorting (1, 2, ... 10), .zip/.cbz unpacking & automatic OS junk cleanup",
               )}
             </span>
             <input
               type="file"
               multiple
-              accept="image/png,image/jpeg,image/webp,.zip,application/zip"
+              accept="image/png,image/jpeg,image/webp,.zip,.cbz,application/zip,application/vnd.comicbook+zip"
               onChange={(e) => void handleSelectFiles(e.target.files)}
               className="hidden"
             />
           </label>
 
-          <label className="flex items-center gap-2 text-xs text-[var(--koma-text-muted)] cursor-pointer">
-            <input
-              type="checkbox"
-              checked={appendMode}
-              onChange={(e) => setAppendMode(e.target.checked)}
-              className="h-3.5 w-3.5 accent-[var(--koma-accent)]"
-            />
-            <span>
-              {tr(
-                "Добавить в конец текущих страниц (не заменять главу целиком)",
-                "Append to the end of existing pages (do not replace the chapter)",
-              )}
-            </span>
-          </label>
+          <div className="grid grid-cols-1 gap-1.5 rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)]/60 p-3">
+            <label className="flex items-center gap-2 text-xs text-[var(--koma-text-muted)] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={appendMode}
+                onChange={(e) => setAppendMode(e.target.checked)}
+                className="h-3.5 w-3.5 accent-[var(--koma-accent)]"
+              />
+              <span>
+                {tr(
+                  "Добавить в конец текущих страниц (не заменять главу целиком)",
+                  "Append to the end of existing pages (do not replace the chapter)",
+                )}
+              </span>
+            </label>
+            {!isManhwa && (
+              <>
+                <label className="flex items-center gap-2 text-xs text-[var(--koma-text)] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={autoTrim}
+                    onChange={(e) => setAutoTrim(e.target.checked)}
+                    className="h-3.5 w-3.5 accent-[var(--koma-accent)]"
+                  />
+                  <span>
+                    {tr(
+                      "Обрезать пустые белые поля вокруг фреймов (Rust-бэкенд)",
+                      "Auto-trim blank white page margins (Rust backend)",
+                    )}
+                  </span>
+                </label>
+                <label className="flex items-center gap-2 text-xs text-[var(--koma-text)] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={autoLevels}
+                    onChange={(e) => setAutoLevels(e.target.checked)}
+                    className="h-3.5 w-3.5 accent-[var(--koma-accent)]"
+                  />
+                  <span>
+                    {tr(
+                      "Автоконтраст и выбеливание ч/б сканов (Levels)",
+                      "Auto-contrast & paper whitening for B&W scans (Levels)",
+                    )}
+                  </span>
+                </label>
+              </>
+            )}
+          </div>
 
           {files.length > 0 && (
             <div className="space-y-2 rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)] p-3">

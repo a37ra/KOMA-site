@@ -145,8 +145,9 @@ export function extractChapterBlocks(graph: StoryGraph): ExtractedBookBlock[] {
           blocks.push({ kind: "heading", text: c.text.trim() });
         }
       } else if (c.type === "dialogue") {
-        const parts = c.text
-          .split(/\n{2,}/)
+        const normalized = c.text.replace(/\r\n?/g, "\n");
+        const parts = normalized
+          .split(/\n+/)
           .map((p) => p.trim())
           .filter(Boolean);
         for (const p of parts) {
@@ -213,6 +214,8 @@ function stripInlineMd(text: string): string {
 
 function escapeXml(raw: string): string {
   return raw
+    // Strip illegal XML 1.0 control characters so strict XHTML 1.1 parsers never choke
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, "")
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
@@ -237,7 +240,7 @@ interface InlineRun {
 
 export function parseInlineMarkdownRuns(raw: string): InlineRun[] {
   const runs: InlineRun[] = [];
-  const regex = /(\*\*[^*]+\*\*|\*[^*]+\*)/g;
+  const regex = /(\*\*\*[^*]+\*\*\*|\*\*[^*]+\*\*|\*[^*]+\*)/g;
   let lastIdx = 0;
   let match: RegExpExecArray | null;
   while ((match = regex.exec(raw)) !== null) {
@@ -249,7 +252,9 @@ export function parseInlineMarkdownRuns(raw: string): InlineRun[] {
       });
     }
     const token = match[0];
-    if (token.startsWith("**") && token.endsWith("**")) {
+    if (token.startsWith("***") && token.endsWith("***")) {
+      runs.push({ text: token.slice(3, -3), bold: true, italic: true });
+    } else if (token.startsWith("**") && token.endsWith("**")) {
       runs.push({ text: token.slice(2, -2), bold: true, italic: false });
     } else if (token.startsWith("*") && token.endsWith("*")) {
       runs.push({ text: token.slice(1, -1), bold: false, italic: true });
@@ -526,6 +531,7 @@ function inlineMarkdownToXhtml(raw: string): string {
   return parseInlineMarkdownRuns(raw)
     .map((r) => {
       const esc = escapeXml(r.text);
+      if (r.bold && r.italic) return `<strong><em>${esc}</em></strong>`;
       if (r.bold) return `<strong>${esc}</strong>`;
       if (r.italic) return `<em>${esc}</em>`;
       return esc;
@@ -614,14 +620,28 @@ img{max-width:100%;height:auto;display:block;margin:1em auto;}`,
         const sp = b.speaker
           ? `<strong>${escapeXml(b.speaker)}:</strong> `
           : "";
-        bodyParts.push(`<p>${sp}${inlineMarkdownToXhtml(b.text)}</p>`);
+        const subLines = b.text
+          .replace(/\r\n?/g, "\n")
+          .split(/\n+/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+        for (let li = 0; li < subLines.length; li++) {
+          const prefix = li === 0 ? sp : "";
+          bodyParts.push(`<p>${prefix}${inlineMarkdownToXhtml(subLines[li])}</p>`);
+        }
       } else if (b.kind === "portraitQuote" && b.text) {
         const sp = b.speaker
           ? `<strong>${escapeXml(b.speaker)}:</strong> `
           : "";
-        bodyParts.push(
-          `<div class="quote">${sp}${inlineMarkdownToXhtml(b.text)}</div>`,
-        );
+        const qLines = b.text
+          .replace(/\r\n?/g, "\n")
+          .split(/\n+/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+        const inner = qLines
+          .map((l, idx) => `<p>${idx === 0 ? sp : ""}${inlineMarkdownToXhtml(l)}</p>`)
+          .join("");
+        bodyParts.push(`<div class="quote">${inner}</div>`);
       } else if (b.kind === "chatThread" && b.messages) {
         const inner = b.messages
           .map(
@@ -632,7 +652,10 @@ img{max-width:100%;height:auto;display:block;margin:1em auto;}`,
         bodyParts.push(`<div class="chat">${inner}</div>`);
       } else if (b.kind === "systemBox" && b.text) {
         const innerLines = b.text
+          .replace(/\r\n?/g, "\n")
           .split("\n")
+          .map((l) => l.trim())
+          .filter(Boolean)
           .map((l) => `<p>${inlineMarkdownToXhtml(l)}</p>`)
           .join("");
         bodyParts.push(
@@ -650,12 +673,38 @@ img{max-width:100%;height:auto;display:block;margin:1em auto;}`,
       }
     }
 
-    const xhtml = `<?xml version="1.0" encoding="UTF-8"?>
+    let xhtml = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.1//EN" "http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd">
 <html xmlns="http://www.w3.org/1999/xhtml" xml:lang="ru">
 <head><title>${escapeXml(ch.title)}</title><link rel="stylesheet" type="text/css" href="style.css"/></head>
-<body>${bodyParts.join("\n")}</body>
+<body>
+${bodyParts.join("\n")}
+</body>
 </html>`;
+
+    // Strict XHTML 1.1 self-check in browser so readers (Apple Books / KOReader / Moon+) never hit XML Parsing Error
+    if (typeof DOMParser !== "undefined") {
+      const parsedCheck = new DOMParser().parseFromString(
+        xhtml,
+        "application/xhtml+xml",
+      );
+      if (parsedCheck.getElementsByTagName("parsererror").length > 0) {
+        const fallbackBody = [
+          `<h1>${escapeXml(`Том ${ch.volumeNumber ?? 1}. ${ch.title}`)}</h1>`,
+          ...blocks
+            .map((b) => (b.text ? `<p>${escapeXml(stripInlineMd(b.text))}</p>` : ""))
+            .filter(Boolean),
+        ].join("\n");
+        xhtml = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.1//EN" "http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd">
+<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="ru">
+<head><title>${escapeXml(ch.title)}</title><link rel="stylesheet" type="text/css" href="style.css"/></head>
+<body>
+${fallbackBody}
+</body>
+</html>`;
+      }
+    }
 
     entries.push({ path: `OEBPS/${href}`, data: xhtml });
     manifestItems.push(

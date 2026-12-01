@@ -423,7 +423,7 @@ export function TitlePage() {
                 : ""
             }`}
           >
-            <div className="grid grid-cols-1 gap-8 md:grid-cols-12">
+            <div className="grid grid-cols-1 gap-8 md:grid-cols-12 md:items-start">
               {/* LEFT COLUMN: Cover + Unified Shelf & Like */}
               <div className="md:col-span-4 space-y-3">
                 <div className="relative aspect-[3/4] w-full overflow-hidden rounded-xl border border-[var(--koma-border-strong)] bg-[var(--koma-surface)] shadow-lg">
@@ -601,7 +601,7 @@ export function TitlePage() {
               </div>
 
               {/* RIGHT COLUMN */}
-              <div className="md:col-span-8 flex flex-col justify-between space-y-6">
+              <div className="md:col-span-8 flex flex-col space-y-6">
                 <div className="space-y-4">
                   {/* 1. Compact Meta Strip */}
                   <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-[var(--koma-text-muted)]">
@@ -653,9 +653,21 @@ export function TitlePage() {
                   </div>
 
                   {/* 3. Synopsis */}
-                  {detail.project.synopsis && (
-                    <p className="max-w-2xl text-sm sm:text-base leading-relaxed text-[var(--koma-text)]/90">
+                  {detail.project.synopsis ? (
+                    <p className="max-w-2xl text-sm sm:text-base leading-relaxed text-[var(--koma-text)]/90 whitespace-pre-line">
                       {detail.project.synopsis}
+                    </p>
+                  ) : (
+                    <p className="max-w-2xl text-xs sm:text-sm italic text-[var(--koma-text-muted)]">
+                      {detail.viewer.canManage
+                        ? tr(
+                            "Описание сюжета пока не добавлено — вы можете заполнить синопсис в Мастерской автора.",
+                            "No synopsis yet — you can add one anytime in the Author Hub.",
+                          )
+                        : tr(
+                            "Автор пока не добавил описание сюжета.",
+                            "The creator hasn't added a synopsis yet.",
+                          )}
                     </p>
                   )}
 

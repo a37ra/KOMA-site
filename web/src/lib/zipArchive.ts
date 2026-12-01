@@ -205,11 +205,15 @@ export async function extractImagesFromZip(zipFile: File): Promise<File[]> {
     );
     cdOffset += 46 + nameLen + extraLen + commentLen;
 
-    // Skip directories and macOS __MACOSX metadata files
+    // Skip directories and OS metadata junk (__MACOSX, .DS_Store, Thumbs.db, ._*)
+    const leafName = (rawName.split("/").pop() || "").toLowerCase();
     if (
       rawName.endsWith("/") ||
       rawName.includes("__MACOSX/") ||
-      rawName.split("/").pop()?.startsWith("._")
+      leafName.startsWith("._") ||
+      leafName === ".ds_store" ||
+      leafName === "thumbs.db" ||
+      leafName === "desktop.ini"
     ) {
       continue;
     }

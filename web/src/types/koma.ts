@@ -385,6 +385,7 @@ export interface SceneNode {
   voiceBlipUrl?: string;
   bgFit?: "cover" | "containBlur" | "contain" | string;
   stripBgColor?: string;
+  stripBgGradientToNext?: boolean;
   spacerHeightPx?: number;
   spacerBgEnd?: string;
   animatedLoopUrl?: string;
@@ -565,6 +566,7 @@ export interface RuntimeSnapshot {
   voiceBlipUrl?: string;
   bgFit?: "cover" | "containBlur" | "contain" | string;
   stripBgColor?: string;
+  stripBgGradientToNext?: boolean;
   spacerHeightPx?: number;
   spacerBgEnd?: string;
   animatedLoopUrl?: string;
@@ -1259,6 +1261,46 @@ export interface AdminOverviewResponse {
   reports: ContentReportDto[];
   tickets: SupportTicketDto[];
   auditLogs: AdminAuditLogDto[];
+}
+
+export interface FeedPostDto {
+  id: string;
+  projectId: string;
+  projectSlug: string;
+  projectTitle: string;
+  primaryFormat: RenderMode;
+  ageRating: string;
+  coverUrl?: string | null;
+  authorId: string;
+  authorUsername: string;
+  authorName: string;
+  authorAvatarUrl?: string | null;
+  chapterSlug: string;
+  chapterTitle: string;
+  nodeId: string;
+  authorQuote: string;
+  excerptText: string;
+  previewImageUrl?: string | null;
+  isAdult: boolean;
+  impressionsCount: number;
+  clicksCount: number;
+  likesCount: number;
+  commentsCount: number;
+  viewerLiked: boolean;
+  canDelete: boolean;
+  isOwner: boolean;
+  createdAt: string;
+}
+
+export interface FeedPostCommentDto {
+  id: string;
+  postId: string;
+  userId: string;
+  username: string;
+  displayName: string;
+  avatarUrl?: string | null;
+  body: string;
+  createdAt: string;
 }
 
 export const RENDER_MODE_LABELS: Record<RenderMode, string> = {

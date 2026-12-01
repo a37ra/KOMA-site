@@ -54,6 +54,7 @@ import {
   Rocket,
   Save,
   Search,
+  Send,
   ShieldCheck,
   Sliders,
   Smartphone,
@@ -94,6 +95,11 @@ import {
   cropSquareThumbnailFile,
   exportWebtoonCrossPostZip,
 } from "@/lib/webtoonStudioTools";
+import {
+  exportChapterCbzBlob,
+  mergeTwoPagesIntoSpread,
+  splitSpreadImageIntoHalves,
+} from "@/lib/mangaStudioTools";
 import { downloadBlob, extractImagesFromZip } from "@/lib/zipArchive";
 import { useAuthStore } from "@/store/authStore";
 import {
@@ -149,6 +155,7 @@ import {
   RanobeToolsModal,
   type RanobeModalTab,
 } from "@/components/studio/RanobeToolsModal";
+import { ShareToFeedModal } from "@/components/studio/ShareToFeedModal";
 import { CoverThumbnail, pickBestUrl } from "@/components/TiledArtwork";
 import { VirtualizedTileStrip } from "@/components/reader/VirtualizedTileStrip";
 import { AuthModal } from "@/components/AuthModal";
@@ -404,8 +411,20 @@ function StudioWorkspace() {
     "webtoon_canvas" | "tapas" | null
   >(null);
   const [thumbCropPct, setThumbCropPct] = useState(25);
+  const [mangaAutoTrim, setMangaAutoTrim] = useState(false);
+  const [mangaAutoLevels, setMangaAutoLevels] = useState(false);
+  const [cbzExporting, setCbzExporting] = useState(false);
+  const [pendingBatchReplace, setPendingBatchReplace] = useState<{
+    files: File[];
+    matchedCount: number;
+  } | null>(null);
   const [lnHighlightDialogues, setLnHighlightDialogues] = useState(false);
   const [ranobeToolsTab, setRanobeToolsTab] = useState<RanobeModalTab>("export");
+  const [shareFeedOpen, setShareFeedOpen] = useState(false);
+  const [shareFeedSeed, setShareFeedSeed] = useState<{
+    excerpt: string;
+    imageUrl?: string | null;
+  }>({ excerpt: "", imageUrl: null });
   const [glossary, setGlossary] = useState<GlossaryEntry[]>([]);
   const manhwaScrollerRef = useRef<HTMLDivElement | null>(null);
 
@@ -480,11 +499,7 @@ function StudioWorkspace() {
   const isManhwa = renderMode === "manhwaScroll";
   const isLightNovel = renderMode === "lightNovel";
   const isLinearFormat = isManga || isComic || isManhwa;
-  const allowAudio =
-    renderMode === "visualNovel" ||
-    renderMode === "hybridComic" ||
-    renderMode === "manhwaScroll" ||
-    renderMode === "lightNovel";
+  const allowAudio = true;
   const isBusyUploading = uploadingArt || Boolean(quickBatchProgress);
 
   // ==========================================================================
@@ -800,9 +815,6 @@ function StudioWorkspace() {
           layers: isLinearTarget
             ? sn.layers.filter((l) => {
                 if (l.content.type === "dialogue") return false;
-                if (l.content.type === "audio") {
-                  return activeMode === "manhwaScroll";
-                }
                 return true;
               })
             : sn.layers,
@@ -816,6 +828,7 @@ function StudioWorkspace() {
       });
 
       const rebuiltEdges: StoryEdge[] = [];
+      const validIds = new Set(normalizedNodes.map((n) => n.id));
       for (let i = 0; i < normalizedNodes.length - 1; i++) {
         rebuiltEdges.push({
           id: `lin-${i + 1}-${normalizedNodes[i].id.slice(-4)}`,
@@ -825,6 +838,16 @@ function StudioWorkspace() {
           actions: [],
           priority: 0,
         });
+      }
+      // Preserve explicit interactive choice branches on linear Manga/Comic pages!
+      for (const existingEdge of storyEdges) {
+        if (
+          existingEdge.trigger.type === "choice" &&
+          validIds.has(existingEdge.from) &&
+          validIds.has(existingEdge.to)
+        ) {
+          rebuiltEdges.push(existingEdge);
+        }
       }
 
       const nextGraph: StoryGraph = {
@@ -2263,7 +2286,18 @@ function StudioWorkspace() {
     }
   };
 
-  const handleQuickDropOrPickFiles = async (rawFiles: FileList | File[]) => {
+  const extractPageNumberFromFilename = (name: string): number | null => {
+    const stem = name.replace(/\.[^.]+$/, "");
+    const m = stem.match(/(\d+)(?!.*\d)/);
+    if (!m) return null;
+    const n = parseInt(m[1], 10);
+    return Number.isFinite(n) && n >= 1 ? n : null;
+  };
+
+  const handleQuickDropOrPickFiles = async (
+    rawFiles: FileList | File[],
+    mode: "ask" | "append" | "replaceMatched" = "ask",
+  ) => {
     if (!detail) return;
     if (!detail.viewer.canManage) {
       setAuthModalOpen(true);
@@ -2273,7 +2307,12 @@ function StudioWorkspace() {
     try {
       for (const f of Array.from(rawFiles)) {
         const low = f.name.toLowerCase();
-        if (low.endsWith(".zip") || f.type === "application/zip") {
+        if (
+          low.endsWith(".zip") ||
+          low.endsWith(".cbz") ||
+          f.type === "application/zip" ||
+          f.type === "application/vnd.comicbook+zip"
+        ) {
           const unzipped = await extractImagesFromZip(f);
           collected.push(...unzipped);
         } else if (
@@ -2292,7 +2331,7 @@ function StudioWorkspace() {
         "err",
         err instanceof Error
           ? err.message
-          : tr("Не удалось распаковать ZIP-архив", "Failed to unpack ZIP archive"),
+          : tr("Не удалось распаковать ZIP/CBZ-архив", "Failed to unpack ZIP/CBZ archive"),
       );
       return;
     }
@@ -2310,12 +2349,34 @@ function StudioWorkspace() {
       showMessage(
         "err",
         tr(
-          "Выберите изображения (PNG, JPG, WebP) или ZIP-архив со страницами.",
-          "Select PNG, JPG, WebP images or a .ZIP archive of pages.",
+          "Выберите изображения (PNG, JPG, WebP) или архив .zip / .cbz со страницами.",
+          "Select PNG, JPG, WebP images or a .zip / .cbz archive of pages.",
         ),
       );
       return;
     }
+
+    // Smart batch replace detection: if chapter already has pages and incoming filenames match existing page numbers, ask author!
+    const preCheckG = latestGraphRef.current;
+    const preOrdered = computeOrderedNodes(
+      graphToFlowNodes(preCheckG),
+      preCheckG.edges,
+      preCheckG.entryNodeId,
+    );
+    const hasArtAlready = preOrdered.some((sn) =>
+      sn.layers.some((l) => l.content.type === "tiledImage"),
+    );
+    if (mode === "ask" && hasArtAlready && preOrdered.length > 0) {
+      const matchedCount = imageFiles.filter((f) => {
+        const num = extractPageNumberFromFilename(f.name);
+        return num !== null && num >= 1 && num <= preOrdered.length;
+      }).length;
+      if (matchedCount > 0) {
+        setPendingBatchReplace({ files: imageFiles, matchedCount });
+        return;
+      }
+    }
+    setPendingBatchReplace(null);
 
     const targetChapterSlug = chapter?.slug ?? null;
     setUploadingArt(true);
@@ -2333,6 +2394,8 @@ function StudioWorkspace() {
           projectId: detail.project.id,
           maxTileHeight: maxH,
           webpQuality: isManga && screentoneCrisp ? 92 : undefined,
+          autoTrim: (isManga || isComic) && mangaAutoTrim,
+          autoLevels: (isManga || isComic) && mangaAutoLevels,
         });
         if (ev.manifest) {
           uploadedItems.push({
@@ -2361,6 +2424,98 @@ function StudioWorkspace() {
       );
 
       pushHistoryBeforeMutation();
+
+      // Mode: Replace existing pages in-place by page number (preserving Guided View frames, achievements, BGM & choices!)
+      if (mode === "replaceMatched") {
+        const updated = [...freshOrdered];
+        const extras: Array<{ filename: string; manifest: MediaManifest }> = [];
+        let replacedCnt = 0;
+        for (const item of uploadedItems) {
+          const num = extractPageNumberFromFilename(item.filename);
+          if (num !== null && num >= 1 && num <= updated.length) {
+            const targetIdx = num - 1;
+            const prevNode = updated[targetIdx];
+            const prevArt = prevNode.layers.find(
+              (l) => l.content.type === "tiledImage",
+            );
+            const newArtLayer: Layer = {
+              id: prevArt?.id ?? `bg-${item.manifest.assetId.slice(0, 6)}`,
+              zIndex: prevArt?.zIndex ?? 0,
+              content: {
+                type: "tiledImage",
+                assetId: item.manifest.assetId,
+                totalWidth: item.manifest.totalWidth,
+                totalHeight: item.manifest.totalHeight,
+                tiles: item.manifest.tiles,
+                parallaxFactor: 0,
+                objectFit:
+                  prevArt?.content.type === "tiledImage"
+                    ? prevArt.content.objectFit
+                    : "contain",
+              },
+            };
+            updated[targetIdx] = {
+              ...prevNode,
+              dimensions: {
+                width: item.manifest.totalWidth,
+                height: item.manifest.totalHeight,
+              },
+              layers: [
+                newArtLayer,
+                ...prevNode.layers.filter((l) => l.content.type !== "tiledImage"),
+              ],
+            };
+            replacedCnt++;
+          } else {
+            extras.push(item);
+          }
+        }
+        const prefixLabel = isManhwa
+          ? tr("Полоса", "Strip")
+          : isComic
+            ? tr("Кадр", "Panel")
+            : tr("Стр.", "Page");
+        const appended: SceneNode[] = extras.map((item, idx) => {
+          const num = updated.length + idx + 1;
+          return {
+            id: `${isManga ? "page" : "strip"}-${num}-${Math.random().toString(36).slice(2, 5)}`,
+            title: `${prefixLabel} ${num.toString().padStart(2, "0")}`,
+            kind: "scene",
+            editorPos: { x: 80, y: 90 },
+            dimensions: {
+              width: item.manifest.totalWidth,
+              height: item.manifest.totalHeight,
+            },
+            layers: [
+              {
+                id: `bg-${item.manifest.assetId.slice(0, 6)}`,
+                zIndex: 0,
+                content: {
+                  type: "tiledImage",
+                  assetId: item.manifest.assetId,
+                  totalWidth: item.manifest.totalWidth,
+                  totalHeight: item.manifest.totalHeight,
+                  tiles: item.manifest.tiles,
+                  parallaxFactor: 0,
+                  objectFit: "contain",
+                },
+              },
+            ],
+            onEnterActions: [],
+            viewportTriggers: [],
+          };
+        });
+        commitLinearSequence([...updated, ...appended]);
+        showMessage(
+          "ok",
+          tr(
+            `Обновлено страниц на месте: ${replacedCnt} (рамки Guided View и ачивки сохранены)!`,
+            `Replaced ${replacedCnt} page(s) in-place (Guided View & awards preserved)!`,
+          ),
+        );
+        return;
+      }
+
       const chapterHasAnyArtwork = freshOrdered.some((sn) =>
         sn.layers.some((l) => l.content.type === "tiledImage"),
       );
@@ -2823,6 +2978,239 @@ function StudioWorkspace() {
       setPublishing(false);
     }
   };
+
+  const handleSplitSpreadPage = async (nodeId: string) => {
+    if (!detail) return;
+    const latestG = latestGraphRef.current;
+    const freshOrdered = computeOrderedNodes(
+      graphToFlowNodes(latestG),
+      latestG.edges,
+      latestG.entryNodeId,
+    );
+    const idx = freshOrdered.findIndex((n) => n.id === nodeId);
+    if (idx < 0) return;
+    const target = freshOrdered[idx];
+    const art = target.layers.find((l) => l.content.type === "tiledImage");
+    if (!art || art.content.type !== "tiledImage" || !art.content.tiles[0]) {
+      return;
+    }
+    const srcUrl = pickBestUrl(art.content.tiles[0], 1920);
+    if (!srcUrl) return;
+    setUploadingArt(true);
+    try {
+      const [firstFile, secondFile] = await splitSpreadImageIntoHalves(
+        srcUrl,
+        isManga,
+        `page_${idx + 1}`,
+      );
+      const [ev1, ev2] = await Promise.all([
+        uploadMediaInstant(firstFile, {
+          projectId: detail.project.id,
+          maxTileHeight: 1600,
+          webpQuality: isManga && screentoneCrisp ? 92 : undefined,
+        }),
+        uploadMediaInstant(secondFile, {
+          projectId: detail.project.id,
+          maxTileHeight: 1600,
+          webpQuality: isManga && screentoneCrisp ? 92 : undefined,
+        }),
+      ]);
+      if (!ev1.manifest || !ev2.manifest) return;
+      const makePage = (m: MediaManifest, suffix: string, base: SceneNode): SceneNode => ({
+        ...base,
+        id: `${base.id}-${suffix}-${Math.random().toString(36).slice(2, 4)}`,
+        title: `${base.title} (${suffix})`,
+        dimensions: { width: m.totalWidth, height: m.totalHeight },
+        layers: [
+          {
+            id: `bg-${m.assetId.slice(0, 6)}`,
+            zIndex: 0,
+            content: {
+              type: "tiledImage",
+              assetId: m.assetId,
+              totalWidth: m.totalWidth,
+              totalHeight: m.totalHeight,
+              tiles: m.tiles,
+              parallaxFactor: 0,
+              objectFit: "contain",
+            },
+          },
+        ],
+      });
+      const p1 = makePage(ev1.manifest, "1", target);
+      const p2 = makePage(ev2.manifest, "2", target);
+      const nextList = [
+        ...freshOrdered.slice(0, idx),
+        p1,
+        p2,
+        ...freshOrdered.slice(idx + 1),
+      ];
+      pushHistoryBeforeMutation();
+      commitLinearSequence(nextList);
+      setSelectedNodeId(p1.id);
+      showMessage(
+        "ok",
+        tr(
+          "Разворот разрезан на 2 страницы в порядке чтения!",
+          "Spread split into 2 pages in reading order!",
+        ),
+      );
+    } catch (err) {
+      showMessage(
+        "err",
+        err instanceof Error
+          ? err.message
+          : tr("Не удалось разрезать страницу.", "Failed to split page."),
+      );
+    } finally {
+      setUploadingArt(false);
+    }
+  };
+
+  const handleMergeWithNextPage = async (nodeId: string) => {
+    if (!detail) return;
+    const latestG = latestGraphRef.current;
+    const freshOrdered = computeOrderedNodes(
+      graphToFlowNodes(latestG),
+      latestG.edges,
+      latestG.entryNodeId,
+    );
+    const idx = freshOrdered.findIndex((n) => n.id === nodeId);
+    if (idx < 0 || idx >= freshOrdered.length - 1) return;
+    const n1 = freshOrdered[idx];
+    const n2 = freshOrdered[idx + 1];
+    const art1 = n1.layers.find((l) => l.content.type === "tiledImage");
+    const art2 = n2.layers.find((l) => l.content.type === "tiledImage");
+    if (
+      !art1 ||
+      art1.content.type !== "tiledImage" ||
+      !art1.content.tiles[0] ||
+      !art2 ||
+      art2.content.type !== "tiledImage" ||
+      !art2.content.tiles[0]
+    ) {
+      showMessage(
+        "err",
+        tr(
+          "На обеих страницах должны быть загружены изображения.",
+          "Both adjacent pages need artwork to merge.",
+        ),
+      );
+      return;
+    }
+    const u1 = pickBestUrl(art1.content.tiles[0], 1920);
+    const u2 = pickBestUrl(art2.content.tiles[0], 1920);
+    if (!u1 || !u2) return;
+    setUploadingArt(true);
+    try {
+      const mergedFile = await mergeTwoPagesIntoSpread(
+        u1,
+        u2,
+        isManga,
+        `spread_${idx + 1}_${idx + 2}.webp`,
+      );
+      const ev = await uploadMediaInstant(mergedFile, {
+        projectId: detail.project.id,
+        maxTileHeight: 1600,
+        webpQuality: isManga && screentoneCrisp ? 92 : undefined,
+      });
+      if (!ev.manifest) return;
+      const m = ev.manifest;
+      const mergedNode: SceneNode = {
+        ...n1,
+        title: `${n1.title} + ${n2.title}`,
+        dimensions: { width: m.totalWidth, height: m.totalHeight },
+        layers: [
+          {
+            id: `bg-${m.assetId.slice(0, 6)}`,
+            zIndex: 0,
+            content: {
+              type: "tiledImage",
+              assetId: m.assetId,
+              totalWidth: m.totalWidth,
+              totalHeight: m.totalHeight,
+              tiles: m.tiles,
+              parallaxFactor: 0,
+              objectFit: "spread",
+            },
+          },
+          ...n1.layers.filter((l) => l.content.type !== "tiledImage"),
+        ],
+      };
+      const nextList = [
+        ...freshOrdered.slice(0, idx),
+        mergedNode,
+        ...freshOrdered.slice(idx + 2),
+      ];
+      pushHistoryBeforeMutation();
+      commitLinearSequence(nextList);
+      setSelectedNodeId(mergedNode.id);
+      showMessage(
+        "ok",
+        tr("Две страницы склеены в единый разворот!", "Merged 2 pages into a single spread!"),
+      );
+    } catch (err) {
+      showMessage(
+        "err",
+        err instanceof Error
+          ? err.message
+          : tr("Не удалось склеить страницы.", "Failed to merge pages."),
+      );
+    } finally {
+      setUploadingArt(false);
+    }
+  };
+
+  const openShareToFeed = useCallback(() => {
+    const active = selectedNode ?? nodes[0]?.data.sceneNode ?? null;
+    const selectedText =
+      typeof window !== "undefined"
+        ? (window.getSelection()?.toString() ?? "").trim()
+        : "";
+    let excerpt = selectedText;
+    let imgUrl: string | null = null;
+    if (active) {
+      const art = active.layers.find((l) => l.content.type === "tiledImage");
+      if (art && art.content.type === "tiledImage" && art.content.tiles[0]) {
+        imgUrl = pickBestUrl(art.content.tiles[0], 1280) || null;
+      }
+      if (!excerpt) {
+        if (active.teaserCaption?.trim()) {
+          excerpt = active.teaserCaption.trim();
+        } else {
+          for (const l of active.layers) {
+            if (l.content.type === "dialogue" && l.content.text.trim()) {
+              excerpt = l.content.text.trim();
+              break;
+            }
+            if (l.content.type === "portraitQuote" && l.content.text.trim()) {
+              excerpt = l.content.speaker
+                ? `${l.content.speaker}: «${l.content.text.trim()}»`
+                : l.content.text.trim();
+              break;
+            }
+            if (l.content.type === "chatThread" && l.content.messages.length > 0) {
+              excerpt = l.content.messages
+                .filter((m) => m.text.trim())
+                .slice(0, 3)
+                .map((m) => `${m.sender || "Чат"}: ${m.text.trim()}`)
+                .join("\n");
+              break;
+            }
+            if (l.content.type === "systemBox" && l.content.text.trim()) {
+              excerpt = `${l.content.title || "[СИСТЕМА]"}\n${l.content.text.trim()}`;
+              break;
+            }
+          }
+        }
+      }
+    }
+    setShareFeedSeed({
+      excerpt: excerpt.slice(0, 420),
+      imageUrl: imgUrl,
+    });
+    setShareFeedOpen(true);
+  }, [selectedNode, nodes]);
 
   const handleChangeActiveChapterVolume = useCallback(
     async (volumeNumber: number) => {
@@ -3885,42 +4273,75 @@ function StudioWorkspace() {
             </div>
           )}
 
-          {canManage && isManga && (
-            <div className="flex flex-wrap items-center gap-3 pt-0.5 text-[11px]">
-              <label className="inline-flex items-center gap-1.5 rounded-md border border-[var(--koma-border)] bg-[var(--koma-bg)] px-2.5 py-1 cursor-pointer">
+          {canManage && (isManga || isComic) && (
+            <div className="flex flex-wrap items-center gap-2 pt-0.5 text-[11px]">
+              {isManga && (
+                <>
+                  <label className="inline-flex items-center gap-1.5 rounded-md border border-[var(--koma-border)] bg-[var(--koma-bg)] px-2.5 py-1 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={coverSpreadOffset}
+                      onChange={(e) => {
+                        pushHistoryBeforeMutation();
+                        setCoverSpreadOffset(e.target.checked);
+                      }}
+                      className="h-3.5 w-3.5 accent-[var(--koma-accent)]"
+                    />
+                    <span>
+                      {tr(
+                        "Смещение обложки (2–3, 4–5)",
+                        "Offset cover (2–3, 4–5)",
+                      )}
+                    </span>
+                  </label>
+
+                  <label className="inline-flex items-center gap-1.5 rounded-md border border-[var(--koma-border)] bg-[var(--koma-bg)] px-2.5 py-1 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={screentoneCrisp}
+                      onChange={(e) => {
+                        pushHistoryBeforeMutation();
+                        setScreentoneCrisp(e.target.checked);
+                      }}
+                      className="h-3.5 w-3.5 accent-[var(--koma-accent)]"
+                    />
+                    <span>
+                      {tr("Скринтоны 92%", "Crisp screentones")}
+                    </span>
+                  </label>
+                </>
+              )}
+
+              <label
+                className="inline-flex items-center gap-1.5 rounded-md border border-[var(--koma-border)] bg-[var(--koma-bg)] px-2.5 py-1 cursor-pointer"
+                title={tr(
+                  "Автоматически срезать белые поля при загрузке новых файлов (Rust-бэкенд)",
+                  "Auto-trim white borders on upload (Rust backend)",
+                )}
+              >
                 <input
                   type="checkbox"
-                  checked={coverSpreadOffset}
-                  onChange={(e) => {
-                    pushHistoryBeforeMutation();
-                    setCoverSpreadOffset(e.target.checked);
-                  }}
+                  checked={mangaAutoTrim}
+                  onChange={(e) => setMangaAutoTrim(e.target.checked)}
                   className="h-3.5 w-3.5 accent-[var(--koma-accent)]"
                 />
-                <span>
-                  {tr(
-                    "Смещение обложки (развороты 2–3, 4–5)",
-                    "Offset cover (pair pages 2–3, 4–5)",
-                  )}
-                </span>
+                <span>{tr("Обрезать поля", "Auto-trim margins")}</span>
               </label>
 
-              <label className="inline-flex items-center gap-1.5 rounded-md border border-[var(--koma-border)] bg-[var(--koma-bg)] px-2.5 py-1 cursor-pointer">
+              <label
+                className="inline-flex items-center gap-1.5 rounded-md border border-[var(--koma-border)] bg-[var(--koma-bg)] px-2.5 py-1 cursor-pointer"
+                title={tr(
+                  "Выбеливание серой бумаги и усиление чёрного лайна при загрузке (Levels)",
+                  "Whiten gray paper & deepen ink blacks on upload (Levels)",
+                )}
+              >
                 <input
                   type="checkbox"
-                  checked={screentoneCrisp}
-                  onChange={(e) => {
-                    pushHistoryBeforeMutation();
-                    setScreentoneCrisp(e.target.checked);
-                  }}
+                  checked={mangaAutoLevels}
+                  onChange={(e) => setMangaAutoLevels(e.target.checked)}
                   className="h-3.5 w-3.5 accent-[var(--koma-accent)]"
                 />
-                <span>
-                  {tr(
-                    "Чёткие скринтоны без мыла (WebP 92%)",
-                    "Crisp screentones (WebP 92%)",
-                  )}
-                </span>
+                <span>{tr("Автоконтраст ч/б", "B&W Auto-Levels")}</span>
               </label>
             </div>
           )}
@@ -3935,16 +4356,16 @@ function StudioWorkspace() {
                   {quickBatchProgress
                     ? `WebP: ${quickBatchProgress.done}/${quickBatchProgress.total}...`
                     : isComic
-                      ? tr("+ Выбрать кадры выпуска", "+ Select comic panels")
+                      ? tr("+ Кадры / .ZIP / .CBZ", "+ Panels / .ZIP / .CBZ")
                       : tr(
-                          "+ Выбрать все страницы главы",
-                          "+ Select chapter pages",
+                          "+ Страницы / .ZIP / .CBZ",
+                          "+ Pages / .ZIP / .CBZ",
                         )}
                 </span>
                 <input
                   type="file"
                   multiple
-                  accept="image/png,image/jpeg,image/webp,.zip,application/zip"
+                  accept="image/png,image/jpeg,image/webp,.zip,.cbz,application/zip,application/vnd.comicbook+zip"
                   onChange={(e) => {
                     if (e.target.files?.length) {
                       void handleQuickDropOrPickFiles(e.target.files);
@@ -3954,6 +4375,42 @@ function StudioWorkspace() {
                   className="hidden"
                 />
               </label>
+
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={cbzExporting || orderedLinearNodes.length === 0}
+                onClick={async () => {
+                  setCbzExporting(true);
+                  try {
+                    const blob = await exportChapterCbzBlob(orderedLinearNodes);
+                    const safeName = (chapter?.title || "Chapter")
+                      .replace(/[\\/:*?"<>|]+/g, "")
+                      .replace(/\s+/g, "_");
+                    downloadBlob(`${safeName}.cbz`, blob);
+                    showMessage(
+                      "ok",
+                      tr("Архив главы .CBZ собран и скачан!", "Chapter .CBZ exported!"),
+                    );
+                  } catch (err) {
+                    showMessage(
+                      "err",
+                      err instanceof Error
+                        ? err.message
+                        : tr("Не удалось собрать CBZ.", "CBZ export failed."),
+                    );
+                  } finally {
+                    setCbzExporting(false);
+                  }
+                }}
+                title={tr(
+                  "Скачать все страницы этой главы одним файлом .cbz",
+                  "Download all chapter pages as a single .cbz archive",
+                )}
+              >
+                <Download className="h-3.5 w-3.5 text-[var(--koma-accent)]" />
+                <span>{cbzExporting ? "CBZ..." : tr("Скачать CBZ", "Export CBZ")}</span>
+              </Button>
 
               <Button
                 size="sm"
@@ -4722,15 +5179,22 @@ function StudioWorkspace() {
                     </label>
                   ) : null}
 
-                  {spacerH > 0 && (
+                  {spacerH > 0 ? (
                     <div
                       style={{
                         height: `${spacerH}px`,
-                        background: sliceNode.spacerBgEnd
-                          ? `linear-gradient(180deg, ${
-                              sliceNode.stripBgColor || "#070a0f"
-                            } 0%, ${sliceNode.spacerBgEnd} 100%)`
-                          : sliceNode.stripBgColor || "#070a0f",
+                        background:
+                          sliceNode.spacerBgEnd ||
+                          (sliceNode.stripBgGradientToNext &&
+                            orderedLinearNodes[idx + 1]?.stripBgColor)
+                            ? `linear-gradient(180deg, ${
+                                sliceNode.stripBgColor || "#070a0f"
+                              } 0%, ${
+                                sliceNode.spacerBgEnd ||
+                                orderedLinearNodes[idx + 1]?.stripBgColor ||
+                                "#070a0f"
+                              } 100%)`
+                            : sliceNode.stripBgColor || "#070a0f",
                       }}
                       className="flex w-full items-center justify-center border-y border-dashed border-white/10 text-[11px] font-mono-tech text-white/45"
                     >
@@ -4739,7 +5203,22 @@ function StudioWorkspace() {
                         `Air Spacer · ${spacerH}px`,
                       )}
                     </div>
-                  )}
+                  ) : sliceNode.stripBgGradientToNext &&
+                    orderedLinearNodes[idx + 1] ? (
+                    <div
+                      style={{
+                        height: "72px",
+                        background: `linear-gradient(180deg, ${
+                          sliceNode.stripBgColor || "#070a0f"
+                        } 0%, ${
+                          orderedLinearNodes[idx + 1]?.stripBgColor || "#070a0f"
+                        } 100%)`,
+                      }}
+                      className="flex w-full items-center justify-center text-[10px] font-mono-tech text-white/40"
+                    >
+                      {tr("Плавный градиент → след. полоса", "Smooth gradient → next strip")}
+                    </div>
+                  ) : null}
 
                   {/* Team Collaborative Review Pins */}
                   {pins.map((pin, pIdx) => (
@@ -6465,6 +6944,21 @@ function StudioWorkspace() {
               >
                 <FolderOpen className="h-3.5 w-3.5" />
               </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-8 px-2.5 text-xs hidden sm:inline-flex"
+                onClick={openShareToFeed}
+                title={tr(
+                  "Отправить текущий отрывок или кадр в «Ленту сцен и отрывков»",
+                  "Share current excerpt or frame to the discovery Feed",
+                )}
+              >
+                <Send className="h-3.5 w-3.5 text-[var(--koma-accent)]" />
+                <span className="hidden xl:inline">
+                  {tr("В ленту", "To Feed")}
+                </span>
+              </Button>
               {!isLinearFormat && !isLightNovel && (
                 <Button
                   size="sm"
@@ -6667,6 +7161,53 @@ function StudioWorkspace() {
           </Button>
         </div>
       </header>
+
+      {pendingBatchReplace && canManage && (
+        <div className="z-25 flex flex-wrap items-center justify-between gap-2 border-b border-sky-500/40 bg-sky-500/15 px-3 py-2 text-xs text-sky-100">
+          <span>
+            {tr(
+              `Загружено файлов: ${pendingBatchReplace.files.length} (совпадают по номерам с существующими страницами: ${pendingBatchReplace.matchedCount}). Обновить картинки на месте без потери рамок Guided View и ачивок?`,
+              `${pendingBatchReplace.files.length} file(s) dropped (${pendingBatchReplace.matchedCount} match existing page numbers). Replace images in-place keeping Guided View & awards?`,
+            )}
+          </span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Button
+              size="sm"
+              variant="plate"
+              className="h-7 px-2.5 text-[11px]"
+              onClick={() =>
+                void handleQuickDropOrPickFiles(
+                  pendingBatchReplace.files,
+                  "replaceMatched",
+                )
+              }
+            >
+              {tr("Обновить совпадающие", "Replace Matched")}
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-7 px-2.5 text-[11px]"
+              onClick={() =>
+                void handleQuickDropOrPickFiles(
+                  pendingBatchReplace.files,
+                  "append",
+                )
+              }
+            >
+              {tr("Добавить в конец", "Append to End")}
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              className="h-7 px-2 text-[11px]"
+              onClick={() => setPendingBatchReplace(null)}
+            >
+              {tr("Отмена", "Cancel")}
+            </Button>
+          </div>
+        </div>
+      )}
 
       {offlineRecoveryDraft && canManage && (
         <div className="z-25 flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/40 bg-amber-500/15 px-3 py-1.5 text-xs text-amber-100">
@@ -6922,6 +7463,16 @@ function StudioWorkspace() {
                   tr("PNG-спрайт загружен.", "PNG sprite uploaded."),
                 )
               }
+              onSplitSpreadPage={
+                isManga || isComic
+                  ? () => handleSplitSpreadPage(selectedNode.id)
+                  : undefined
+              }
+              onMergeWithNextPage={
+                isManga || isComic
+                  ? () => handleMergeWithNextPage(selectedNode.id)
+                  : undefined
+              }
               onMoveLinearOrder={
                 isLinearFormat
                   ? (delta) => moveLinearNodeOrder(selectedNode.id, delta)
@@ -7118,6 +7669,29 @@ function StudioWorkspace() {
           );
         }}
       />
+
+      {detail && chapter && (
+        <ShareToFeedModal
+          open={shareFeedOpen}
+          onOpenChange={setShareFeedOpen}
+          projectSlug={detail.project.slug}
+          projectTitle={detail.project.title}
+          isPublished={detail.project.isPublished}
+          primaryFormat={renderMode}
+          ageRating={detail.project.ageRating}
+          chapterSlug={chapter.slug}
+          chapterTitle={chapter.title}
+          nodeId={selectedNode?.id ?? nodes[0]?.id ?? ""}
+          defaultExcerpt={shareFeedSeed.excerpt}
+          defaultImageUrl={shareFeedSeed.imageUrl}
+          onPublished={() =>
+            showMessage(
+              "ok",
+              tr("Отрывок опубликован в ленте!", "Excerpt shared to the Feed!"),
+            )
+          }
+        />
+      )}
 
       {detail && chapter && isLightNovel ? (
         <RanobeToolsModal

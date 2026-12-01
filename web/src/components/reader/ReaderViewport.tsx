@@ -1101,6 +1101,12 @@ export function ReaderViewport({
                 const spacerH = pageNode.spacerHeightPx ?? 0;
                 const animUrl = pageNode.animatedLoopUrl;
                 const isShaking = shakenStripId === pageNode.id;
+                const nextStripNode = linearRun[runIdx + 1];
+                const nextBgColor =
+                  pageNode.spacerBgEnd ||
+                  (pageNode.stripBgGradientToNext
+                    ? nextStripNode?.stripBgColor || "#0c0f15"
+                    : undefined);
 
                 if (!imgLayer && spacerH <= 0 && !animUrl) return null;
 
@@ -1117,6 +1123,12 @@ export function ReaderViewport({
                     transition={{ duration: 0.44 }}
                     style={{
                       backgroundColor: pageNode.stripBgColor || undefined,
+                      backgroundImage:
+                        pageNode.stripBgGradientToNext &&
+                        nextBgColor &&
+                        spacerH === 0
+                          ? `linear-gradient(180deg, ${pageNode.stripBgColor || "#0c0f15"} 0%, ${nextBgColor} 100%)`
+                          : undefined,
                       marginBottom:
                         !isPagedSource && runIdx < linearRun.length - 1
                           ? "-0.5px"
@@ -1129,10 +1141,10 @@ export function ReaderViewport({
                         aria-hidden="true"
                         style={{
                           height: `${spacerH}px`,
-                          background: pageNode.spacerBgEnd
+                          background: nextBgColor
                             ? `linear-gradient(180deg, ${
                                 pageNode.stripBgColor || "#0c0f15"
-                              } 0%, ${pageNode.spacerBgEnd} 100%)`
+                              } 0%, ${nextBgColor} 100%)`
                             : pageNode.stripBgColor || "transparent",
                         }}
                         className="w-full block"
@@ -1156,11 +1168,22 @@ export function ReaderViewport({
                         aria-hidden="true"
                         style={{
                           height: `${spacerH}px`,
-                          background: pageNode.spacerBgEnd
+                          background: nextBgColor
                             ? `linear-gradient(180deg, ${
                                 pageNode.stripBgColor || "#0c0f15"
-                              } 0%, ${pageNode.spacerBgEnd} 100%)`
+                              } 0%, ${nextBgColor} 100%)`
                             : pageNode.stripBgColor || "transparent",
+                        }}
+                        className="w-full block"
+                      />
+                    ) : pageNode.stripBgGradientToNext && nextBgColor ? (
+                      <div
+                        aria-hidden="true"
+                        style={{
+                          height: "96px",
+                          background: `linear-gradient(180deg, ${
+                            pageNode.stripBgColor || "#0c0f15"
+                          } 0%, ${nextBgColor} 100%)`,
                         }}
                         className="w-full block"
                       />
@@ -1857,6 +1880,33 @@ export function ReaderViewport({
             )}
           </motion.div>
         </AnimatePresence>
+
+        {/* Interactive Branching Choices on Any Manga / Comic Page */}
+        {snapshot.availableChoices.length > 0 && (
+          <div className="w-full rounded-xl border border-[var(--koma-accent)]/45 bg-[var(--koma-surface)] p-4 space-y-2.5 shadow-lg">
+            <div className="flex items-center gap-1.5 font-mono-tech text-[11px] font-bold uppercase tracking-wider text-[var(--koma-accent)]">
+              <GitBranch className="h-3.5 w-3.5" />
+              <span>
+                {isEn
+                  ? "Interactive Page Choice — Pick Your Path"
+                  : "Интерактивная развилка — выберите действие"}
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {snapshot.availableChoices.map((ch) => (
+                <button
+                  key={ch.edgeId}
+                  type="button"
+                  onClick={() => onChoose(ch.edgeId)}
+                  className="flex items-center justify-between gap-2 rounded-lg border border-[var(--koma-border-strong)] bg-[var(--koma-bg)] px-3.5 py-2.5 text-left text-xs font-bold text-[var(--koma-text)] hover:border-[var(--koma-accent)] hover:bg-[var(--koma-accent)]/12 transition-colors cursor-pointer"
+                >
+                  <span>{ch.label}</span>
+                  <ArrowRight className="h-3.5 w-3.5 shrink-0 text-[var(--koma-accent)]" />
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Spatial Bottom Navigation Bar */}
         <div className="flex w-full flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--koma-border)] bg-[var(--koma-surface)] p-3">

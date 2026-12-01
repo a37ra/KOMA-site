@@ -100,6 +100,7 @@ export function RanobeToolsModal({
   const [importedDrafts, setImportedDrafts] = useState<ImportedChapterDraft[]>(
     [],
   );
+  const [importDragActive, setImportDragActive] = useState(false);
 
   // Glossary quick add state
   const [newTerm, setNewTerm] = useState("");
@@ -629,20 +630,44 @@ export function RanobeToolsModal({
               ================================================================ */}
           {tab === "import" && (
             <div className="space-y-4">
-              <label className="flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-[var(--koma-border-strong)] bg-[var(--koma-bg)] p-6 text-center hover:border-[var(--koma-accent)] transition-colors cursor-pointer">
+              <label
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setImportDragActive(true);
+                }}
+                onDragLeave={(e) => {
+                  e.preventDefault();
+                  setImportDragActive(false);
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setImportDragActive(false);
+                  const f = e.dataTransfer?.files?.[0];
+                  if (f) void handlePickImportFile(f);
+                }}
+                className={`flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed p-6 text-center transition-colors cursor-pointer ${
+                  importDragActive
+                    ? "border-[var(--koma-accent)] bg-[var(--koma-accent)]/12 scale-[1.01]"
+                    : "border-[var(--koma-border-strong)] bg-[var(--koma-bg)] hover:border-[var(--koma-accent)]"
+                }`}
+              >
                 <FileUp className="h-7 w-7 text-[var(--koma-accent)]" />
                 <div className="font-bold text-sm">
                   {busyAction === "parse"
                     ? tr("Читаем рукопись...", "Parsing manuscript...")
-                    : tr(
-                        "Выберите файл рукописи (.docx, .fb2, .epub, .md, .txt)",
-                        "Choose manuscript file (.docx, .fb2, .epub, .md, .txt)",
-                      )}
+                    : importDragActive
+                      ? tr("Отпустите файл, чтобы загрузить!", "Drop file here to import!")
+                      : tr(
+                          "Перетащите сюда или выберите файл рукописи (.docx, .fb2, .epub, .md, .txt)",
+                          "Drag & drop or choose manuscript file (.docx, .fb2, .epub, .md, .txt)",
+                        )}
                 </div>
                 <p className="max-w-md text-[11px] text-[var(--koma-text-muted)]">
                   {tr(
-                    "Сохраняет курсив (*мысли*), жирный текст, встроенные картинки из Word и автоматически распознаёт заголовки «Том X» / «Глава N» / Heading 1 для нарезки книги на главы.",
-                    "Preserves italics, bold text, embedded Word images, and automatically splits chapters by Heading 1 / Chapter N / Volume X.",
+                    "Просто перетащите файл мышкой из проводника. Сохраняет курсив (*мысли*), жирный текст, встроенные картинки из Word и автоматически распознаёт заголовки «Том X» / «Глава N» / Heading 1 для нарезки книги на главы.",
+                    "Drag & drop directly from Explorer/Finder. Preserves italics, bold text, embedded Word images, and auto-splits chapters by Heading 1 / Chapter N / Volume X.",
                   )}
                 </p>
                 <input

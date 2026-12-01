@@ -133,6 +133,8 @@ interface SceneInspectorProps {
   onUploadAudioDirect?: (file: File, channel: AudioChannel) => void;
   onUploadAchievementIcon?: (file: File) => Promise<string | undefined>;
   onUploadSpriteImage?: (file: File) => Promise<string | undefined>;
+  onSplitSpreadPage?: () => Promise<void>;
+  onMergeWithNextPage?: () => Promise<void>;
   onMoveLinearOrder?: (delta: -1 | 1) => void;
   onSelectAdjacentNode?: (delta: -1 | 1) => void;
   onAddConnectedScene: (kind: NodeKind) => void;
@@ -174,6 +176,8 @@ export function SceneInspector({
   onUploadAudioDirect,
   onUploadAchievementIcon,
   onUploadSpriteImage,
+  onSplitSpreadPage,
+  onMergeWithNextPage,
   onMoveLinearOrder,
   onSelectAdjacentNode,
   onAddConnectedScene,
@@ -187,6 +191,7 @@ export function SceneInspector({
   const [inspectorTab, setInspectorTab] = useState<InspectorTabId>("scene");
   const [uploadingAchIcon, setUploadingAchIcon] = useState(false);
   const [uploadingSprite, setUploadingSprite] = useState(false);
+  const [spreadBusy, setSpreadBusy] = useState(false);
   const [showComicStage, setShowComicStage] = useState(false);
   const [pendingFocusDlgId, setPendingFocusDlgId] = useState<string | null>(
     null,
@@ -1866,30 +1871,255 @@ export function SceneInspector({
               </div>
             )}
 
-            {isManga && (
-              <label className="flex items-center justify-between gap-2 rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)] px-3 py-2 cursor-pointer">
-                <div className="flex items-center gap-2">
-                  <BookOpen className="h-3.5 w-3.5 text-[var(--koma-accent)] shrink-0" />
-                  <div>
-                    <div className="font-semibold text-[11px]">
-                      {tr("Двойной разворот (Spread)", "Double-page spread")}
+            {(isManga || isComic) && (
+              <div className="space-y-2">
+                {isManga && (
+                  <label className="flex items-center justify-between gap-2 rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)] px-3 py-2 cursor-pointer">
+                    <div className="flex items-center gap-2">
+                      <BookOpen className="h-3.5 w-3.5 text-[var(--koma-accent)] shrink-0" />
+                      <div>
+                        <div className="font-semibold text-[11px]">
+                          {tr("Двойной разворот (Spread)", "Double-page spread")}
+                        </div>
+                        <div className="text-[10px] text-[var(--koma-text-muted)]">
+                          {tr(
+                            "Широкая двухстраничная иллюстрация на весь экран",
+                            "Wide two-page illustration across the viewport",
+                          )}
+                        </div>
+                      </div>
                     </div>
-                    <div className="text-[10px] text-[var(--koma-text-muted)]">
-                      {tr(
-                        "Широкая двухстраничная иллюстрация на весь экран",
-                        "Wide two-page illustration across the viewport",
+                    <input
+                      type="checkbox"
+                      disabled={!artLayer}
+                      checked={isDoubleSpread}
+                      onChange={(e) => toggleDoubleSpread(e.target.checked)}
+                      className="h-4 w-4 accent-[var(--koma-accent)]"
+                    />
+                  </label>
+                )}
+
+                {/* Split wide spread in half & Merge with next page */}
+                {artLayer && (onSplitSpreadPage || onMergeWithNextPage) && (
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {onSplitSpreadPage && (
+                      <button
+                        type="button"
+                        disabled={spreadBusy}
+                        onClick={async () => {
+                          setSpreadBusy(true);
+                          try {
+                            await onSplitSpreadPage();
+                          } finally {
+                            setSpreadBusy(false);
+                          }
+                        }}
+                        className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-[var(--koma-border-strong)] bg-[var(--koma-bg)] px-2 text-[10px] font-semibold hover:border-[var(--koma-accent)] disabled:opacity-50 cursor-pointer"
+                        title={tr(
+                          "Разрезать широкий разворот пополам на 2 отдельные страницы в порядке чтения",
+                          "Split wide spread into 2 half-pages in reading order",
+                        )}
+                      >
+                        <Scissors className="h-3 w-3 text-[var(--koma-accent)]" />
+                        <span>{tr("Разрезать пополам", "Split in Half")}</span>
+                      </button>
+                    )}
+                    {onMergeWithNextPage && pageIndex < totalPages - 1 && (
+                      <button
+                        type="button"
+                        disabled={spreadBusy}
+                        onClick={async () => {
+                          setSpreadBusy(true);
+                          try {
+                            await onMergeWithNextPage();
+                          } finally {
+                            setSpreadBusy(false);
+                          }
+                        }}
+                        className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)] px-2 text-[10px] font-semibold hover:border-[var(--koma-accent)] disabled:opacity-50 cursor-pointer"
+                        title={tr(
+                          "Склеить текущую и следующую страницу в один широкий разворот",
+                          "Merge current and next page into one double-page spread",
+                        )}
+                      >
+                        <CopyPlus className="h-3 w-3 text-[var(--koma-accent)]" />
+                        <span>{tr("Склеить со след.", "Merge w/ Next")}</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {/* Optional Chapter Background Music (BGM) for Atmospheric Manga / Comic Chapters */}
+                {onUploadAudioDirect && (
+                  <div className="rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)] p-2.5 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold">
+                        <Music className="h-3.5 w-3.5 text-[var(--koma-accent)]" />
+                        {tr("Фоновая музыка главы (BGM)", "Chapter BGM (optional)")}
+                      </span>
+                      {audioLayers.find((l) => l.content.channel === "bgm") && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onChange({
+                              ...node,
+                              layers: node.layers.filter(
+                                (l) =>
+                                  l.content.type !== "audio" ||
+                                  l.content.channel !== "bgm",
+                              ),
+                            })
+                          }
+                          className="text-[10px] text-rose-400 hover:underline cursor-pointer"
+                        >
+                          {tr("Убрать", "Remove")}
+                        </button>
                       )}
                     </div>
+                    {(() => {
+                      const bgm = audioLayers.find(
+                        (l) => l.content.channel === "bgm",
+                      );
+                      if (bgm) {
+                        return (
+                          <div className="flex items-center justify-between gap-1.5 rounded border border-[var(--koma-border)] bg-[var(--koma-surface)] px-2.5 py-1.5 text-[10px]">
+                            <span className="truncate font-mono-tech">
+                              {bgm.content.url.split("/").pop()}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                readerAudio.toggleStudioPreview(
+                                  bgm.content.url,
+                                  bgm.content.volume ?? 0.65,
+                                  true,
+                                )
+                              }
+                              className="shrink-0 font-semibold text-[var(--koma-accent)] hover:underline cursor-pointer"
+                            >
+                              {previewPlayingUrl === bgm.content.url
+                                ? tr("Стоп", "Stop")
+                                : tr("Слушать", "Play")}
+                            </button>
+                          </div>
+                        );
+                      }
+                      return (
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <button
+                            type="button"
+                            onClick={onOpenMediaLibrary}
+                            className="inline-flex h-7 items-center justify-center gap-1 rounded border border-[var(--koma-border-strong)] bg-[var(--koma-surface)] px-2 text-[10px] font-semibold hover:border-[var(--koma-accent)] cursor-pointer"
+                          >
+                            <FolderOpen className="h-3 w-3 text-[var(--koma-accent)]" />
+                            <span>{tr("Медиатека", "Library")}</span>
+                          </button>
+                          <label className="inline-flex h-7 cursor-pointer items-center justify-center gap-1 rounded border border-dashed border-[var(--koma-border)] bg-[var(--koma-surface)] px-2 text-[10px] font-semibold text-[var(--koma-text-muted)] hover:border-[var(--koma-accent)] hover:text-[var(--koma-text)]">
+                            <Upload className="h-3 w-3" />
+                            <span>MP3/OGG</span>
+                            <input
+                              type="file"
+                              accept="audio/mpeg,audio/ogg,audio/wav,audio/mp4"
+                              className="hidden"
+                              onChange={(e) => {
+                                const f = e.target.files?.[0];
+                                e.target.value = "";
+                                if (f) onUploadAudioDirect(f, "bgm");
+                              }}
+                            />
+                          </label>
+                        </div>
+                      );
+                    })()}
                   </div>
+                )}
+
+                {/* Interactive Branching Choice on Page (Turns Any Manga Page Interactive!) */}
+                <div className="rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)] p-2.5 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold">
+                      <Sparkles className="h-3.5 w-3.5 text-[var(--koma-accent)]" />
+                      {tr("Интерактивная развилка", "Page Choice Branch")}
+                    </span>
+                    {otherNodes.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => onAddEdge(otherNodes[0].id, true)}
+                        className="text-[10px] font-semibold text-[var(--koma-accent)] hover:underline cursor-pointer"
+                      >
+                        {tr("+ Добавить выбор", "+ Add Choice")}
+                      </button>
+                    )}
+                  </div>
+                  {(() => {
+                    const choiceEdges = outgoingEdges.filter(
+                      (e) => e.trigger.type === "choice",
+                    );
+                    if (choiceEdges.length === 0) {
+                      return (
+                        <p className="text-[10px] text-[var(--koma-text-muted)]">
+                          {tr(
+                            "Добавьте кнопки выбора читателя в конце страницы (например, переход на ветку 6А или 6Б).",
+                            "Add reader decision buttons at the end of this page (e.g., branch to 6A or 6B).",
+                          )}
+                        </p>
+                      );
+                    }
+                    return (
+                      <div className="space-y-1.5">
+                        {choiceEdges.map((ce) => (
+                          <div
+                            key={ce.id}
+                            className="rounded border border-[var(--koma-border)] bg-[var(--koma-surface)] p-2 space-y-1.5"
+                          >
+                            <div className="flex items-center gap-1">
+                              <input
+                                type="text"
+                                value={
+                                  ce.trigger.type === "choice"
+                                    ? ce.trigger.label
+                                    : ""
+                                }
+                                onChange={(e) =>
+                                  onUpdateEdge({
+                                    ...ce,
+                                    trigger: {
+                                      type: "choice",
+                                      label: e.target.value,
+                                    },
+                                  })
+                                }
+                                placeholder={tr("Текст выбора...", "Choice label...")}
+                                className="h-7 min-w-0 flex-1 rounded border border-[var(--koma-border)] bg-[var(--koma-bg)] px-2 text-[11px] font-semibold"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => onDeleteEdge(ce.id)}
+                                className="p-1 text-[var(--koma-text-muted)] hover:text-rose-400 cursor-pointer"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                              </button>
+                            </div>
+                            <select
+                              value={ce.to}
+                              onChange={(e) =>
+                                onUpdateEdge({ ...ce, to: e.target.value })
+                              }
+                              className="h-7 w-full rounded border border-[var(--koma-border)] bg-[var(--koma-bg)] px-2 text-[10px]"
+                            >
+                              {otherNodes.map((target) => (
+                                <option key={target.id} value={target.id}>
+                                  → {target.title}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        ))}
+                      </div>
+                    );
+                  })()}
                 </div>
-                <input
-                  type="checkbox"
-                  disabled={!artLayer}
-                  checked={isDoubleSpread}
-                  onChange={(e) => toggleDoubleSpread(e.target.checked)}
-                  className="h-4 w-4 accent-[var(--koma-accent)]"
-                />
-              </label>
+              </div>
             )}
 
             {isManhwa && (
@@ -2040,6 +2270,27 @@ export function SceneInspector({
                       </button>
                     ))}
                   </div>
+
+                  {/* Smooth CSS Gradient Transition to Next Strip's Background Color */}
+                  <label className="flex items-center justify-between gap-2 border-t border-[var(--koma-border)]/70 pt-2 text-[11px] cursor-pointer">
+                    <span className="font-medium text-[var(--koma-text)]">
+                      {tr(
+                        "Плавный градиент к следующей полосе",
+                        "Smooth gradient into next strip",
+                      )}
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(node.stripBgGradientToNext)}
+                      onChange={(e) =>
+                        onChange({
+                          ...node,
+                          stripBgGradientToNext: e.target.checked || undefined,
+                        })
+                      }
+                      className="h-3.5 w-3.5 accent-[var(--koma-accent)]"
+                    />
+                  </label>
                 </div>
 
                 {/* 2. Air / Spacer Block (Pacing Pause Without Uploading Blank PNGs!) */}
