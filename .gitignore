@@ -1,0 +1,41 @@
+# Rust & Cargo
+target/
+Cargo.lock
+*.exe
+*.pdb
+
+# Local runtime data & SQLite
+data/
+*.db
+*.db-shm
+*.db-wal
+
+# Environment secrets
+.env
+.env.*
+!.env.example
+
+# Node / Frontend / WASM generated artifacts
+node_modules/
+web/dist/
+web/src/wasm/
+crates/*/pkg/
+.vite/
+coverage/
+playwright-report/
+test-results/
+
+# OS, Editors & Logs
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.log
+*.tmp
+*.swp
+
+# Local study notes & exported docs
+docs/KOMA_ARCHITECTURE_GUIDE.md
+docs/KOMA_ARCHITECTURE_GUIDE.pdf
+docs/KOMA_PROJECT_SUMMARY.docx
+docs/forfuture.md

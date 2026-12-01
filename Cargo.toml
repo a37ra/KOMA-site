@@ -1,0 +1,43 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/koma-core",
+    "crates/koma-media",
+    "crates/koma-server",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+authors = ["KOMA Project"]
+
+[workspace.dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0"
+
+[profile.dev.package.fast_image_resize]
+opt-level = 3
+
+[profile.dev.package.image]
+opt-level = 3
+
+[profile.dev.package.ravif]
+opt-level = 3
+
+[profile.dev.package.rav1e]
+opt-level = 3
+
+[profile.dev.package.webp]
+opt-level = 3
+
+[profile.dev.package.thumbhash]
+opt-level = 3
+
+[profile.dev.package.koma-media]
+opt-level = 3
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

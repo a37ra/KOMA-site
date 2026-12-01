@@ -1,0 +1,4770 @@
+import "@xyflow/react/dist/style.css";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Link, useParams, useSearchParams } from "react-router-dom";
+import {
+  Background,
+  Controls,
+  MarkerType,
+  MiniMap,
+  ReactFlow,
+  ReactFlowProvider,
+  useNodesState,
+  useReactFlow,
+  type Connection,
+  type Edge,
+} from "@xyflow/react";
+import {
+  AlertCircle,
+  AlertTriangle,
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
+  Award,
+  Blocks,
+  BookOpen,
+  CheckCircle2,
+  CopyPlus,
+  FolderOpen,
+  GitBranch,
+  GripVertical,
+  ImagePlus,
+  Layers,
+  LayoutGrid,
+  Lock,
+  Map as MapIcon,
+  Maximize2,
+  Monitor,
+  MonitorPlay,
+  Palette,
+  PanelLeft,
+  PanelRight,
+  Play,
+  Plus,
+  Puzzle,
+  Redo2,
+  Rocket,
+  Save,
+  Search,
+  Sliders,
+  Smartphone,
+  Trash2,
+  Undo2,
+} from "lucide-react";
+import {
+  ApiRequestError,
+  createChapter,
+  fetchChapter,
+  fetchProject,
+  publishChapter,
+  saveChapterGraph,
+  updateProject,
+  uploadAudioAsset,
+  uploadFontAsset,
+  uploadMediaInstant,
+} from "@/lib/api";
+import { MAX_SPRITES_PER_SCENE } from "@/lib/stageRenderer";
+import {
+  renderModeLabelLocalized,
+  useStudioLocale,
+} from "@/lib/studioI18n";
+import { validateStoryGraphWasm } from "@/lib/wasmCore";
+import { useAuthStore } from "@/store/authStore";
+import {
+  RENDER_MODE_FULL_LABELS,
+  type AudioChannel,
+  type BubblePreset,
+  type BubbleStyle,
+  type ChapterRecord,
+  type CharacterDef,
+  type DialogueBoxTheme,
+  type Layer,
+  type MediaManifest,
+  type NodeKind,
+  type ProjectDetailResponse,
+  type RenderMode,
+  type SceneNode,
+  type SceneSprite,
+  type Severity,
+  type SpriteSlot,
+  type StateValue,
+  type StoryEdge,
+  type StoryGraph,
+  type ValidationReport,
+  type VariableDef,
+} from "@/types/koma";
+import {
+  KomaSceneNode,
+  type KomaFlowNode,
+} from "@/components/studio/KomaSceneNode";
+import {
+  EdgeEditorCard,
+  SceneInspector,
+} from "@/components/studio/SceneInspector";
+import { SceneCanvasWorkspace } from "@/components/studio/SceneCanvasWorkspace";
+import {
+  BatchDialogueImportModal,
+  CharacterRosterSidebarSection,
+  DialogueStyleStudioModal,
+} from "@/components/studio/DialogueThemeAndScriptModals";
+import {
+  BulkUploadModal,
+  MediaLibraryModal,
+} from "@/components/studio/StudioMediaAndBulkModal";
+import { StudioPlaytestModal } from "@/components/studio/StudioPlaytestModal";
+import { CoverThumbnail, pickBestUrl } from "@/components/TiledArtwork";
+import { VirtualizedTileStrip } from "@/components/reader/VirtualizedTileStrip";
+import { AuthModal } from "@/components/AuthModal";
+import { ThemeSwitcher } from "@/components/ThemeSwitcher";
+import { Button } from "@/components/ui/Button";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/Popover";
+
+const nodeTypes = {
+  komaScene: KomaSceneNode,
+};
+
+type MobileStudioPane = "workspace" | "inspector" | "chapter";
+type NonlinearWorkspaceMode = "graph" | "stage" | "grid";
+
+function computeNextUniqueSceneNumber(flowNodes: KomaFlowNode[]): number {
+  let maxNum = 0;
+  for (const fn of flowNodes) {
+    const m = fn.data.sceneNode.title.match(/(\d+)/);
+    if (m) {
+      const parsed = Number.parseInt(m[1], 10);
+      if (!Number.isNaN(parsed) && parsed > maxNum) {
+        maxNum = parsed;
+      }
+    }
+  }
+  return Math.max(maxNum + 1, flowNodes.length + 1);
+}
+
+const HUMAN_DIAGNOSTICS_RU: Record<string, string> = {
+  DEAD_END_NODE:
+    "Сцена обрывается в тупике: соедините её со следующей сценой или сделайте Финалом.",
+  INFINITE_LOOP_TRAP:
+    "Замкнутый цикл без выхода: читатель не сможет добраться до финала.",
+  NO_REACHABLE_ENDING: "В главе нет ни одного достижимого Финала.",
+  UNREACHABLE_NODE: "К этой сцене не ведёт ни один переход от старта.",
+  DANGLING_EDGE: "Переход указывает на удалённую сцену.",
+  MISSING_ENTRY_NODE: "Не выбрана стартовая сцена главы.",
+  UNDECLARED_VARIABLE: "В условии используется несуществующая переменная.",
+  VARIABLE_TYPE_MISMATCH: "Несовпадение типа переменной в условии или действии.",
+};
+
+const HUMAN_DIAGNOSTICS_EN: Record<string, string> = {
+  DEAD_END_NODE:
+    "Dead-end scene: connect it to a next scene or mark it as an Ending.",
+  INFINITE_LOOP_TRAP:
+    "Closed loop without exit: reader cannot reach an ending.",
+  NO_REACHABLE_ENDING: "Chapter has no reachable Ending node.",
+  UNREACHABLE_NODE: "No path leads to this scene from the Start node.",
+  DANGLING_EDGE: "Transition points to a deleted scene.",
+  MISSING_ENTRY_NODE: "Chapter entry scene is missing.",
+  UNDECLARED_VARIABLE: "Condition references an undeclared variable.",
+  VARIABLE_TYPE_MISMATCH: "Variable type mismatch in condition or action.",
+};
+
+function formatEdgeLabel(edge: StoryEdge, locale: "ru" | "en"): string {
+  const base =
+    edge.trigger.type === "choice"
+      ? edge.trigger.label || (locale === "en" ? "Choice" : "Выбор")
+      : edge.trigger.type === "puzzleSuccess"
+        ? locale === "en"
+          ? "🧩 Solved"
+          : "🧩 Разгадано"
+        : edge.trigger.type === "puzzleFailure"
+          ? locale === "en"
+            ? "✕ Failed"
+            : "✕ Провал загадки"
+          : edge.trigger.type === "autoCondition"
+            ? locale === "en"
+              ? "Auto"
+              : "Авто"
+            : locale === "en"
+              ? "Next"
+              : "Далее";
+  if (edge.condition?.type === "compare") {
+    return `${base} [${edge.condition.var}]`;
+  }
+  return base;
+}
+
+function toFlowEdges(
+  storyEdges: StoryEdge[],
+  selectedEdgeId: string | null,
+  locale: "ru" | "en",
+): Edge[] {
+  return storyEdges.map((e) => {
+    const isSelected = e.id === selectedEdgeId;
+    const isChoice = e.trigger.type === "choice";
+    const isPuzzleOk = e.trigger.type === "puzzleSuccess";
+    const isPuzzleFail = e.trigger.type === "puzzleFailure";
+    return {
+      id: e.id,
+      source: e.from,
+      target: e.to,
+      label: formatEdgeLabel(e, locale),
+      animated: e.trigger.type === "autoCondition",
+      selected: isSelected,
+      markerEnd: { type: MarkerType.ArrowClosed, width: 16, height: 16 },
+      style: {
+        stroke: isSelected
+          ? "var(--koma-accent)"
+          : isPuzzleOk
+            ? "#34d399"
+            : isPuzzleFail
+              ? "#fb7185"
+              : isChoice
+                ? "var(--koma-accent-soft)"
+                : "var(--koma-text-muted)",
+        strokeWidth: isSelected ? 3 : 2,
+      },
+      labelStyle: {
+        fill: "var(--koma-text)",
+        fontSize: 11,
+        fontWeight: 600,
+      },
+      labelBgStyle: {
+        fill: "var(--koma-surface)",
+        fillOpacity: 0.94,
+      },
+      labelBgPadding: [6, 3] as [number, number],
+    };
+  });
+}
+
+function graphToFlowNodes(g: StoryGraph): KomaFlowNode[] {
+  return g.nodes.map((sn) => {
+    const choicesCount = g.edges.filter(
+      (e) => e.from === sn.id && e.trigger.type === "choice",
+    ).length;
+    return {
+      id: sn.id,
+      type: "komaScene",
+      position: { x: sn.editorPos.x, y: sn.editorPos.y },
+      data: {
+        sceneNode: sn,
+        isEntry: sn.id === g.entryNodeId,
+        outgoingChoicesCount: choicesCount,
+      },
+    };
+  });
+}
+
+function computeOrderedNodes(
+  flowNodes: KomaFlowNode[],
+  edges: StoryEdge[],
+  entryNodeId: string,
+): SceneNode[] {
+  if (flowNodes.length === 0) return [];
+  const byId = new Map(flowNodes.map((n) => [n.id, n.data.sceneNode]));
+  const result: SceneNode[] = [];
+  const visited = new Set<string>();
+
+  let curr: string | undefined = byId.has(entryNodeId)
+    ? entryNodeId
+    : flowNodes[0].id;
+
+  while (curr && !visited.has(curr)) {
+    visited.add(curr);
+    const sn = byId.get(curr);
+    if (sn) result.push(sn);
+    const nextEdge = edges.find((e) => e.from === curr);
+    curr = nextEdge?.to;
+  }
+
+  for (const fn of flowNodes) {
+    if (!visited.has(fn.id)) {
+      visited.add(fn.id);
+      result.push(fn.data.sceneNode);
+    }
+  }
+
+  return result;
+}
+
+function StudioWorkspace() {
+  const { slug = "azure-dome" } = useParams();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedChapter = searchParams.get("chapter");
+  const { locale, tr } = useStudioLocale();
+
+  const { fitView, setCenter, screenToFlowPosition } = useReactFlow();
+  const user = useAuthStore((s) => s.user);
+  const initialized = useAuthStore((s) => s.initialized);
+  const refreshMe = useAuthStore((s) => s.refreshMe);
+  const setAuthModalOpen = useAuthStore((s) => s.setAuthModalOpen);
+
+  useEffect(() => {
+    if (!initialized) refreshMe();
+  }, [initialized, refreshMe]);
+
+  const [detail, setDetail] = useState<ProjectDetailResponse | null>(null);
+  const [chapter, setChapter] = useState<ChapterRecord | null>(null);
+
+  const [entryNodeId, setEntryNodeId] = useState<string>("scene-1");
+  const [renderMode, setRenderMode] = useState<RenderMode>("visualNovel");
+  const [comicSubmode, setComicSubmode] = useState<"paged" | "carousel">(
+    "paged",
+  );
+  const [coverSpreadOffset, setCoverSpreadOffset] = useState<boolean>(false);
+  const [screentoneCrisp, setScreentoneCrisp] = useState<boolean>(false);
+  const [variables, setVariables] = useState<Record<string, VariableDef>>({});
+  const [localesMap, setLocalesMap] =
+    useState<StoryGraph["locales"]>(undefined);
+  const [storyEdges, setStoryEdges] = useState<StoryEdge[]>([]);
+  const [nodes, setNodes, onNodesChange] = useNodesState<KomaFlowNode>([]);
+
+  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
+
+  const [leftOpen, setLeftOpen] = useState(true);
+  const [rightOpen, setRightOpen] = useState(true);
+  const [mobilePane, setMobilePane] = useState<MobileStudioPane>("workspace");
+  const [nonlinearView, setNonlinearView] =
+    useState<NonlinearWorkspaceMode>("graph");
+  const [showMiniMap, setShowMiniMap] = useState(true);
+
+  // Mouse Drag-and-Drop Reordering State for Manga / Comic / Manhwa Pages
+  const [draggedPageId, setDraggedPageId] = useState<string | null>(null);
+  const [dragOverPageId, setDragOverPageId] = useState<string | null>(null);
+
+  // Manhwa seam checker controls
+  const [manhwaPreviewWidth, setManhwaPreviewWidth] = useState<390 | 680>(390);
+  const [showManhwaSeamBorders, setShowManhwaSeamBorders] = useState(false);
+  const manhwaScrollerRef = useRef<HTMLDivElement | null>(null);
+
+  // Character speaker roster, emotion cards, global dialogue window & bubble presets
+  const [customSpeakers, setCustomSpeakers] = useState<string[]>([]);
+  const [characters, setCharacters] = useState<CharacterDef[]>([]);
+  const [dialogueTheme, setDialogueTheme] = useState<
+    DialogueBoxTheme | undefined
+  >(undefined);
+  const [bubblePresets, setBubblePresets] = useState<BubblePreset[]>([]);
+  const [styleModalOpen, setStyleModalOpen] = useState(false);
+  const [batchScriptOpen, setBatchScriptOpen] = useState(false);
+  const clipboardRef = useRef<{
+    nodes: SceneNode[];
+    edges: StoryEdge[];
+  } | null>(null);
+
+  const [sceneQuery, setSceneQuery] = useState("");
+  const [groupFilter, setGroupFilter] = useState<string>("all");
+  const [report, setReport] = useState<ValidationReport | null>(null);
+
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [autosaveLabel, setAutosaveLabel] = useState<string>("");
+  const [publishing, setPublishing] = useState(false);
+  const [uploadingArt, setUploadingArt] = useState(false);
+  const [toast, setToast] = useState<{
+    kind: "ok" | "err";
+    text: string;
+  } | null>(null);
+
+  const [playtestOpen, setPlaytestOpen] = useState(false);
+  const [playtestStartNode, setPlaytestStartNode] = useState<string | null>(
+    null,
+  );
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const [mediaLibOpen, setMediaLibOpen] = useState(false);
+  const [pendingFormatSwitch, setPendingFormatSwitch] =
+    useState<RenderMode | null>(null);
+  const [dropActive, setDropActive] = useState(false);
+  const [quickBatchProgress, setQuickBatchProgress] = useState<{
+    done: number;
+    total: number;
+  } | null>(null);
+
+  const [newVarName, setNewVarName] = useState("");
+  const [newVarKind, setNewVarKind] = useState<"int" | "bool" | "text">("int");
+
+  const isManga = renderMode === "mangaPagedRtl";
+  const isComic = renderMode === "comicPagedLtr";
+  const isManhwa = renderMode === "manhwaScroll";
+  const isLinearFormat = isManga || isComic || isManhwa;
+  const allowAudio =
+    renderMode === "visualNovel" || renderMode === "hybridComic";
+
+  // ==========================================================================
+  // ATOMIC UNDO / REDO STACK + SEQUENCED DRAFT AUTOSAVE
+  // ==========================================================================
+  const pastRef = useRef<StoryGraph[]>([]);
+  const futureRef = useRef<StoryGraph[]>([]);
+  const [historyCounts, setHistoryCounts] = useState({ past: 0, future: 0 });
+  const dragBeforeSnapshotRef = useRef<StoryGraph | null>(null);
+  const hydratedOnceRef = useRef(false);
+  const autosaveTimerRef = useRef<number | null>(null);
+  const saveSeqRef = useRef(0);
+
+  const syncHistoryCounts = () => {
+    setHistoryCounts({
+      past: pastRef.current.length,
+      future: futureRef.current.length,
+    });
+  };
+
+  const showMessage = useCallback((kind: "ok" | "err", text: string) => {
+    setToast({ kind, text });
+    window.clearTimeout((showMessage as unknown as { _t?: number })._t);
+    (showMessage as unknown as { _t?: number })._t = window.setTimeout(
+      () => setToast(null),
+      3200,
+    );
+  }, []);
+
+  const currentGraph: StoryGraph = useMemo(() => {
+    return {
+      schemaVersion: 1,
+      entryNodeId,
+      renderMode,
+      comicSubmode: renderMode === "comicPagedLtr" ? comicSubmode : undefined,
+      coverSpreadOffset:
+        renderMode === "mangaPagedRtl" && coverSpreadOffset ? true : undefined,
+      screentoneCrisp:
+        renderMode === "mangaPagedRtl" && screentoneCrisp ? true : undefined,
+      variables,
+      characters: characters.length > 0 ? characters : undefined,
+      dialogueTheme,
+      bubblePresets: bubblePresets.length > 0 ? bubblePresets : undefined,
+      nodes: nodes.map((n) => ({
+        ...n.data.sceneNode,
+        editorPos: {
+          x: Math.round(n.position.x),
+          y: Math.round(n.position.y),
+        },
+      })),
+      edges: storyEdges,
+      locales: localesMap,
+    };
+  }, [
+    entryNodeId,
+    renderMode,
+    comicSubmode,
+    coverSpreadOffset,
+    screentoneCrisp,
+    variables,
+    characters,
+    dialogueTheme,
+    bubblePresets,
+    nodes,
+    storyEdges,
+    localesMap,
+  ]);
+
+  const latestGraphRef = useRef<StoryGraph>(currentGraph);
+  latestGraphRef.current = currentGraph;
+
+  const canManage = Boolean(detail?.viewer.canManage);
+
+  const flushDraftAutosave = useCallback(
+    async (graphToSave: StoryGraph) => {
+      if (!detail || !chapter || !detail.viewer.canManage) return;
+      const seq = ++saveSeqRef.current;
+      setAutosaveLabel(tr("Сохранение черновика...", "Saving draft..."));
+      try {
+        await saveChapterGraph(
+          detail.project.slug,
+          chapter.slug,
+          graphToSave,
+          true,
+        );
+        if (seq === saveSeqRef.current) {
+          setAutosaveLabel(tr("Черновик сохранён", "Draft saved"));
+        }
+      } catch {
+        if (seq === saveSeqRef.current) {
+          setAutosaveLabel(tr("Ошибка автосейва", "Autosave failed"));
+        }
+      }
+    },
+    [detail, chapter, tr],
+  );
+
+  const scheduleAutosave = useCallback(() => {
+    if (!hydratedOnceRef.current || !canManage) return;
+    if (autosaveTimerRef.current) {
+      window.clearTimeout(autosaveTimerRef.current);
+    }
+    setAutosaveLabel(tr("Есть изменения...", "Unsaved changes..."));
+    autosaveTimerRef.current = window.setTimeout(() => {
+      flushDraftAutosave(latestGraphRef.current);
+    }, 900);
+  }, [canManage, flushDraftAutosave, tr]);
+
+  const pushHistoryBeforeMutation = useCallback(() => {
+    const snap = structuredClone(latestGraphRef.current);
+    pastRef.current = [...pastRef.current.slice(-49), snap];
+    futureRef.current = [];
+    syncHistoryCounts();
+    scheduleAutosave();
+  }, [scheduleAutosave]);
+
+  const applyAtomicGraph = useCallback(
+    (g: StoryGraph) => {
+      setEntryNodeId(g.entryNodeId);
+      setRenderMode(g.renderMode);
+      setComicSubmode(g.comicSubmode === "carousel" ? "carousel" : "paged");
+      setCoverSpreadOffset(Boolean(g.coverSpreadOffset));
+      setScreentoneCrisp(Boolean(g.screentoneCrisp));
+      setVariables(g.variables ?? {});
+      setCharacters(g.characters ?? []);
+      setDialogueTheme(g.dialogueTheme);
+      setBubblePresets(g.bubblePresets ?? []);
+      setLocalesMap(g.locales);
+      setStoryEdges(g.edges ?? []);
+      setNodes(graphToFlowNodes(g));
+    },
+    [setNodes],
+  );
+
+  /**
+   * Builds a clean linear chain (`page[0] -> page[1] -> ... -> page[n-1]`).
+   * Strips audio & floating dialogue layers in Manga/Comic/Manhwa so linear formats stay pure,
+   * while preserving `characters` & `dialogueTheme` in project state in case author switches back.
+   */
+  const commitLinearSequence = useCallback(
+    (orderedScenes: SceneNode[], modeOverride?: RenderMode) => {
+      if (orderedScenes.length === 0) return;
+      const activeMode = modeOverride ?? renderMode;
+      const isLinearTarget =
+        activeMode === "mangaPagedRtl" ||
+        activeMode === "comicPagedLtr" ||
+        activeMode === "manhwaScroll";
+
+      const normalizedNodes: SceneNode[] = orderedScenes.map((sn, idx) => {
+        const isLast = idx === orderedScenes.length - 1;
+        return {
+          ...sn,
+          kind: isLast ? "ending" : "scene",
+          sprites: isLinearTarget ? undefined : sn.sprites,
+          layers: isLinearTarget
+            ? sn.layers.filter(
+                (l) =>
+                  l.content.type !== "audio" && l.content.type !== "dialogue",
+              )
+            : sn.layers,
+          editorPos: {
+            x: 80 + (idx % 5) * 330,
+            y: 90 + Math.floor(idx / 5) * 250,
+          },
+        };
+      });
+
+      const rebuiltEdges: StoryEdge[] = [];
+      for (let i = 0; i < normalizedNodes.length - 1; i++) {
+        rebuiltEdges.push({
+          id: `lin-${i + 1}-${normalizedNodes[i].id.slice(-4)}`,
+          from: normalizedNodes[i].id,
+          to: normalizedNodes[i + 1].id,
+          trigger: { type: "next" },
+          actions: [],
+          priority: 0,
+        });
+      }
+
+      const nextGraph: StoryGraph = {
+        schemaVersion: 1,
+        entryNodeId: normalizedNodes[0].id,
+        renderMode: activeMode,
+        comicSubmode: activeMode === "comicPagedLtr" ? comicSubmode : undefined,
+        coverSpreadOffset:
+          activeMode === "mangaPagedRtl" && coverSpreadOffset
+            ? true
+            : undefined,
+        screentoneCrisp:
+          activeMode === "mangaPagedRtl" && screentoneCrisp ? true : undefined,
+        variables: isLinearTarget ? {} : variables,
+        characters: characters.length > 0 ? characters : undefined,
+        dialogueTheme,
+        bubblePresets: bubblePresets.length > 0 ? bubblePresets : undefined,
+        nodes: normalizedNodes,
+        edges: rebuiltEdges,
+        locales: localesMap,
+      };
+      applyAtomicGraph(nextGraph);
+    },
+    [
+      renderMode,
+      comicSubmode,
+      coverSpreadOffset,
+      screentoneCrisp,
+      variables,
+      characters,
+      dialogueTheme,
+      bubblePresets,
+      localesMap,
+      applyAtomicGraph,
+    ],
+  );
+
+  const handleUndo = useCallback(() => {
+    const prev = pastRef.current.pop();
+    if (!prev) return;
+    futureRef.current.push(structuredClone(latestGraphRef.current));
+    syncHistoryCounts();
+    applyAtomicGraph(prev);
+    if (autosaveTimerRef.current) window.clearTimeout(autosaveTimerRef.current);
+    flushDraftAutosave(prev);
+  }, [applyAtomicGraph, flushDraftAutosave]);
+
+  const handleRedo = useCallback(() => {
+    const next = futureRef.current.pop();
+    if (!next) return;
+    pastRef.current.push(structuredClone(latestGraphRef.current));
+    syncHistoryCounts();
+    applyAtomicGraph(next);
+    if (autosaveTimerRef.current) window.clearTimeout(autosaveTimerRef.current);
+    flushDraftAutosave(next);
+  }, [applyAtomicGraph, flushDraftAutosave]);
+
+  const hydrateChapter = useCallback(
+    (ch: ChapterRecord) => {
+      hydratedOnceRef.current = false;
+      const rawG = ch.draftStoryGraph ?? ch.storyGraph;
+      const isLinear =
+        rawG.renderMode === "mangaPagedRtl" ||
+        rawG.renderMode === "comicPagedLtr" ||
+        rawG.renderMode === "manhwaScroll";
+      const hasArt = rawG.nodes.some((sn) =>
+        sn.layers.some((l) => l.content.type === "tiledImage"),
+      );
+      const g: StoryGraph =
+        isLinear && !hasArt
+          ? {
+              ...rawG,
+              nodes: rawG.nodes.map((sn, idx) => ({
+                ...sn,
+                title:
+                  sn.title === "Финал главы"
+                    ? rawG.renderMode === "manhwaScroll"
+                      ? `Полоса ${(idx + 1).toString().padStart(2, "0")}`
+                      : rawG.renderMode === "comicPagedLtr"
+                        ? `Кадр ${(idx + 1).toString().padStart(2, "0")}`
+                        : `Стр. ${(idx + 1).toString().padStart(2, "0")}`
+                    : rawG.renderMode === "manhwaScroll" &&
+                        sn.title === "Стр. 01"
+                      ? "Полоса 01"
+                      : rawG.renderMode === "comicPagedLtr" &&
+                          sn.title === "Стр. 01"
+                        ? "Кадр 01"
+                        : sn.title,
+              })),
+            }
+          : rawG;
+      setChapter(ch);
+      pastRef.current = [];
+      futureRef.current = [];
+      syncHistoryCounts();
+      applyAtomicGraph(g);
+      setSelectedNodeId(g.entryNodeId || g.nodes[0]?.id || null);
+      setSelectedEdgeId(null);
+      setAutosaveLabel(
+        ch.draftStoryGraph
+          ? tr("Черновик загружен", "Draft loaded")
+          : tr("Сохранено", "Saved"),
+      );
+      window.setTimeout(() => {
+        hydratedOnceRef.current = true;
+        if (g.renderMode === "visualNovel" || g.renderMode === "hybridComic") {
+          fitView({ padding: 0.22, duration: 250 });
+        }
+      }, 60);
+    },
+    [applyAtomicGraph, fitView, tr],
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    fetchProject(slug)
+      .then(async (d) => {
+        if (cancelled) return;
+        setDetail(d);
+        let ch = d.activeChapter ?? null;
+        if (requestedChapter && ch?.slug !== requestedChapter) {
+          ch = await fetchChapter(slug, requestedChapter);
+        }
+        if (ch && !cancelled) {
+          hydrateChapter(ch);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          showMessage(
+            "err",
+            err instanceof Error
+              ? err.message
+              : tr("Ошибка загрузки проекта", "Failed to load project"),
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [slug, requestedChapter, user?.id]);
+
+  const orderedLinearNodes = useMemo(
+    () => computeOrderedNodes(nodes, storyEdges, entryNodeId),
+    [nodes, storyEdges, entryNodeId],
+  );
+
+  const speakerPresets = useMemo(() => {
+    const s = new Set<string>(customSpeakers);
+    for (const ch of characters) {
+      if (ch.name.trim()) s.add(ch.name.trim());
+    }
+    for (const n of nodes) {
+      for (const l of n.data.sceneNode.layers) {
+        if (l.content.type === "dialogue" && l.content.speaker?.trim()) {
+          s.add(l.content.speaker.trim());
+        }
+      }
+    }
+    return Array.from(s);
+  }, [nodes, customSpeakers, characters]);
+
+  const structuralSignature = useMemo(() => {
+    const nodeMeta = nodes.map((n) => ({
+      id: n.id,
+      kind: n.data.sceneNode.kind,
+      layersLen: n.data.sceneNode.layers.length,
+      actions: n.data.sceneNode.onEnterActions,
+      triggers: n.data.sceneNode.viewportTriggers,
+    }));
+    return JSON.stringify({
+      entryNodeId,
+      renderMode,
+      variables,
+      nodeMeta,
+      storyEdges,
+    });
+  }, [entryNodeId, renderMode, variables, nodes, storyEdges]);
+
+  useEffect(() => {
+    if (nodes.length === 0) return;
+    let cancelled = false;
+    validateStoryGraphWasm(latestGraphRef.current).then(({ report: r }) => {
+      if (cancelled) return;
+      setReport(r);
+
+      const sevRank: Record<Severity, number> = {
+        error: 3,
+        warning: 2,
+        info: 1,
+      };
+      const diagByNode = new Map<string, Severity>();
+      for (const d of r.diagnostics) {
+        if (d.severity === "info") continue;
+        for (const nid of d.nodeIds) {
+          const prev = diagByNode.get(nid);
+          if (!prev || sevRank[d.severity] > sevRank[prev]) {
+            diagByNode.set(nid, d.severity);
+          }
+        }
+      }
+
+      setNodes((prevNodes) =>
+        prevNodes.map((n) => {
+          const nextSev = diagByNode.get(n.id);
+          const nextEntry = n.id === entryNodeId;
+          const nextChoices = storyEdges.filter(
+            (e) => e.from === n.id && e.trigger.type === "choice",
+          ).length;
+
+          if (
+            n.data.diagnosticSeverity === nextSev &&
+            n.data.isEntry === nextEntry &&
+            n.data.outgoingChoicesCount === nextChoices
+          ) {
+            return n;
+          }
+          return {
+            ...n,
+            data: {
+              ...n.data,
+              diagnosticSeverity: nextSev,
+              isEntry: nextEntry,
+              outgoingChoicesCount: nextChoices,
+            },
+          };
+        }),
+      );
+    });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [structuralSignature]);
+
+  const flowEdges = useMemo(
+    () => toFlowEdges(storyEdges, selectedEdgeId, locale),
+    [storyEdges, selectedEdgeId, locale],
+  );
+
+  const updateSceneNode = useCallback(
+    (nodeId: string, updater: (prev: SceneNode) => SceneNode) => {
+      pushHistoryBeforeMutation();
+      setNodes((nds) =>
+        nds.map((n) =>
+          n.id === nodeId
+            ? {
+                ...n,
+                data: { ...n.data, sceneNode: updater(n.data.sceneNode) },
+              }
+            : n,
+        ),
+      );
+    },
+    [pushHistoryBeforeMutation, setNodes],
+  );
+
+  const deleteSceneNodes = useCallback(
+    (nodeIdsToDelete: string[]) => {
+      const delSet = new Set(nodeIdsToDelete);
+      if (delSet.size === 0) return;
+      if (nodes.length - delSet.size < 1) {
+        showMessage(
+          "err",
+          tr(
+            "В главе должна остаться хотя бы одна страница/сцена.",
+            "At least one page or scene must remain in the chapter.",
+          ),
+        );
+        return;
+      }
+      pushHistoryBeforeMutation();
+
+      if (isLinearFormat) {
+        const remainingOrdered = orderedLinearNodes.filter(
+          (sn) => !delSet.has(sn.id),
+        );
+        commitLinearSequence(remainingOrdered);
+        if (selectedNodeId && delSet.has(selectedNodeId)) {
+          setSelectedNodeId(remainingOrdered[0]?.id ?? null);
+        }
+        return;
+      }
+
+      setNodes((nds) => {
+        const remaining = nds.filter((n) => !delSet.has(n.id));
+        if (delSet.has(entryNodeId) && remaining[0]) {
+          setEntryNodeId(remaining[0].id);
+        }
+        return remaining;
+      });
+      setStoryEdges((eds) =>
+        eds.filter((e) => !delSet.has(e.from) && !delSet.has(e.to)),
+      );
+      if (selectedNodeId && delSet.has(selectedNodeId)) {
+        setSelectedNodeId(null);
+      }
+    },
+    [
+      nodes.length,
+      isLinearFormat,
+      orderedLinearNodes,
+      commitLinearSequence,
+      entryNodeId,
+      selectedNodeId,
+      pushHistoryBeforeMutation,
+      setNodes,
+      showMessage,
+      tr,
+    ],
+  );
+
+  const moveLinearNodeOrder = useCallback(
+    (nodeId: string, delta: -1 | 1) => {
+      const idx = orderedLinearNodes.findIndex((n) => n.id === nodeId);
+      const targetIdx = idx + delta;
+      if (idx < 0 || targetIdx < 0 || targetIdx >= orderedLinearNodes.length) {
+        return;
+      }
+      pushHistoryBeforeMutation();
+      const copy = [...orderedLinearNodes];
+      const [moved] = copy.splice(idx, 1);
+      copy.splice(targetIdx, 0, moved);
+      commitLinearSequence(copy);
+    },
+    [orderedLinearNodes, pushHistoryBeforeMutation, commitLinearSequence],
+  );
+
+  /**
+   * Mouse Drag-and-Drop Reordering of Pages / Panels / Strips!
+   */
+  const reorderLinearNodeByDrop = useCallback(
+    (fromId: string, toId: string) => {
+      if (!fromId || !toId || fromId === toId) return;
+      const fromIdx = orderedLinearNodes.findIndex((n) => n.id === fromId);
+      const toIdx = orderedLinearNodes.findIndex((n) => n.id === toId);
+      if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return;
+      pushHistoryBeforeMutation();
+      const copy = [...orderedLinearNodes];
+      const [moved] = copy.splice(fromIdx, 1);
+      copy.splice(toIdx, 0, moved);
+      commitLinearSequence(copy);
+      setSelectedNodeId(moved.id);
+    },
+    [orderedLinearNodes, pushHistoryBeforeMutation, commitLinearSequence],
+  );
+
+  const addLinearPageOrStrip = useCallback(
+    (afterNodeId?: string) => {
+      pushHistoryBeforeMutation();
+      const nextNum = orderedLinearNodes.length + 1;
+      const id = `${isManga ? "page" : isComic ? "frame" : "strip"}-${nextNum}-${Math.random().toString(36).slice(2, 5)}`;
+      const newPage: SceneNode = {
+        id,
+        title: isManga
+          ? `${tr("Стр.", "Page")} ${nextNum.toString().padStart(2, "0")}`
+          : isComic
+            ? `${tr("Кадр", "Panel")} ${nextNum.toString().padStart(2, "0")}`
+            : `${tr("Полоса", "Strip")} ${nextNum.toString().padStart(2, "0")}`,
+        kind: "ending",
+        editorPos: { x: 80, y: 90 },
+        layers: [],
+        onEnterActions: [],
+        viewportTriggers: [],
+      };
+
+      const copy = [...orderedLinearNodes];
+      if (afterNodeId) {
+        const idx = copy.findIndex((n) => n.id === afterNodeId);
+        if (idx >= 0) copy.splice(idx + 1, 0, newPage);
+        else copy.push(newPage);
+      } else {
+        copy.push(newPage);
+      }
+
+      commitLinearSequence(copy);
+      setSelectedNodeId(id);
+      setSelectedEdgeId(null);
+      setRightOpen(true);
+    },
+    [
+      orderedLinearNodes,
+      isManga,
+      isComic,
+      pushHistoryBeforeMutation,
+      commitLinearSequence,
+      tr,
+    ],
+  );
+
+  const duplicateSceneNode = useCallback(
+    (sourceId: string) => {
+      const src = nodes.find((n) => n.id === sourceId);
+      if (!src) return;
+      pushHistoryBeforeMutation();
+      const newId = `scene-${Math.random().toString(36).slice(2, 7)}`;
+      const pos = { x: src.position.x + 60, y: src.position.y + 80 };
+      const clonedScene: SceneNode = {
+        ...structuredClone(src.data.sceneNode),
+        id: newId,
+        title: `${src.data.sceneNode.title} (${tr("копия", "copy")})`,
+        editorPos: pos,
+      };
+
+      if (isLinearFormat) {
+        const idx = orderedLinearNodes.findIndex((n) => n.id === sourceId);
+        const copy = [...orderedLinearNodes];
+        copy.splice(idx >= 0 ? idx + 1 : copy.length, 0, clonedScene);
+        commitLinearSequence(copy);
+        setSelectedNodeId(newId);
+        return;
+      }
+
+      setNodes((nds) => [
+        ...nds.map((n) => ({ ...n, selected: false })),
+        {
+          id: newId,
+          type: "komaScene",
+          position: pos,
+          selected: true,
+          data: {
+            sceneNode: clonedScene,
+            isEntry: false,
+            outgoingChoicesCount: 0,
+          },
+        },
+      ]);
+      setSelectedNodeId(newId);
+    },
+    [
+      nodes,
+      isLinearFormat,
+      orderedLinearNodes,
+      commitLinearSequence,
+      pushHistoryBeforeMutation,
+      setNodes,
+      tr,
+    ],
+  );
+
+  const addSceneNode = useCallback(
+    (kind: NodeKind, connectFromId?: string) => {
+      if (isLinearFormat) {
+        addLinearPageOrStrip(connectFromId ?? selectedNodeId ?? undefined);
+        return;
+      }
+
+      pushHistoryBeforeMutation();
+      const id = `scene-${Math.random().toString(36).slice(2, 7)}`;
+      const anchorNode = connectFromId
+        ? nodes.find((n) => n.id === connectFromId)
+        : nodes.find((n) => n.id === selectedNodeId);
+
+      const pos = anchorNode
+        ? {
+            x: anchorNode.position.x + 340,
+            y: anchorNode.position.y + (connectFromId ? 40 : 0),
+          }
+        : screenToFlowPosition({
+            x: window.innerWidth * 0.45,
+            y: window.innerHeight * 0.45,
+          });
+
+      const nextNum = computeNextUniqueSceneNumber(nodes);
+      const title =
+        kind === "ending"
+          ? `${tr("Финал ветки", "Ending")} ${nextNum}`
+          : kind === "choiceHub"
+            ? `${tr("Развилка", "Choice")} ${nextNum}`
+            : kind === "puzzle"
+              ? `${tr("Загадка", "Puzzle")} ${nextNum}`
+              : `${tr("Сцена", "Scene")} ${nextNum}`;
+
+      const defaultStyle =
+        renderMode === "hybridComic" ? "speechBubble" : "novelBox";
+
+      const newScene: SceneNode = {
+        id,
+        title,
+        kind,
+        group: anchorNode?.data.sceneNode.group,
+        puzzle:
+          kind === "puzzle"
+            ? {
+                kind: "keypad",
+                prompt: tr(
+                  "Введите секретный код от двери",
+                  "Enter the secret door code",
+                ),
+                solution: "2049",
+                hint: tr(
+                  "Обратите внимание на цифры на стене",
+                  "Check the numbers on the wall",
+                ),
+                options: [],
+                clues: [],
+                maxAttempts: 0,
+              }
+            : undefined,
+        editorPos: pos,
+        layers:
+          kind === "puzzle"
+            ? []
+            : [
+                {
+                  id: `dlg-${Math.random().toString(36).slice(2, 6)}`,
+                  zIndex: 2,
+                  content: {
+                    type: "dialogue",
+                    speaker:
+                      kind === "ending"
+                        ? undefined
+                        : speakerPresets[0] || tr("Герой", "Hero"),
+                    text:
+                      kind === "ending"
+                        ? tr("Финал сюжетной ветки.", "End of story branch.")
+                        : tr("Введите реплику...", "Type dialogue..."),
+                    style: defaultStyle,
+                    anchorX: 0.5,
+                    anchorY: defaultStyle === "speechBubble" ? 0.25 : 0.84,
+                    typingSpeedCps: 46,
+                  },
+                },
+              ],
+        onEnterActions: [],
+        viewportTriggers: [],
+      };
+
+      setNodes((nds) => [
+        ...nds.map((n) => ({ ...n, selected: false })),
+        {
+          id,
+          type: "komaScene",
+          position: pos,
+          selected: true,
+          data: {
+            sceneNode: newScene,
+            isEntry: false,
+            outgoingChoicesCount: 0,
+          },
+        },
+      ]);
+
+      const effectiveSourceId =
+        connectFromId ??
+        (anchorNode && anchorNode.data.sceneNode.kind !== "ending"
+          ? anchorNode.id
+          : undefined);
+
+      if (effectiveSourceId) {
+        const sourceScene = nodes.find((n) => n.id === effectiveSourceId)?.data
+          .sceneNode;
+        const existingOut = storyEdges.filter(
+          (e) => e.from === effectiveSourceId,
+        );
+        const isSourcePuzzle = sourceScene?.kind === "puzzle";
+        const hasPuzzleSuccess = existingOut.some(
+          (e) => e.trigger.type === "puzzleSuccess",
+        );
+        const asChoice =
+          !isSourcePuzzle &&
+          (sourceScene?.kind === "choiceHub" || existingOut.length >= 1);
+
+        setStoryEdges((eds) => [
+          ...eds,
+          {
+            id: `e-${Math.random().toString(36).slice(2, 7)}`,
+            from: effectiveSourceId,
+            to: id,
+            trigger: isSourcePuzzle
+              ? hasPuzzleSuccess
+                ? { type: "puzzleFailure" }
+                : { type: "puzzleSuccess" }
+              : asChoice
+                ? {
+                    type: "choice",
+                    label: `${tr("Вариант выбора", "Choice")} ${existingOut.length + 1}`,
+                  }
+                : { type: "next" },
+            actions: [],
+            priority: 0,
+          },
+        ]);
+      }
+
+      setSelectedNodeId(id);
+      setSelectedEdgeId(null);
+      setRightOpen(true);
+    },
+    [
+      isLinearFormat,
+      addLinearPageOrStrip,
+      nodes,
+      storyEdges,
+      selectedNodeId,
+      renderMode,
+      speakerPresets,
+      pushHistoryBeforeMutation,
+      screenToFlowPosition,
+      setNodes,
+      tr,
+    ],
+  );
+
+  const continueSceneNode = useCallback(
+    (sourceId: string) => {
+      const src = nodes.find((n) => n.id === sourceId);
+      if (!src) return;
+      pushHistoryBeforeMutation();
+
+      const srcNode = src.data.sceneNode;
+      const newId = `scene-${Math.random().toString(36).slice(2, 7)}`;
+      const nextNum = computeNextUniqueSceneNumber(nodes);
+      const pos = { x: src.position.x + 340, y: src.position.y + 20 };
+
+      const clonedBgLayers = structuredClone(
+        srcNode.layers.filter((l) => l.content.type === "tiledImage"),
+      ).map((l, idx) => ({
+        ...l,
+        id: `art-${newId.slice(-4)}-${idx}`,
+      }));
+
+      const lastDlg = [...srcNode.layers]
+        .reverse()
+        .find((l) => l.content.type === "dialogue");
+      const lastSpeaker =
+        lastDlg?.content.type === "dialogue"
+          ? lastDlg.content.speaker
+          : speakerPresets[0] || tr("Герой", "Hero");
+
+      const defaultStyle =
+        renderMode === "hybridComic" ? "speechBubble" : "novelBox";
+
+      const freshDialogueLayer: Layer = {
+        id: `dlg-${Math.random().toString(36).slice(2, 6)}`,
+        zIndex: clonedBgLayers.length + 1,
+        content: {
+          type: "dialogue",
+          speaker: lastSpeaker,
+          text: tr(
+            "Введите следующую реплику...",
+            "Type next dialogue line...",
+          ),
+          style: defaultStyle,
+          anchorX: 0.5,
+          anchorY: defaultStyle === "speechBubble" ? 0.25 : 0.84,
+          typingSpeedCps: 46,
+        },
+      };
+
+      const clonedSprites: SceneSprite[] | undefined = srcNode.sprites
+        ? srcNode.sprites.map((sp) => ({
+            ...structuredClone(sp),
+            id: `sp-${Math.random().toString(36).slice(2, 6)}`,
+            keyframes: undefined,
+          }))
+        : undefined;
+
+      const nextScene: SceneNode = {
+        id: newId,
+        title: `${tr("Сцена", "Scene")} ${nextNum}`,
+        kind: "scene",
+        group: srcNode.group,
+        dimensions: srcNode.dimensions,
+        weatherEffect: srcNode.weatherEffect,
+        stripBgColor: srcNode.stripBgColor,
+        sprites: clonedSprites,
+        editorPos: pos,
+        layers: [...clonedBgLayers, freshDialogueLayer],
+        onEnterActions: [],
+        viewportTriggers: [],
+      };
+
+      setNodes((nds) => [
+        ...nds.map((n) => ({ ...n, selected: false })),
+        {
+          id: newId,
+          type: "komaScene",
+          position: pos,
+          selected: true,
+          data: {
+            sceneNode: nextScene,
+            isEntry: false,
+            outgoingChoicesCount: 0,
+          },
+        },
+      ]);
+
+      const existingOut = storyEdges.filter((e) => e.from === sourceId);
+      const asChoice =
+        srcNode.kind === "choiceHub" || existingOut.length >= 1;
+
+      setStoryEdges((eds) => [
+        ...eds,
+        {
+          id: `e-${Math.random().toString(36).slice(2, 7)}`,
+          from: sourceId,
+          to: newId,
+          trigger: asChoice
+            ? {
+                type: "choice",
+                label: `${tr("Вариант выбора", "Choice")} ${existingOut.length + 1}`,
+              }
+            : { type: "next" },
+          actions: [],
+          priority: 0,
+        },
+      ]);
+
+      setSelectedNodeId(newId);
+      setSelectedEdgeId(null);
+      setRightOpen(true);
+      showMessage(
+        "ok",
+        tr(
+          `Создана «${nextScene.title}» с тем же фоном и расстановкой героев.`,
+          `Created '${nextScene.title}' with same background and sprite layout.`,
+        ),
+      );
+    },
+    [
+      nodes,
+      storyEdges,
+      renderMode,
+      speakerPresets,
+      pushHistoryBeforeMutation,
+      setNodes,
+      showMessage,
+      tr,
+    ],
+  );
+
+  const handleBulkChain = useCallback(
+    (
+      items: Array<{ filename: string; manifest: MediaManifest }> & {
+        append?: boolean;
+      },
+    ) => {
+      if (items.length === 0) return;
+      pushHistoryBeforeMutation();
+
+      const chapterHasAnyArtwork = orderedLinearNodes.some((sn) =>
+        sn.layers.some((l) => l.content.type === "tiledImage"),
+      );
+      const baseExisting =
+        chapterHasAnyArtwork && items.append ? orderedLinearNodes : [];
+      const startOffset = baseExisting.length;
+      const prefixLabel = isManhwa
+        ? tr("Полоса", "Strip")
+        : isComic
+          ? tr("Кадр", "Panel")
+          : tr("Стр.", "Page");
+
+      const builtNodes: SceneNode[] = items.map((item, idx) => {
+        const num = startOffset + idx + 1;
+        const id = `page-${num}-${Math.random().toString(36).slice(2, 5)}`;
+        return {
+          id,
+          title: `${prefixLabel} ${num.toString().padStart(2, "0")}`,
+          kind: "scene",
+          isTeaser: startOffset === 0 && idx === 0,
+          editorPos: {
+            x: 80 + ((num - 1) % 5) * 330,
+            y: 90 + Math.floor((num - 1) / 5) * 250,
+          },
+          dimensions: {
+            width: item.manifest.totalWidth,
+            height: item.manifest.totalHeight,
+          },
+          layers: [
+            {
+              id: `art-${num}`,
+              zIndex: 0,
+              content: {
+                type: "tiledImage",
+                assetId: item.manifest.assetId,
+                totalWidth: item.manifest.totalWidth,
+                totalHeight: item.manifest.totalHeight,
+                tiles: item.manifest.tiles,
+                parallaxFactor: 0,
+                objectFit: "cover",
+              },
+            },
+          ],
+          onEnterActions: [],
+          viewportTriggers: [],
+        };
+      });
+
+      const combined = [...baseExisting, ...builtNodes];
+
+      commitLinearSequence(combined);
+      setSelectedNodeId(builtNodes[0].id);
+
+      if (detail && !detail.project.coverUrl) {
+        const firstTile = items[0]?.manifest.tiles[0];
+        const autoCoverUrl = firstTile
+          ? pickBestUrl(firstTile, 800)
+          : undefined;
+        if (autoCoverUrl) {
+          void updateProject(detail.project.slug, {
+            coverUrl: autoCoverUrl,
+            coverThumbhash: firstTile.thumbhash,
+          })
+            .then((updatedProj) => {
+              setDetail((prev) =>
+                prev ? { ...prev, project: updatedProj } : prev,
+              );
+            })
+            .catch(() => {});
+        }
+      }
+
+      if (!isLinearFormat) {
+        window.setTimeout(() => fitView({ padding: 0.2, duration: 300 }), 80);
+      }
+      showMessage(
+        "ok",
+        tr(
+          `Готово: добавлено ${builtNodes.length} ${isManhwa ? "полос" : isComic ? "кадров" : "страниц"}!`,
+          `Done: added ${builtNodes.length} pages!`,
+        ),
+      );
+    },
+    [
+      detail,
+      orderedLinearNodes,
+      isManhwa,
+      isComic,
+      isLinearFormat,
+      pushHistoryBeforeMutation,
+      commitLinearSequence,
+      fitView,
+      showMessage,
+      tr,
+    ],
+  );
+
+  const applyConfirmedFormatSwitch = (nextMode: RenderMode) => {
+    pushHistoryBeforeMutation();
+    if (
+      nextMode === "mangaPagedRtl" ||
+      nextMode === "comicPagedLtr" ||
+      nextMode === "manhwaScroll"
+    ) {
+      commitLinearSequence(orderedLinearNodes, nextMode);
+      showMessage(
+        "ok",
+        tr(
+          `Режим главы изменён на «${renderModeLabelLocalized(nextMode, "ru")}» (отменить: Ctrl+Z).`,
+          `Switched chapter mode to '${renderModeLabelLocalized(nextMode, "en")}' (Ctrl+Z to undo).`,
+        ),
+      );
+    } else {
+      setRenderMode(nextMode);
+      window.setTimeout(() => fitView({ padding: 0.2, duration: 250 }), 60);
+      showMessage(
+        "ok",
+        tr(
+          `Режим главы изменён на «${renderModeLabelLocalized(nextMode, "ru")}» (отменить: Ctrl+Z).`,
+          `Switched chapter mode to '${renderModeLabelLocalized(nextMode, "en")}' (Ctrl+Z to undo).`,
+        ),
+      );
+    }
+  };
+
+  /**
+   * Always ask for explicit confirmation before changing chapter builder format!
+   */
+  const handleSwitchFormat = (nextMode: RenderMode) => {
+    if (nextMode === renderMode) return;
+    setPendingFormatSwitch(nextMode);
+  };
+
+  const handleConnect = useCallback(
+    (conn: Connection) => {
+      if (!conn.source || !conn.target) return;
+      pushHistoryBeforeMutation();
+      const sourceScene = nodes.find((n) => n.id === conn.source)?.data
+        .sceneNode;
+      const existingOut = storyEdges.filter((e) => e.from === conn.source);
+      const isSourcePuzzle = sourceScene?.kind === "puzzle";
+      const hasPuzzleSuccess = existingOut.some(
+        (e) => e.trigger.type === "puzzleSuccess",
+      );
+      const makeChoice =
+        !isSourcePuzzle &&
+        (sourceScene?.kind === "choiceHub" || existingOut.length >= 1);
+
+      const newEdge: StoryEdge = {
+        id: `e-${Math.random().toString(36).slice(2, 7)}`,
+        from: conn.source,
+        to: conn.target,
+        trigger: isSourcePuzzle
+          ? hasPuzzleSuccess
+            ? { type: "puzzleFailure" }
+            : { type: "puzzleSuccess" }
+          : makeChoice
+            ? {
+                type: "choice",
+                label: `${tr("Вариант", "Option")} ${existingOut.length + 1}`,
+              }
+            : { type: "next" },
+        actions: [],
+        priority: 0,
+      };
+      setStoryEdges((eds) => [...eds, newEdge]);
+      setSelectedEdgeId(newEdge.id);
+      setSelectedNodeId(null);
+      setRightOpen(true);
+    },
+    [nodes, storyEdges, pushHistoryBeforeMutation, tr],
+  );
+
+  const handleAutoLayout = useCallback(() => {
+    pushHistoryBeforeMutation();
+    const depthMap = new Map<string, number>();
+    const queue: string[] = [];
+    if (entryNodeId) {
+      depthMap.set(entryNodeId, 0);
+      queue.push(entryNodeId);
+    }
+    while (queue.length > 0) {
+      const curr = queue.shift()!;
+      const d = depthMap.get(curr) ?? 0;
+      for (const edge of storyEdges) {
+        if (edge.from === curr && !depthMap.has(edge.to)) {
+          depthMap.set(edge.to, d + 1);
+          queue.push(edge.to);
+        }
+      }
+    }
+
+    const columns = new Map<number, string[]>();
+    let maxCol = 0;
+    for (const n of nodes) {
+      const col = depthMap.get(n.id) ?? maxCol + 1;
+      maxCol = Math.max(maxCol, col);
+      const list = columns.get(col) ?? [];
+      list.push(n.id);
+      columns.set(col, list);
+    }
+
+    const nextPos = new Map<string, { x: number; y: number }>();
+    for (const [col, ids] of columns.entries()) {
+      ids.forEach((id, rowIdx) => {
+        nextPos.set(id, {
+          x: 80 + col * 340,
+          y: 90 + rowIdx * 260,
+        });
+      });
+    }
+
+    setNodes((nds) =>
+      nds.map((n) => {
+        const p = nextPos.get(n.id) ?? n.position;
+        return {
+          ...n,
+          position: p,
+          data: {
+            ...n.data,
+            sceneNode: { ...n.data.sceneNode, editorPos: p },
+          },
+        };
+      }),
+    );
+    window.setTimeout(() => fitView({ padding: 0.2, duration: 300 }), 40);
+  }, [
+    entryNodeId,
+    storyEdges,
+    nodes,
+    pushHistoryBeforeMutation,
+    setNodes,
+    fitView,
+  ]);
+
+  const handleSave = useCallback(async () => {
+    if (!detail || !chapter) return;
+    if (!detail.viewer.canManage) {
+      setAuthModalOpen(true);
+      return;
+    }
+    setSaving(true);
+    try {
+      const saved = await saveChapterGraph(
+        detail.project.slug,
+        chapter.slug,
+        latestGraphRef.current,
+        false,
+      );
+      setChapter(saved);
+      setAutosaveLabel(tr("Сохранено", "Saved"));
+      showMessage("ok", tr("Глава сохранена.", "Chapter saved."));
+    } catch (err) {
+      showMessage(
+        "err",
+        err instanceof Error
+          ? err.message
+          : tr("Не удалось сохранить главу", "Failed to save chapter"),
+      );
+    } finally {
+      setSaving(false);
+    }
+  }, [detail, chapter, setAuthModalOpen, showMessage, tr]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const inInput =
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLSelectElement;
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        handleSave();
+        return;
+      }
+
+      if (inInput) return;
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        if (e.shiftKey) handleRedo();
+        else handleUndo();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") {
+        e.preventDefault();
+        handleRedo();
+      } else if (
+        (e.ctrlKey || e.metaKey) &&
+        e.key.toLowerCase() === "c" &&
+        !isLinearFormat
+      ) {
+        const multiSelected = nodes.filter((n) => n.selected);
+        const targetFlowNodes =
+          multiSelected.length > 0
+            ? multiSelected
+            : selectedNodeId
+              ? nodes.filter((n) => n.id === selectedNodeId)
+              : [];
+        if (targetFlowNodes.length > 0) {
+          e.preventDefault();
+          const selIds = new Set(targetFlowNodes.map((n) => n.id));
+          const copiedNodes = targetFlowNodes.map((n) =>
+            structuredClone({
+              ...n.data.sceneNode,
+              editorPos: { x: n.position.x, y: n.position.y },
+            }),
+          );
+          const copiedEdges = structuredClone(
+            storyEdges.filter(
+              (ed) => selIds.has(ed.from) && selIds.has(ed.to),
+            ),
+          );
+          clipboardRef.current = { nodes: copiedNodes, edges: copiedEdges };
+          showMessage(
+            "ok",
+            copiedNodes.length > 1
+              ? tr(
+                  `Скопирована ветка (${copiedNodes.length} сцен)`,
+                  `Copied branch (${copiedNodes.length} scenes)`,
+                )
+              : tr(
+                  `Скопирована сцена «${copiedNodes[0].title}»`,
+                  `Copied scene '${copiedNodes[0].title}'`,
+                ),
+          );
+        }
+      } else if (
+        (e.ctrlKey || e.metaKey) &&
+        e.key.toLowerCase() === "v" &&
+        !isLinearFormat &&
+        clipboardRef.current &&
+        clipboardRef.current.nodes.length > 0
+      ) {
+        e.preventDefault();
+        pushHistoryBeforeMutation();
+        const idMap = new Map<string, string>();
+        let nextNum = computeNextUniqueSceneNumber(nodes);
+        const newFlowNodes: KomaFlowNode[] = clipboardRef.current.nodes.map(
+          (orig) => {
+            const freshId = `scene-${Math.random().toString(36).slice(2, 7)}`;
+            idMap.set(orig.id, freshId);
+            const pos = {
+              x: orig.editorPos.x + 80,
+              y: orig.editorPos.y + 80,
+            };
+            const clonedScene: SceneNode = {
+              ...structuredClone(orig),
+              id: freshId,
+              title: `${orig.title.replace(/\s*\((копия|copy).*?\)$/i, "")} #${nextNum++}`,
+              editorPos: pos,
+            };
+            return {
+              id: freshId,
+              type: "komaScene",
+              position: pos,
+              selected: true,
+              data: {
+                sceneNode: clonedScene,
+                isEntry: false,
+                outgoingChoicesCount: 0,
+              },
+            };
+          },
+        );
+        const newEdges: StoryEdge[] = clipboardRef.current.edges
+          .map((ed) => {
+            const from = idMap.get(ed.from);
+            const to = idMap.get(ed.to);
+            if (!from || !to) return null;
+            return {
+              ...structuredClone(ed),
+              id: `e-${Math.random().toString(36).slice(2, 7)}`,
+              from,
+              to,
+            };
+          })
+          .filter((x): x is StoryEdge => x !== null);
+
+        setNodes((nds) => [
+          ...nds.map((n) => ({ ...n, selected: false })),
+          ...newFlowNodes,
+        ]);
+        if (newEdges.length > 0) {
+          setStoryEdges((eds) => [...eds, ...newEdges]);
+        }
+        if (newFlowNodes[0]) {
+          setSelectedNodeId(newFlowNodes[0].id);
+        }
+        showMessage(
+          "ok",
+          tr(
+            `Вставлено сцен: ${newFlowNodes.length}`,
+            `Pasted scenes: ${newFlowNodes.length}`,
+          ),
+        );
+      } else if (
+        (e.ctrlKey || e.metaKey) &&
+        e.key.toLowerCase() === "d" &&
+        selectedNodeId
+      ) {
+        e.preventDefault();
+        duplicateSceneNode(selectedNodeId);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [
+    handleSave,
+    handleUndo,
+    handleRedo,
+    duplicateSceneNode,
+    selectedNodeId,
+    isLinearFormat,
+    nodes,
+    storyEdges,
+    pushHistoryBeforeMutation,
+    setNodes,
+    showMessage,
+    tr,
+  ]);
+
+  const attachManifestToScene = useCallback(
+    (nodeId: string, manifest: MediaManifest) => {
+      updateSceneNode(nodeId, (sn) => {
+        const prevArt = sn.layers.find((l) => l.content.type === "tiledImage");
+        const preserveFit =
+          prevArt?.content.type === "tiledImage" && prevArt.content.objectFit
+            ? prevArt.content.objectFit
+            : "cover";
+        return {
+          ...sn,
+          dimensions: {
+            width: manifest.totalWidth,
+            height: manifest.totalHeight,
+          },
+          layers: [
+            {
+              id: `art-${manifest.assetId.slice(0, 6)}`,
+              zIndex: 0,
+              content: {
+                type: "tiledImage",
+                assetId: manifest.assetId,
+                totalWidth: manifest.totalWidth,
+                totalHeight: manifest.totalHeight,
+                tiles: manifest.tiles,
+                parallaxFactor: 0,
+                objectFit: preserveFit,
+              },
+            },
+            ...sn.layers.filter((l) => l.content.type !== "tiledImage"),
+          ],
+        };
+      });
+    },
+    [updateSceneNode],
+  );
+
+  const handleUploadSceneArtwork = async (nodeId: string, file: File) => {
+    if (!detail) return;
+    if (!detail.viewer.canManage) {
+      setAuthModalOpen(true);
+      return;
+    }
+    setUploadingArt(true);
+    try {
+      const maxH = renderMode === "manhwaScroll" ? 1152 : 1600;
+      const ev = await uploadMediaInstant(file, {
+        projectId: detail.project.id,
+        maxTileHeight: maxH,
+        webpQuality: isManga && screentoneCrisp ? 92 : undefined,
+      });
+      if (!ev.manifest)
+        throw new Error(
+          tr("Не удалось обработать изображение", "Failed to process image"),
+        );
+
+      if (isLinearFormat) {
+        pushHistoryBeforeMutation();
+        const manifest = ev.manifest;
+        const updatedList = orderedLinearNodes
+          .map((sn) => {
+            if (sn.id !== nodeId) return sn;
+            const prevArt = sn.layers.find(
+              (l) => l.content.type === "tiledImage",
+            );
+            const preserveFit =
+              prevArt?.content.type === "tiledImage" &&
+              prevArt.content.objectFit
+                ? prevArt.content.objectFit
+                : "cover";
+            return {
+              ...sn,
+              dimensions: {
+                width: manifest.totalWidth,
+                height: manifest.totalHeight,
+              },
+              layers: [
+                {
+                  id: `art-${manifest.assetId.slice(0, 6)}`,
+                  zIndex: 0,
+                  content: {
+                    type: "tiledImage" as const,
+                    assetId: manifest.assetId,
+                    totalWidth: manifest.totalWidth,
+                    totalHeight: manifest.totalHeight,
+                    tiles: manifest.tiles,
+                    parallaxFactor: 0,
+                    objectFit: preserveFit,
+                  },
+                },
+                ...sn.layers.filter((l) => l.content.type !== "tiledImage"),
+              ],
+            };
+          })
+          .filter((sn) => {
+            if (sn.id === nodeId) return true;
+            const isStarterStub =
+              (sn.id === "ending-1" || sn.id === "scene-1") &&
+              orderedLinearNodes.length === 2 &&
+              !sn.layers.some(
+                (l) =>
+                  l.content.type === "tiledImage" ||
+                  l.content.type === "dialogue",
+              );
+            return !isStarterStub;
+          });
+        commitLinearSequence(updatedList);
+      } else {
+        attachManifestToScene(nodeId, ev.manifest);
+      }
+
+      if (!detail.project.coverUrl) {
+        const firstTile = ev.manifest.tiles[0];
+        const autoCoverUrl = firstTile
+          ? pickBestUrl(firstTile, 800)
+          : undefined;
+        if (autoCoverUrl) {
+          void updateProject(detail.project.slug, {
+            coverUrl: autoCoverUrl,
+            coverThumbhash: firstTile.thumbhash,
+          })
+            .then((updatedProj) => {
+              setDetail((prev) =>
+                prev ? { ...prev, project: updatedProj } : prev,
+              );
+            })
+            .catch(() => {});
+        }
+      }
+
+      showMessage("ok", tr("Иллюстрация загружена.", "Artwork uploaded."));
+    } catch (err) {
+      showMessage(
+        "err",
+        err instanceof Error
+          ? err.message
+          : tr("Ошибка загрузки иллюстрации", "Artwork upload failed"),
+      );
+    } finally {
+      setUploadingArt(false);
+    }
+  };
+
+  const handleQuickDropOrPickFiles = async (rawFiles: FileList | File[]) => {
+    if (!detail) return;
+    if (!detail.viewer.canManage) {
+      setAuthModalOpen(true);
+      return;
+    }
+    const imageFiles = Array.from(rawFiles)
+      .filter((f) => {
+        const low = f.name.toLowerCase();
+        return (
+          !low.endsWith(".svg") &&
+          (f.type.startsWith("image/") ||
+            low.endsWith(".png") ||
+            low.endsWith(".jpg") ||
+            low.endsWith(".jpeg") ||
+            low.endsWith(".webp"))
+        );
+      })
+      .sort((a, b) =>
+        a.name.localeCompare(b.name, undefined, {
+          numeric: true,
+          sensitivity: "base",
+        }),
+      )
+      .slice(0, 40);
+
+    if (imageFiles.length === 0) {
+      showMessage(
+        "err",
+        tr(
+          "Выберите изображения в формате PNG, JPG или WebP.",
+          "Select PNG, JPG, or WebP images.",
+        ),
+      );
+      return;
+    }
+
+    setUploadingArt(true);
+    setQuickBatchProgress({ done: 0, total: imageFiles.length });
+    const maxH = renderMode === "manhwaScroll" ? 1152 : 1600;
+    const uploadedItems: Array<{ filename: string; manifest: MediaManifest }> =
+      [];
+
+    try {
+      for (let i = 0; i < imageFiles.length; i++) {
+        const ev = await uploadMediaInstant(imageFiles[i], {
+          projectId: detail.project.id,
+          maxTileHeight: maxH,
+          webpQuality: isManga && screentoneCrisp ? 92 : undefined,
+        });
+        if (ev.manifest) {
+          uploadedItems.push({
+            filename: imageFiles[i].name,
+            manifest: ev.manifest,
+          });
+        }
+        setQuickBatchProgress({ done: i + 1, total: imageFiles.length });
+      }
+
+      if (uploadedItems.length === 0) {
+        throw new Error(
+          tr("Не удалось обработать файлы.", "Failed to process files."),
+        );
+      }
+
+      pushHistoryBeforeMutation();
+      const chapterHasAnyArtwork = orderedLinearNodes.some((sn) =>
+        sn.layers.some((l) => l.content.type === "tiledImage"),
+      );
+      const baseExisting = chapterHasAnyArtwork ? orderedLinearNodes : [];
+      const prefixLabel = isManhwa
+        ? tr("Полоса", "Strip")
+        : isComic
+          ? tr("Кадр", "Panel")
+          : tr("Стр.", "Page");
+
+      const newNodes: SceneNode[] = uploadedItems.map((item, idx) => {
+        const num = baseExisting.length + idx + 1;
+        const id = `${isManga ? "page" : "strip"}-${num}-${Math.random().toString(36).slice(2, 5)}`;
+        return {
+          id,
+          title: `${prefixLabel} ${num.toString().padStart(2, "0")}`,
+          kind: "scene",
+          isTeaser: baseExisting.length === 0 && idx === 0,
+          editorPos: { x: 80, y: 90 },
+          dimensions: {
+            width: item.manifest.totalWidth,
+            height: item.manifest.totalHeight,
+          },
+          layers: [
+            {
+              id: `art-${num}`,
+              zIndex: 0,
+              content: {
+                type: "tiledImage",
+                assetId: item.manifest.assetId,
+                totalWidth: item.manifest.totalWidth,
+                totalHeight: item.manifest.totalHeight,
+                tiles: item.manifest.tiles,
+                parallaxFactor: 0,
+                objectFit: "cover",
+              },
+            },
+          ],
+          onEnterActions: [],
+          viewportTriggers: [],
+        };
+      });
+
+      commitLinearSequence([...baseExisting, ...newNodes]);
+      setSelectedNodeId(newNodes[0].id);
+
+      if (!detail.project.coverUrl) {
+        const firstTile = uploadedItems[0].manifest.tiles[0];
+        const autoCoverUrl = firstTile
+          ? pickBestUrl(firstTile, 800)
+          : undefined;
+        if (autoCoverUrl) {
+          try {
+            const updatedProj = await updateProject(detail.project.slug, {
+              coverUrl: autoCoverUrl,
+              coverThumbhash: firstTile.thumbhash,
+            });
+            setDetail((prev) =>
+              prev ? { ...prev, project: updatedProj } : prev,
+            );
+          } catch {
+            // non-fatal
+          }
+        }
+      }
+
+      showMessage(
+        "ok",
+        tr(
+          `Готово: добавлено ${uploadedItems.length} ${isManhwa ? "полос" : isComic ? "кадров" : "стр."}!`,
+          `Added ${uploadedItems.length} pages!`,
+        ),
+      );
+    } catch (err) {
+      showMessage(
+        "err",
+        err instanceof Error
+          ? err.message
+          : tr("Ошибка пакетной загрузки", "Batch upload failed"),
+      );
+    } finally {
+      setUploadingArt(false);
+      setQuickBatchProgress(null);
+    }
+  };
+
+  const handleUploadDirectAudio = async (
+    nodeId: string,
+    file: File,
+    channel: AudioChannel = "bgm",
+  ) => {
+    if (!detail || !allowAudio) return;
+    if (!detail.viewer.canManage) {
+      setAuthModalOpen(true);
+      return;
+    }
+    try {
+      const created = await uploadAudioAsset(file, detail.project.id);
+      if (created.audioUrl) {
+        updateSceneNode(nodeId, (sn) => ({
+          ...sn,
+          layers: [
+            ...sn.layers.filter(
+              (l) =>
+                l.content.type !== "audio" || l.content.channel !== channel,
+            ),
+            {
+              id: `aud-${channel}-${Math.random().toString(36).slice(2, 6)}`,
+              zIndex: 1,
+              content: {
+                type: "audio",
+                url: created.audioUrl!,
+                channel,
+                volume: channel === "sfx" ? 0.75 : 0.65,
+                crossfadeMs: channel === "sfx" ? 0 : 800,
+                loopTrack: channel !== "sfx",
+                action: "play",
+                startSec: 0,
+              },
+            },
+          ],
+        }));
+        const label =
+          channel === "bgm"
+            ? tr("Музыка (BGM)", "Music (BGM)")
+            : channel === "ambient"
+              ? tr("Атмосфера (Эмбиент)", "Ambient")
+              : tr("Звуковой эффект (SFX)", "Sound effect (SFX)");
+        showMessage("ok", `${label} ${tr("прикреплена.", "attached.")}`);
+      }
+    } catch (err) {
+      showMessage(
+        "err",
+        err instanceof Error
+          ? err.message
+          : tr("Ошибка загрузки аудио", "Audio upload failed"),
+      );
+    }
+  };
+
+  const handleUploadAchievementIcon = async (
+    file: File,
+  ): Promise<string | undefined> => {
+    if (!detail) return undefined;
+    if (!detail.viewer.canManage) {
+      setAuthModalOpen(true);
+      return undefined;
+    }
+    const ev = await uploadMediaInstant(file, {
+      projectId: detail.project.id,
+      maxTileHeight: 400,
+    });
+    const tile = ev.manifest?.tiles[0];
+    const url = tile ? pickBestUrl(tile, 480) : undefined;
+    if (url) {
+      showMessage(
+        "ok",
+        tr("Своя иконка достижения загружена.", "Custom award icon uploaded."),
+      );
+    }
+    return url;
+  };
+
+  const handleUploadSpriteOrFramePng = async (
+    file: File,
+    toastLabel = tr("PNG-спрайт персонажа загружен.", "PNG sprite uploaded."),
+  ): Promise<string | undefined> => {
+    if (!detail) return undefined;
+    if (!detail.viewer.canManage) {
+      setAuthModalOpen(true);
+      return undefined;
+    }
+    const ev = await uploadMediaInstant(file, {
+      projectId: detail.project.id,
+      maxTileHeight: 1400,
+    });
+    const tile = ev.manifest?.tiles[0];
+    const url = tile ? pickBestUrl(tile, 1280) : undefined;
+    if (url) {
+      showMessage("ok", toastLabel);
+    }
+    return url;
+  };
+
+  const handleUploadCustomFont = async (
+    file: File,
+  ): Promise<{ url: string; name: string } | undefined> => {
+    if (!detail) return undefined;
+    if (!detail.viewer.canManage) {
+      setAuthModalOpen(true);
+      return undefined;
+    }
+    try {
+      const created = await uploadFontAsset(file, detail.project.id);
+      if (created.audioUrl) {
+        const cleanName = file.name.replace(/\.(ttf|otf|woff2?)$/i, "");
+        showMessage(
+          "ok",
+          tr(
+            `Шрифт «${cleanName}» загружен для новеллы!`,
+            `Custom font '${cleanName}' uploaded!`,
+          ),
+        );
+        return { url: created.audioUrl, name: cleanName };
+      }
+    } catch (err) {
+      showMessage(
+        "err",
+        err instanceof Error
+          ? err.message
+          : tr("Ошибка загрузки шрифта", "Font upload failed"),
+      );
+    }
+    return undefined;
+  };
+
+  const selectedNode = useMemo(
+    () => nodes.find((n) => n.id === selectedNodeId)?.data.sceneNode ?? null,
+    [nodes, selectedNodeId],
+  );
+
+  const selectedLinearIndex = useMemo(() => {
+    if (!selectedNodeId) return 0;
+    const idx = orderedLinearNodes.findIndex((n) => n.id === selectedNodeId);
+    return idx >= 0 ? idx : 0;
+  }, [orderedLinearNodes, selectedNodeId]);
+
+  const selectedEdge = useMemo(
+    () => storyEdges.find((e) => e.id === selectedEdgeId) ?? null,
+    [storyEdges, selectedEdgeId],
+  );
+
+  const availableGroups = useMemo(() => {
+    const s = new Set<string>();
+    for (const n of nodes) {
+      if (n.data.sceneNode.group) s.add(n.data.sceneNode.group);
+    }
+    return Array.from(s);
+  }, [nodes]);
+
+  const sidebarItems = useMemo(() => {
+    const baseList = isLinearFormat
+      ? orderedLinearNodes
+      : nodes.map((n) => n.data.sceneNode);
+    const q = sceneQuery.trim().toLowerCase();
+    return baseList.filter((sn) => {
+      if (!isLinearFormat && groupFilter !== "all" && sn.group !== groupFilter) {
+        return false;
+      }
+      if (!q) return true;
+      const dlgText = sn.layers
+        .map((l) => (l.content.type === "dialogue" ? l.content.text : ""))
+        .join(" ");
+      return `${sn.title} ${sn.group ?? ""} ${dlgText}`
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [isLinearFormat, orderedLinearNodes, nodes, sceneQuery, groupFilter]);
+
+  const focusScene = (nodeId: string, openMobileInspector = false) => {
+    setSelectedNodeId(nodeId);
+    setSelectedEdgeId(null);
+    setRightOpen(true);
+    if (openMobileInspector) {
+      setMobilePane("inspector");
+    }
+    if (!isLinearFormat && nonlinearView === "graph") {
+      const target = nodes.find((n) => n.id === nodeId);
+      if (target) {
+        setCenter(target.position.x + 128, target.position.y + 90, {
+          zoom: 1,
+          duration: 280,
+        });
+      }
+    }
+  };
+
+  const selectAdjacentNode = (delta: -1 | 1) => {
+    const list = isLinearFormat
+      ? orderedLinearNodes
+      : nodes.map((n) => n.data.sceneNode);
+    if (list.length === 0) return;
+    const idx = list.findIndex((n) => n.id === selectedNodeId);
+    const nextIdx = idx + delta;
+    if (nextIdx >= 0 && nextIdx < list.length) {
+      setSelectedNodeId(list[nextIdx].id);
+      setSelectedEdgeId(null);
+    }
+  };
+
+  const errorDiagnostics = useMemo(
+    () =>
+      (report?.diagnostics ?? []).filter(
+        (d) => d.severity === "error" || d.severity === "warning",
+      ),
+    [report],
+  );
+
+  const hasAnyLinearArt = useMemo(
+    () =>
+      orderedLinearNodes.some((sn) =>
+        sn.layers.some((l) => l.content.type === "tiledImage"),
+      ),
+    [orderedLinearNodes],
+  );
+
+  const chapterHasPublishableArt = useMemo(
+    () =>
+      nodes.some(
+        (n) =>
+          (n.data.sceneNode.sprites?.length ?? 0) > 0 ||
+          n.data.sceneNode.layers.some((l) => l.content.type === "tiledImage"),
+      ),
+    [nodes],
+  );
+
+  const emptyNodes = useMemo(() => {
+    const sourceList = isLinearFormat
+      ? orderedLinearNodes
+      : nodes.map((n) => n.data.sceneNode);
+    return sourceList.filter((sn) => {
+      const hasArt = sn.layers.some((l) => l.content.type === "tiledImage");
+      if (isLinearFormat) {
+        return !hasArt;
+      }
+      const hasSprites = (sn.sprites?.length ?? 0) > 0;
+      const hasPuzzle = sn.kind === "puzzle" && Boolean(sn.puzzle);
+      if (hasArt || hasSprites || hasPuzzle) return false;
+      const dlgs = sn.layers.filter((l) => l.content.type === "dialogue");
+      if (dlgs.length === 0) return true;
+      return dlgs.every((d) => {
+        if (d.content.type !== "dialogue") return true;
+        const txt = d.content.text.trim();
+        return (
+          txt === "" ||
+          txt === "Финал сюжетной ветки." ||
+          txt === "End of story branch." ||
+          txt === "Введите реплику..." ||
+          txt === "Type dialogue..."
+        );
+      });
+    });
+  }, [isLinearFormat, orderedLinearNodes, nodes]);
+
+  const isReadyToPublish =
+    chapterHasPublishableArt &&
+    emptyNodes.length === 0 &&
+    Boolean(report?.isValid);
+
+  const handlePublish = async () => {
+    if (!detail || !chapter) return;
+    if (!detail.viewer.canManage) {
+      setAuthModalOpen(true);
+      return;
+    }
+    if (!chapterHasPublishableArt) {
+      showMessage(
+        "err",
+        tr(
+          "Загрузите хотя бы одну страницу или иллюстрацию перед публикацией главы.",
+          "Upload at least one page or illustration before publishing.",
+        ),
+      );
+      return;
+    }
+    if (emptyNodes.length > 0) {
+      showMessage(
+        "err",
+        tr(
+          `В главе остались пустые кадры или заглушки (${emptyNodes.length} шт.). Заполните их или удалите.`,
+          `Chapter still has ${emptyNodes.length} empty placeholder(s). Fill or delete them first.`,
+        ),
+      );
+      return;
+    }
+    setPublishing(true);
+    try {
+      await saveChapterGraph(
+        detail.project.slug,
+        chapter.slug,
+        latestGraphRef.current,
+        false,
+      );
+      const pub = await publishChapter(detail.project.slug, chapter.slug);
+      setChapter(pub);
+      setDetail((prev) =>
+        prev
+          ? { ...prev, project: { ...prev.project, isPublished: true } }
+          : prev,
+      );
+      setAutosaveLabel(tr("Опубликовано", "Published"));
+      showMessage(
+        "ok",
+        tr(
+          "Глава опубликована, тайтл теперь виден читателям в каталоге!",
+          "Chapter published! Your title is now live in the catalog.",
+        ),
+      );
+    } catch (err) {
+      if (err instanceof ApiRequestError && err.status === 422) {
+        showMessage(
+          "err",
+          tr(
+            "Исправьте незакрытые ветки перед публикацией.",
+            "Fix open dead-end branches before publishing.",
+          ),
+        );
+      } else {
+        showMessage(
+          "err",
+          err instanceof Error
+            ? err.message
+            : tr("Ошибка публикации", "Publish failed"),
+        );
+      }
+    } finally {
+      setPublishing(false);
+    }
+  };
+
+  const quickCreateVariable = useCallback(
+    (rawKey: string, initial: StateValue, description: string) => {
+      const clean = rawKey.trim().replace(/[^a-zA-Zа-яА-Я0-9_]/g, "_");
+      if (!clean) return;
+      if (variables[clean]) {
+        showMessage(
+          "ok",
+          tr(
+            `Переменная «${clean}» уже создана.`,
+            `Variable '${clean}' already exists.`,
+          ),
+        );
+        return;
+      }
+      pushHistoryBeforeMutation();
+      setVariables((prev) => ({
+        ...prev,
+        [clean]: { initial, description },
+      }));
+      showMessage(
+        "ok",
+        tr(
+          `Добавлена переменная «${clean}»!`,
+          `Added story variable '${clean}'!`,
+        ),
+      );
+    },
+    [variables, pushHistoryBeforeMutation, showMessage, tr],
+  );
+
+  // Count variable references across edges & scenes for Scratch clarity
+  const variableUsageCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const e of storyEdges) {
+      if (e.condition?.type === "compare") {
+        counts[e.condition.var] = (counts[e.condition.var] ?? 0) + 1;
+      }
+      for (const a of e.actions) {
+        counts[a.var] = (counts[a.var] ?? 0) + 1;
+      }
+    }
+    for (const fn of nodes) {
+      for (const a of fn.data.sceneNode.onEnterActions ?? []) {
+        counts[a.var] = (counts[a.var] ?? 0) + 1;
+      }
+      for (const l of fn.data.sceneNode.layers) {
+        if (l.visibleIf?.type === "compare") {
+          counts[l.visibleIf.var] = (counts[l.visibleIf.var] ?? 0) + 1;
+        }
+      }
+    }
+    return counts;
+  }, [storyEdges, nodes]);
+
+  if (loading) {
+    return (
+      <div className="h-dvh w-screen flex items-center justify-center bg-[var(--koma-bg)] text-sm text-[var(--koma-text-muted)]">
+        {tr("Загрузка конструктора...", "Loading Studio...")}
+      </div>
+    );
+  }
+
+  if (!detail) {
+    return (
+      <div className="h-dvh w-screen flex flex-col items-center justify-center gap-4 bg-[var(--koma-bg)] p-6 text-center text-[var(--koma-text)]">
+        <AlertCircle className="h-9 w-9 text-rose-400" />
+        <div className="space-y-1">
+          <h1 className="font-display text-2xl font-bold">
+            {tr("Произведение не найдено", "Title not found")}
+          </h1>
+          <p className="max-w-md text-xs text-[var(--koma-text-muted)]">
+            {tr(
+              "Проверьте адрес ссылки или откройте нужный проект через кабинет автора.",
+              "Check the URL or open your project from the Author Hub.",
+            )}
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <Link to="/author">
+            <Button size="sm" variant="plate">
+              {tr("Кабинет автора", "Author Hub")}
+            </Button>
+          </Link>
+          <Link to="/">
+            <Button size="sm" variant="outline">
+              {tr("На главную", "Home")}
+            </Button>
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
+  const humanDiagMap =
+    locale === "en" ? HUMAN_DIAGNOSTICS_EN : HUMAN_DIAGNOSTICS_RU;
+
+  const renderChapterAndLogicSidebarContent = () => (
+    <div className="divide-y divide-[var(--koma-border)] text-xs">
+      {/* Format Selector with Explicit Switch Confirmation */}
+      <div className="p-3.5 space-y-2">
+        <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--koma-text-muted)]">
+          {tr("Режим конструктора главы", "Chapter builder mode")}
+        </div>
+        <select
+          value={renderMode}
+          onChange={(e) => handleSwitchFormat(e.target.value as RenderMode)}
+          className="h-9 w-full rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)] px-2.5 text-xs font-semibold"
+        >
+          {(Object.keys(RENDER_MODE_FULL_LABELS) as RenderMode[]).map((k) => (
+            <option key={k} value={k}>
+              {renderModeLabelLocalized(k, locale)}
+            </option>
+          ))}
+        </select>
+        <p className="text-[11px] leading-relaxed text-[var(--koma-text-muted)]">
+          {isManga
+            ? tr(
+                "Классическая и веб-манга: чтение справа налево, парные развороты 2–3 и перетаскивание страниц мышью.",
+                "Manga: right-to-left reading, paired spreads, and mouse drag-and-drop page ordering.",
+              )
+            : isComic
+              ? tr(
+                  "Комикс и стрипы: чтение слева направо, свайп-карусель 1:1 / 4:5 и Guided View по кадрам.",
+                  "Comics & strips: left-to-right reading, swipe carousel, and Guided View panels.",
+                )
+              : isManhwa
+                ? tr(
+                    "Вертикальный вебтун: авто-нарезка полос до 20 000 px и смена фона на скролле.",
+                    "Vertical webtoon: seamless auto-sliced strips up to 20,000px.",
+                  )
+                : renderMode === "hybridComic"
+                  ? tr(
+                      "Интерактивный комикс: кликабельные хотспоты прямо на рисунке, облачка и развилки.",
+                      "Interactive comic: clickable hotspots, vector speech bubbles, and branching.",
+                    )
+                  : tr(
+                      "Визуальная новелла: холст 16:9 (до 20 спрайтов), таймлайн в стиле Adobe, свой шрифт и блоки логики.",
+                      "Visual novel: 16:9 stage (up to 20 sprites), Adobe-style timeline, custom font, and visual logic blocks.",
+                    )}
+        </p>
+      </div>
+
+      {/* Scene / Page Navigator List (with Drag-and-Drop in Linear Modes!) */}
+      <div className="p-3.5 space-y-2.5">
+        <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-[var(--koma-text-muted)]">
+          <span>
+            {isManga
+              ? `${tr("Страницы", "Pages")} (${orderedLinearNodes.length})`
+              : isComic
+                ? `${tr("Кадры", "Panels")} (${orderedLinearNodes.length})`
+                : isManhwa
+                  ? `${tr("Полосы", "Strips")} (${orderedLinearNodes.length})`
+                  : `${tr("Сцены", "Scenes")} (${nodes.length})`}
+          </span>
+          <button
+            type="button"
+            onClick={() => addSceneNode("scene")}
+            className="text-[var(--koma-accent)] hover:underline cursor-pointer"
+          >
+            {tr("+ Добавить", "+ Add")}
+          </button>
+        </div>
+
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3 w-3 -translate-y-1/2 text-[var(--koma-text-muted)]" />
+          <input
+            type="search"
+            value={sceneQuery}
+            onChange={(e) => setSceneQuery(e.target.value)}
+            placeholder={
+              isManhwa
+                ? tr("Поиск полосы...", "Search strip...")
+                : isComic
+                  ? tr("Поиск кадра...", "Search panel...")
+                  : isManga
+                    ? tr("Поиск страницы...", "Search page...")
+                    : tr(
+                        "Поиск по сценам и репликам...",
+                        "Search scenes & dialogue...",
+                      )
+            }
+            className="h-8 w-full rounded-md border border-[var(--koma-border)] bg-[var(--koma-bg)] pl-7 pr-2 text-xs"
+          />
+        </div>
+
+        {!isLinearFormat && availableGroups.length > 0 && (
+          <select
+            value={groupFilter}
+            onChange={(e) => setGroupFilter(e.target.value)}
+            className="h-8 w-full rounded-md border border-[var(--koma-border)] bg-[var(--koma-bg)] px-2 text-[11px]"
+          >
+            <option value="all">
+              {tr("Все акты / папки", "All acts / folders")}
+            </option>
+            {availableGroups.map((g) => (
+              <option key={g} value={g}>
+                {tr("Акт", "Act")}: {g}
+              </option>
+            ))}
+          </select>
+        )}
+
+        <div className="space-y-1 max-h-56 overflow-y-auto">
+          {sidebarItems.map((sn, idx) => {
+            const active = sn.id === selectedNodeId;
+            const canDragRow =
+              canManage && isLinearFormat && !sceneQuery.trim();
+            const isDropTarget = dragOverPageId === sn.id && draggedPageId !== sn.id;
+
+            return (
+              <div
+                key={sn.id}
+                draggable={canDragRow}
+                onDragStart={(e) => {
+                  if (!canDragRow) return;
+                  setDraggedPageId(sn.id);
+                  e.dataTransfer.effectAllowed = "move";
+                  e.dataTransfer.setData("application/x-koma-page", sn.id);
+                }}
+                onDragOver={(e) => {
+                  if (!canDragRow || !draggedPageId || draggedPageId === sn.id)
+                    return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                  e.dataTransfer.dropEffect = "move";
+                  setDragOverPageId(sn.id);
+                }}
+                onDrop={(e) => {
+                  if (!canDragRow) return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                  const fromId =
+                    draggedPageId ||
+                    e.dataTransfer.getData("application/x-koma-page");
+                  setDraggedPageId(null);
+                  setDragOverPageId(null);
+                  if (fromId && fromId !== sn.id) {
+                    reorderLinearNodeByDrop(fromId, sn.id);
+                  }
+                }}
+                onDragEnd={() => {
+                  setDraggedPageId(null);
+                  setDragOverPageId(null);
+                }}
+                onClick={() => focusScene(sn.id, true)}
+                className={`flex w-full items-center justify-between gap-1.5 rounded-md px-2 py-1.5 text-left text-xs transition-all cursor-pointer ${
+                  isDropTarget
+                    ? "ring-2 ring-[var(--koma-accent)] bg-[var(--koma-accent)]/15"
+                    : active
+                      ? "bg-[var(--koma-surface-elevated)] font-semibold text-[var(--koma-text)]"
+                      : "text-[var(--koma-text-muted)] hover:bg-[var(--koma-bg)] hover:text-[var(--koma-text)]"
+                } ${draggedPageId === sn.id ? "opacity-45" : ""}`}
+              >
+                <span className="flex items-center gap-1.5 min-w-0 truncate">
+                  {canDragRow && (
+                    <GripVertical className="h-3 w-3 shrink-0 opacity-50 cursor-grab" />
+                  )}
+                  <span className="truncate">
+                    {isLinearFormat
+                      ? `${(idx + 1).toString().padStart(2, "0")}. ${sn.title}`
+                      : sn.title}
+                  </span>
+                </span>
+                {!isLinearFormat && sn.id === entryNodeId && (
+                  <span className="shrink-0 rounded bg-[var(--koma-accent)] px-1.5 py-0.2 text-[9px] font-bold uppercase text-white">
+                    {tr("Старт", "Start")}
+                  </span>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Character Cards + Global Dialogue Style / Custom Font + Scratch Story Memory */}
+      {!isLinearFormat && (
+        <>
+          <div className="p-3.5 pb-2">
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setStyleModalOpen(true)}
+              className="w-full justify-start gap-2 text-xs"
+            >
+              <Palette className="h-3.5 w-3.5 text-[var(--koma-accent)]" />
+              {tr("Стиль реплик, шрифт и облачка", "Dialogue style, font & bubbles")}
+            </Button>
+          </div>
+
+          <CharacterRosterSidebarSection
+            characters={characters}
+            currentSceneSpriteCount={(selectedNode?.sprites ?? []).length}
+            onChangeCharacters={(next) => {
+              pushHistoryBeforeMutation();
+              setCharacters(next);
+            }}
+            onUploadEmotionPng={(f) =>
+              handleUploadSpriteOrFramePng(
+                f,
+                tr("Эмоция персонажа загружена.", "Character emotion uploaded."),
+              )
+            }
+            onSpawnCharacterIntoScene={
+              selectedNode
+                ? (charDef) => {
+                    const currCount = (selectedNode.sprites ?? []).length;
+                    if (currCount >= MAX_SPRITES_PER_SCENE) {
+                      showMessage(
+                        "err",
+                        tr(
+                          `На одной сцене максимум ${MAX_SPRITES_PER_SCENE} спрайтов.`,
+                          `Maximum ${MAX_SPRITES_PER_SCENE} sprites per scene.`,
+                        ),
+                      );
+                      return;
+                    }
+                    const firstEmo = Object.keys(charDef.emotions)[0];
+                    const imgUrl = firstEmo ? charDef.emotions[firstEmo] : "";
+                    if (!imgUrl) return;
+                    updateSceneNode(selectedNode.id, (sn) => {
+                      const existing = sn.sprites ?? [];
+                      if (existing.length >= MAX_SPRITES_PER_SCENE) return sn;
+                      const slot: SpriteSlot =
+                        existing.length === 0
+                          ? "center"
+                          : existing.length === 1
+                            ? "left"
+                            : "right";
+                      const defaultX =
+                        slot === "left" ? 0.24 : slot === "right" ? 0.76 : 0.5;
+                      return {
+                        ...sn,
+                        sprites: [
+                          ...existing,
+                          {
+                            id: `sp-${Math.random().toString(36).slice(2, 6)}`,
+                            characterId: charDef.id,
+                            characterName: charDef.name,
+                            emotion: firstEmo,
+                            imageUrl: imgUrl,
+                            slot,
+                            x: defaultX,
+                            y: 1.0,
+                            scale: 1.0,
+                            rotation: 0,
+                            opacity: 1.0,
+                            zOrder: existing.length,
+                            motion: "idleBreathing",
+                          },
+                        ],
+                      };
+                    });
+                    showMessage(
+                      "ok",
+                      tr(
+                        `Персонаж «${charDef.name}» добавлен на сцену.`,
+                        `Added '${charDef.name}' to scene.`,
+                      ),
+                    );
+                  }
+                : undefined
+            }
+          />
+
+          {/* Scratch-Inspired Story Memory (Variables) */}
+          <div className="p-3.5 space-y-2.5">
+            <div className="flex items-center justify-between gap-1">
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-amber-300">
+                <Blocks className="h-3.5 w-3.5" />
+                {tr("Память истории (Scratch)", "Story memory (Variables)")}
+              </span>
+            </div>
+
+            <p className="text-[11px] leading-relaxed text-[var(--koma-text-muted)]">
+              {tr(
+                "Создайте счётчики или флажки Да/Нет и собирайте условия во вкладке «Логика» как цветные кубики:",
+                "Create counters or Yes/No flags and snap conditions together in the Logic tab:",
+              )}
+            </p>
+
+            {/* 1-Click Starter Variable Chips */}
+            <div className="flex flex-wrap gap-1">
+              <button
+                type="button"
+                onClick={() =>
+                  quickCreateVariable(
+                    tr("Доверие", "Trust"),
+                    0,
+                    tr("Отношения", "Relationship"),
+                  )
+                }
+                className="rounded border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 text-[10px] font-semibold text-amber-200 hover:bg-amber-500/20 cursor-pointer"
+              >
+                {tr("+ ❤️ Доверие (0)", "+ ❤️ Trust (0)")}
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  quickCreateVariable(
+                    tr("Ключ_найден", "Has_Key"),
+                    false,
+                    tr("Предмет", "Item"),
+                  )
+                }
+                className="rounded border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-200 hover:bg-emerald-500/20 cursor-pointer"
+              >
+                {tr("+ 🗝 Ключ (Нет)", "+ 🗝 Has_Key (No)")}
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  quickCreateVariable(
+                    tr("Карма", "Karma"),
+                    0,
+                    tr("Мораль", "Morality"),
+                  )
+                }
+                className="rounded border border-sky-500/35 bg-sky-500/10 px-2 py-0.5 text-[10px] font-semibold text-sky-200 hover:bg-sky-500/20 cursor-pointer"
+              >
+                {tr("+ ⚡ Карма (0)", "+ ⚡ Karma (0)")}
+              </button>
+            </div>
+
+            <div className="space-y-1">
+              {Object.entries(variables).map(([name, def]) => {
+                const isBool = typeof def.initial === "boolean";
+                const usedCount = variableUsageCounts[name] ?? 0;
+                return (
+                  <div
+                    key={name}
+                    className="flex items-center justify-between gap-1.5 rounded-md border border-[var(--koma-border)] bg-[var(--koma-bg)] px-2.5 py-1.5 text-xs"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        <span className="truncate font-bold text-[11px]">
+                          {name}
+                        </span>
+                        <span
+                          className={`shrink-0 rounded px-1.5 py-0.2 text-[9px] font-bold ${
+                            isBool
+                              ? "bg-emerald-500/15 text-emerald-300"
+                              : "bg-amber-500/15 text-amber-300"
+                          }`}
+                        >
+                          {isBool
+                            ? def.initial
+                              ? tr("Да", "Yes")
+                              : tr("Нет", "No")
+                            : `${tr("Старт", "Init")}: ${String(def.initial)}`}
+                        </span>
+                      </div>
+                      <div className="text-[9px] text-[var(--koma-text-muted)]">
+                        {isBool
+                          ? tr("Флажок (Да / Нет)", "Flag (Yes / No)")
+                          : tr("Счётчик (число)", "Counter (number)")}{" "}
+                        · {tr("в блоках:", "used:")} {usedCount}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        pushHistoryBeforeMutation();
+                        const copy = { ...variables };
+                        delete copy[name];
+                        setVariables(copy);
+                      }}
+                      className="text-[var(--koma-text-muted)] hover:text-rose-400 cursor-pointer"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const clean = newVarName
+                  .trim()
+                  .replace(/[^a-zA-Zа-яА-Я0-9_]/g, "_");
+                if (!clean) return;
+                pushHistoryBeforeMutation();
+                const initVal: StateValue =
+                  newVarKind === "bool" ? false : newVarKind === "int" ? 0 : "";
+                setVariables({ ...variables, [clean]: { initial: initVal } });
+                setNewVarName("");
+              }}
+              className="space-y-1.5 pt-1"
+            >
+              <div className="flex gap-1">
+                <input
+                  type="text"
+                  placeholder={tr("имя_счётчика", "counter_name")}
+                  value={newVarName}
+                  onChange={(e) => setNewVarName(e.target.value)}
+                  className="min-w-0 flex-1 rounded-md border border-[var(--koma-border)] bg-[var(--koma-bg)] px-2 py-1 text-xs"
+                />
+                <select
+                  value={newVarKind}
+                  onChange={(e) =>
+                    setNewVarKind(e.target.value as "int" | "bool" | "text")
+                  }
+                  className="rounded-md border border-[var(--koma-border)] bg-[var(--koma-bg)] px-1.5 py-1 text-xs"
+                >
+                  <option value="int">{tr("Счётчик", "Counter")}</option>
+                  <option value="bool">{tr("Да/Нет", "Yes/No")}</option>
+                </select>
+              </div>
+              <Button
+                type="submit"
+                size="sm"
+                variant="secondary"
+                className="w-full"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                {tr("Создать свою переменную", "Create custom variable")}
+              </Button>
+            </form>
+          </div>
+        </>
+      )}
+    </div>
+  );
+
+  // ==========================================================================
+  // SPECIALIZED WORKSPACE 1: MANGAKA & COMIC PAGE STORYBOARD GRID (WITH MOUSE DND!)
+  // ==========================================================================
+  const renderMangaStoryboardWorkspace = () => (
+    <div
+      onDragOver={(e) => {
+        if (!Array.from(e.dataTransfer.types).includes("Files")) return;
+        e.preventDefault();
+        if (canManage) setDropActive(true);
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target) setDropActive(false);
+      }}
+      onDrop={(e) => {
+        if (!Array.from(e.dataTransfer.types).includes("Files")) return;
+        e.preventDefault();
+        setDropActive(false);
+        if (e.dataTransfer.files?.length) {
+          void handleQuickDropOrPickFiles(e.dataTransfer.files);
+        }
+      }}
+      className={`flex-1 h-full overflow-y-auto p-4 sm:p-6 space-y-5 transition-colors ${
+        dropActive
+          ? "bg-[var(--koma-accent)]/10 ring-2 ring-inset ring-[var(--koma-accent)]"
+          : ""
+      }`}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--koma-border-strong)] bg-[var(--koma-surface)] p-4">
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <BookOpen className="h-4 w-4 text-[var(--koma-accent)]" />
+            <h2 className="font-display text-xl sm:text-2xl font-bold">
+              {isComic
+                ? tr(
+                    "Раскадровка комикса и стрипов",
+                    "Comic & strip storyboard",
+                  )
+                : tr("Раскадровка страниц манги", "Manga page storyboard")}
+            </h2>
+          </div>
+          <p className="text-xs text-[var(--koma-text-muted)]">
+            {isComic
+              ? tr(
+                  `Кадров: ${orderedLinearNodes.length} · Зажмите карточку мышью, чтобы поменять порядок кадров местами`,
+                  `Panels: ${orderedLinearNodes.length} · Drag cards with the mouse to reorder panels`,
+                )
+              : tr(
+                  `Страниц: ${orderedLinearNodes.length} · Зажмите страницу левой кнопкой мыши, чтобы перетащить её на нужное место`,
+                  `Pages: ${orderedLinearNodes.length} · Hold mouse button on any page card to drag & reorder`,
+                )}
+          </p>
+
+          {canManage && isComic && (
+            <div className="inline-flex items-center rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)] p-0.5 text-[11px] font-semibold">
+              <button
+                type="button"
+                onClick={() => {
+                  pushHistoryBeforeMutation();
+                  setComicSubmode("paged");
+                }}
+                className={`rounded-md px-2.5 py-1 cursor-pointer ${
+                  comicSubmode !== "carousel"
+                    ? "bg-[var(--koma-ink-plate)] text-[var(--koma-ink-plate-fg)]"
+                    : "text-[var(--koma-text-muted)] hover:text-[var(--koma-text)]"
+                }`}
+              >
+                {tr("Постраничный комикс →", "Paged comic →")}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  pushHistoryBeforeMutation();
+                  setComicSubmode("carousel");
+                }}
+                className={`rounded-md px-2.5 py-1 cursor-pointer ${
+                  comicSubmode === "carousel"
+                    ? "bg-[var(--koma-ink-plate)] text-[var(--koma-ink-plate-fg)]"
+                    : "text-[var(--koma-text-muted)] hover:text-[var(--koma-text)]"
+                }`}
+              >
+                {tr("Свайп-карусель (1:1 · 4:5)", "Swipe carousel (1:1 · 4:5)")}
+              </button>
+            </div>
+          )}
+
+          {canManage && isManga && (
+            <div className="flex flex-wrap items-center gap-3 pt-0.5 text-[11px]">
+              <label className="inline-flex items-center gap-1.5 rounded-md border border-[var(--koma-border)] bg-[var(--koma-bg)] px-2.5 py-1 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={coverSpreadOffset}
+                  onChange={(e) => {
+                    pushHistoryBeforeMutation();
+                    setCoverSpreadOffset(e.target.checked);
+                  }}
+                  className="h-3.5 w-3.5 accent-[var(--koma-accent)]"
+                />
+                <span>
+                  {tr(
+                    "Смещение обложки (развороты 2–3, 4–5)",
+                    "Offset cover (pair pages 2–3, 4–5)",
+                  )}
+                </span>
+              </label>
+
+              <label className="inline-flex items-center gap-1.5 rounded-md border border-[var(--koma-border)] bg-[var(--koma-bg)] px-2.5 py-1 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={screentoneCrisp}
+                  onChange={(e) => {
+                    pushHistoryBeforeMutation();
+                    setScreentoneCrisp(e.target.checked);
+                  }}
+                  className="h-3.5 w-3.5 accent-[var(--koma-accent)]"
+                />
+                <span>
+                  {tr(
+                    "Чёткие скринтоны без мыла (WebP 92%)",
+                    "Crisp screentones (WebP 92%)",
+                  )}
+                </span>
+              </label>
+            </div>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {canManage && (
+            <>
+              <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md bg-[var(--koma-ink-plate)] px-3 text-xs font-bold text-[var(--koma-ink-plate-fg)] hover:bg-[var(--koma-accent)] hover:text-white">
+                <Layers className="h-3.5 w-3.5" />
+                <span>
+                  {quickBatchProgress
+                    ? `WebP: ${quickBatchProgress.done}/${quickBatchProgress.total}...`
+                    : isComic
+                      ? tr("+ Выбрать кадры выпуска", "+ Select comic panels")
+                      : tr(
+                          "+ Выбрать все страницы главы",
+                          "+ Select chapter pages",
+                        )}
+                </span>
+                <input
+                  type="file"
+                  multiple
+                  accept="image/png,image/jpeg,image/webp"
+                  onChange={(e) => {
+                    if (e.target.files?.length) {
+                      void handleQuickDropOrPickFiles(e.target.files);
+                    }
+                    e.target.value = "";
+                  }}
+                  className="hidden"
+                />
+              </label>
+
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => addLinearPageOrStrip()}
+              >
+                <Plus className="h-3.5 w-3.5" />
+                {isComic
+                  ? tr("Пустой кадр", "Blank panel")
+                  : tr("Пустая стр.", "Blank page")}
+              </Button>
+            </>
+          )}
+        </div>
+      </div>
+
+      {canManage && !hasAnyLinearArt && (
+        <label className="flex flex-col items-center justify-center gap-2.5 rounded-xl border-2 border-dashed border-[var(--koma-accent)]/60 bg-[var(--koma-surface)]/75 p-8 text-center transition-colors hover:border-[var(--koma-accent)] hover:bg-[var(--koma-surface)] cursor-pointer">
+          <Layers className="h-8 w-8 text-[var(--koma-accent)]" />
+          <div className="font-display text-2xl font-bold">
+            {isComic
+              ? tr(
+                  "Быстрый выпуск комикса или стрипа за 30 секунд",
+                  "Publish a comic or strip in 30 seconds",
+                )
+              : tr(
+                  "Быстрый релиз манги за 30 секунд",
+                  "Publish a manga chapter in 30 seconds",
+                )}
+          </div>
+          <p className="max-w-lg text-xs text-[var(--koma-text-muted)]">
+            {tr(
+              "Перетащите сюда папку готовых страниц (01.png, 02.png...) или нажмите для выбора файлов. Обложка тайтла, порядок чтения и тизер выставятся автоматически.",
+              "Drop a folder of pages (01.png, 02.png...) or click to browse. Cover art, reading order, and feed teaser are set automatically.",
+            )}
+          </p>
+          <span className="mt-1 inline-flex h-9 items-center gap-2 rounded-lg bg-[var(--koma-ink-plate)] px-4 text-xs font-bold text-[var(--koma-ink-plate-fg)]">
+            <ImagePlus className="h-4 w-4" />
+            {isComic
+              ? tr(
+                  "Выбрать файлы кадров (PNG / JPG / WebP)",
+                  "Select panel files (PNG / JPG / WebP)",
+                )
+              : tr(
+                  "Выбрать файлы страниц (PNG / JPG / WebP)",
+                  "Select page files (PNG / JPG / WebP)",
+                )}
+          </span>
+          <input
+            type="file"
+            multiple
+            accept="image/png,image/jpeg,image/webp"
+            onChange={(e) => {
+              if (e.target.files?.length) {
+                void handleQuickDropOrPickFiles(e.target.files);
+              }
+              e.target.value = "";
+            }}
+            className="hidden"
+          />
+        </label>
+      )}
+
+      <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
+        {orderedLinearNodes.map((page, idx) => {
+          const isSelected = page.id === selectedNodeId;
+          const isDragged = draggedPageId === page.id;
+          const isDropTarget =
+            dragOverPageId === page.id && draggedPageId !== page.id;
+
+          const imgLayer = page.layers.find(
+            (
+              l,
+            ): l is Layer & {
+              content: Extract<Layer["content"], { type: "tiledImage" }>;
+            } => l.content.type === "tiledImage",
+          );
+          const tile = imgLayer?.content.tiles[0];
+          const url = tile ? pickBestUrl(tile, 480) : undefined;
+          const isSpread = imgLayer?.content.objectFit === "spread";
+
+          return (
+            <div
+              key={page.id}
+              draggable={canManage && orderedLinearNodes.length > 1}
+              onDragStart={(e) => {
+                if (!canManage) return;
+                setDraggedPageId(page.id);
+                e.dataTransfer.effectAllowed = "move";
+                e.dataTransfer.setData("application/x-koma-page", page.id);
+              }}
+              onDragOver={(e) => {
+                if (!canManage || !draggedPageId || draggedPageId === page.id)
+                  return;
+                e.preventDefault();
+                e.stopPropagation();
+                e.dataTransfer.dropEffect = "move";
+                setDragOverPageId(page.id);
+              }}
+              onDragLeave={() => {
+                if (dragOverPageId === page.id) setDragOverPageId(null);
+              }}
+              onDrop={(e) => {
+                if (!canManage) return;
+                if (Array.from(e.dataTransfer.types).includes("Files")) return;
+                e.preventDefault();
+                e.stopPropagation();
+                const fromId =
+                  draggedPageId ||
+                  e.dataTransfer.getData("application/x-koma-page");
+                setDraggedPageId(null);
+                setDragOverPageId(null);
+                if (fromId && fromId !== page.id) {
+                  reorderLinearNodeByDrop(fromId, page.id);
+                }
+              }}
+              onDragEnd={() => {
+                setDraggedPageId(null);
+                setDragOverPageId(null);
+              }}
+              onClick={() => focusScene(page.id, false)}
+              className={`group flex flex-col overflow-hidden rounded-xl border bg-[var(--koma-surface)] transition-all cursor-pointer ${
+                isSpread ? "col-span-2" : ""
+              } ${
+                isDropTarget
+                  ? "border-emerald-400 ring-2 ring-emerald-400 scale-[1.02] shadow-2xl"
+                  : isSelected
+                    ? "border-[var(--koma-accent)] ring-2 ring-[var(--koma-accent)]/35 shadow-lg"
+                    : "border-[var(--koma-border)] hover:border-[var(--koma-border-strong)]"
+              } ${isDragged ? "opacity-40 scale-95" : ""}`}
+            >
+              <div
+                className={`relative w-full overflow-hidden bg-[var(--koma-bg)] ${
+                  isSpread
+                    ? "aspect-[3/2]"
+                    : isComic && comicSubmode === "carousel"
+                      ? "aspect-square"
+                      : "aspect-[3/4]"
+                }`}
+              >
+                {url ? (
+                  <CoverThumbnail
+                    url={url}
+                    thumbhash={tile?.thumbhash}
+                    alt={page.title}
+                    className="h-full w-full pointer-events-none"
+                  />
+                ) : (
+                  <label
+                    onClick={(e) => e.stopPropagation()}
+                    className="flex h-full w-full flex-col items-center justify-center gap-2 p-4 text-center text-xs text-[var(--koma-text-muted)] hover:text-[var(--koma-text)] cursor-pointer"
+                  >
+                    <ImagePlus className="h-6 w-6 text-[var(--koma-accent)]" />
+                    <span>
+                      {isComic
+                        ? tr(
+                            "Нажмите, чтобы загрузить кадр",
+                            "Click to upload panel",
+                          )
+                        : tr(
+                            "Нажмите, чтобы загрузить страницу",
+                            "Click to upload page",
+                          )}
+                    </span>
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        if (f) handleUploadSceneArtwork(page.id, f);
+                        e.target.value = "";
+                      }}
+                      className="hidden"
+                    />
+                  </label>
+                )}
+
+                <div className="pointer-events-none absolute inset-x-0 top-0 flex items-center justify-between p-2">
+                  <span className="inline-flex items-center gap-1 rounded bg-black/80 px-2 py-0.5 font-mono-tech text-[11px] font-bold text-white">
+                    {canManage && orderedLinearNodes.length > 1 && (
+                      <GripVertical className="h-3 w-3 text-white/70" />
+                    )}
+                    {(idx + 1).toString().padStart(2, "0")}
+                  </span>
+                  <div className="flex items-center gap-1">
+                    {isSpread && (
+                      <span className="rounded bg-[var(--koma-accent)] px-1.5 py-0.5 text-[9px] font-bold uppercase text-white">
+                        {tr("Разворот", "Spread")}
+                      </span>
+                    )}
+                    {page.achievement && (
+                      <span
+                        title={page.achievement.title}
+                        className="flex h-5 w-5 items-center justify-center rounded bg-amber-500 text-black"
+                      >
+                        <Award className="h-3 w-3" />
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-1.5 p-2.5 text-xs">
+                <div className="truncate font-semibold">{page.title}</div>
+                <div
+                  className="flex items-center justify-between gap-1 border-t border-[var(--koma-border)] pt-1.5"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div className="flex items-center gap-0.5">
+                    <button
+                      type="button"
+                      disabled={idx === 0}
+                      onClick={() => moveLinearNodeOrder(page.id, -1)}
+                      title={tr("Переместить раньше", "Move earlier")}
+                      className="rounded border border-[var(--koma-border)] bg-[var(--koma-bg)] p-1 hover:border-[var(--koma-accent)] disabled:opacity-30 cursor-pointer"
+                    >
+                      <ArrowLeft className="h-3 w-3" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={idx === orderedLinearNodes.length - 1}
+                      onClick={() => moveLinearNodeOrder(page.id, 1)}
+                      title={tr("Переместить позже", "Move later")}
+                      className="rounded border border-[var(--koma-border)] bg-[var(--koma-bg)] p-1 hover:border-[var(--koma-accent)] disabled:opacity-30 cursor-pointer"
+                    >
+                      <ArrowRight className="h-3 w-3" />
+                    </button>
+                  </div>
+
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => focusScene(page.id, true)}
+                      className="rounded bg-[var(--koma-bg)] px-2 py-0.5 text-[10px] font-semibold hover:text-[var(--koma-accent)] cursor-pointer"
+                    >
+                      {tr("Настроить", "Setup")}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => deleteSceneNodes([page.id])}
+                      title={tr("Удалить", "Delete")}
+                      className="p-1 text-[var(--koma-text-muted)] hover:text-rose-400 cursor-pointer"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+
+  // ==========================================================================
+  // SPECIALIZED WORKSPACE 2: MANHWA / WEBTOON GAPLESS VERTICAL SEAM CHECKER (WITH MOUSE DND!)
+  // ==========================================================================
+  const renderManhwaSeamWorkspace = () => (
+    <div
+      ref={manhwaScrollerRef}
+      onDragOver={(e) => {
+        if (!Array.from(e.dataTransfer.types).includes("Files")) return;
+        e.preventDefault();
+        if (canManage) setDropActive(true);
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target) setDropActive(false);
+      }}
+      onDrop={(e) => {
+        if (!Array.from(e.dataTransfer.types).includes("Files")) return;
+        e.preventDefault();
+        setDropActive(false);
+        if (e.dataTransfer.files?.length) {
+          void handleQuickDropOrPickFiles(e.dataTransfer.files);
+        }
+      }}
+      className={`flex-1 h-full overflow-y-auto p-4 sm:p-6 space-y-5 transition-colors ${
+        dropActive
+          ? "bg-[var(--koma-accent)]/10 ring-2 ring-inset ring-[var(--koma-accent)]"
+          : ""
+      }`}
+    >
+      <div className="mx-auto max-w-4xl flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--koma-border-strong)] bg-[var(--koma-surface)] p-4">
+        <div>
+          <h2 className="font-display text-xl sm:text-2xl font-bold">
+            {tr(
+              "Вертикальная лента и проверка стыков",
+              "Vertical strip & seam checker",
+            )}
+          </h2>
+          <p className="text-xs text-[var(--koma-text-muted)]">
+            {tr("Фрагментов в эпизоде:", "Strips in episode:")}{" "}
+            <strong>{orderedLinearNodes.length}</strong> ·{" "}
+            {tr(
+              "Полосы склеиваются без зазоров и перетаскиваются мышью",
+              "Gapless strips with mouse drag-and-drop ordering",
+            )}
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <div className="inline-flex items-center rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)] p-0.5">
+            <button
+              type="button"
+              onClick={() => setManhwaPreviewWidth(390)}
+              className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-semibold cursor-pointer ${
+                manhwaPreviewWidth === 390
+                  ? "bg-[var(--koma-ink-plate)] text-[var(--koma-ink-plate-fg)]"
+                  : "text-[var(--koma-text-muted)]"
+              }`}
+            >
+              <Smartphone className="h-3 w-3" />
+              390px
+            </button>
+            <button
+              type="button"
+              onClick={() => setManhwaPreviewWidth(680)}
+              className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-semibold cursor-pointer ${
+                manhwaPreviewWidth === 680
+                  ? "bg-[var(--koma-ink-plate)] text-[var(--koma-ink-plate-fg)]"
+                  : "text-[var(--koma-text-muted)]"
+              }`}
+            >
+              <Monitor className="h-3 w-3" />
+              680px
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setShowManhwaSeamBorders((v) => !v)}
+            className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold cursor-pointer ${
+              showManhwaSeamBorders
+                ? "border-[var(--koma-accent)] bg-[var(--koma-accent)]/15 text-[var(--koma-accent)]"
+                : "border-[var(--koma-border)] bg-[var(--koma-bg)] text-[var(--koma-text-muted)]"
+            }`}
+          >
+            {showManhwaSeamBorders
+              ? tr("Скрыть швы", "Hide seams")
+              : tr("Показать швы", "Show seams")}
+          </button>
+
+          {canManage && (
+            <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md bg-[var(--koma-ink-plate)] px-3 text-xs font-bold text-[var(--koma-ink-plate-fg)] hover:bg-[var(--koma-accent)] hover:text-white">
+              <Layers className="h-3.5 w-3.5" />
+              <span>
+                {quickBatchProgress
+                  ? `${quickBatchProgress.done}/${quickBatchProgress.total}`
+                  : tr("+ Загрузить полосы", "+ Upload strips")}
+              </span>
+              <input
+                type="file"
+                multiple
+                accept="image/png,image/jpeg,image/webp"
+                onChange={(e) => {
+                  if (e.target.files?.length) {
+                    void handleQuickDropOrPickFiles(e.target.files);
+                  }
+                  e.target.value = "";
+                }}
+                className="hidden"
+              />
+            </label>
+          )}
+        </div>
+      </div>
+
+      <div
+        style={{ maxWidth: `${manhwaPreviewWidth}px` }}
+        className="mx-auto w-full overflow-hidden rounded-xl border border-[var(--koma-border-strong)] bg-[#070a0f] shadow-2xl"
+      >
+        {orderedLinearNodes.map((sliceNode, idx) => {
+          const isSelected = sliceNode.id === selectedNodeId;
+          const isDropTarget =
+            dragOverPageId === sliceNode.id && draggedPageId !== sliceNode.id;
+          const imgLayer = sliceNode.layers.find(
+            (
+              l,
+            ): l is Layer & {
+              content: Extract<Layer["content"], { type: "tiledImage" }>;
+            } => l.content.type === "tiledImage",
+          );
+
+          return (
+            <div
+              key={sliceNode.id}
+              draggable={canManage && orderedLinearNodes.length > 1}
+              onDragStart={(e) => {
+                if (!canManage) return;
+                setDraggedPageId(sliceNode.id);
+                e.dataTransfer.effectAllowed = "move";
+                e.dataTransfer.setData("application/x-koma-page", sliceNode.id);
+              }}
+              onDragOver={(e) => {
+                if (
+                  !canManage ||
+                  !draggedPageId ||
+                  draggedPageId === sliceNode.id
+                )
+                  return;
+                e.preventDefault();
+                e.stopPropagation();
+                setDragOverPageId(sliceNode.id);
+              }}
+              onDrop={(e) => {
+                if (!canManage) return;
+                if (Array.from(e.dataTransfer.types).includes("Files")) return;
+                e.preventDefault();
+                e.stopPropagation();
+                const fromId =
+                  draggedPageId ||
+                  e.dataTransfer.getData("application/x-koma-page");
+                setDraggedPageId(null);
+                setDragOverPageId(null);
+                if (fromId && fromId !== sliceNode.id) {
+                  reorderLinearNodeByDrop(fromId, sliceNode.id);
+                }
+              }}
+              onDragEnd={() => {
+                setDraggedPageId(null);
+                setDragOverPageId(null);
+              }}
+              onClick={() => focusScene(sliceNode.id, false)}
+              className={`group relative cursor-pointer ${
+                showManhwaSeamBorders
+                  ? "border-b-2 border-dashed border-amber-400/80"
+                  : ""
+              } ${
+                isDropTarget
+                  ? "ring-4 ring-inset ring-emerald-400"
+                  : isSelected
+                    ? "ring-2 ring-inset ring-[var(--koma-accent)]"
+                    : ""
+              }`}
+            >
+              {imgLayer ? (
+                <VirtualizedTileStrip
+                  tiles={imgLayer.content.tiles}
+                  totalWidth={imgLayer.content.totalWidth}
+                  totalHeight={imgLayer.content.totalHeight}
+                  scrollContainerRef={manhwaScrollerRef}
+                />
+              ) : (
+                <label
+                  onClick={(e) => e.stopPropagation()}
+                  className="flex min-h-[220px] flex-col items-center justify-center gap-2 border-b border-[var(--koma-border)] bg-[var(--koma-surface)] p-6 text-center text-xs text-[var(--koma-text-muted)] hover:text-[var(--koma-text)] cursor-pointer"
+                >
+                  <ImagePlus className="h-6 w-6 text-[var(--koma-accent)]" />
+                  <span className="font-semibold text-[var(--koma-text)]">
+                    {sliceNode.title}
+                  </span>
+                  <span>
+                    {tr(
+                      "Загрузить вертикальную полосу (PNG / JPG / WebP)",
+                      "Upload vertical strip (PNG / JPG / WebP)",
+                    )}
+                  </span>
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) handleUploadSceneArtwork(sliceNode.id, f);
+                      e.target.value = "";
+                    }}
+                    className="hidden"
+                  />
+                </label>
+              )}
+
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className={`absolute right-2 top-2 z-20 flex items-center gap-1 rounded-lg border border-white/20 bg-black/80 px-2 py-1 text-[10px] text-white backdrop-blur-sm transition-opacity ${
+                  isSelected || showManhwaSeamBorders
+                    ? "opacity-100"
+                    : "opacity-100 sm:opacity-0 sm:group-hover:opacity-100"
+                }`}
+              >
+                {canManage && orderedLinearNodes.length > 1 && (
+                  <GripVertical className="h-3 w-3 text-white/60 cursor-grab" />
+                )}
+                <span className="font-mono-tech font-bold px-1">
+                  #{(idx + 1).toString().padStart(2, "0")}
+                </span>
+                <button
+                  type="button"
+                  disabled={idx === 0}
+                  onClick={() => moveLinearNodeOrder(sliceNode.id, -1)}
+                  title={tr("Поднять выше", "Move up")}
+                  className="p-1 hover:text-[var(--koma-accent)] disabled:opacity-30 cursor-pointer"
+                >
+                  <ArrowUp className="h-3 w-3" />
+                </button>
+                <button
+                  type="button"
+                  disabled={idx === orderedLinearNodes.length - 1}
+                  onClick={() => moveLinearNodeOrder(sliceNode.id, 1)}
+                  title={tr("Опустить ниже", "Move down")}
+                  className="p-1 hover:text-[var(--koma-accent)] disabled:opacity-30 cursor-pointer"
+                >
+                  <ArrowDown className="h-3 w-3" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => focusScene(sliceNode.id, true)}
+                  className="rounded bg-white/15 px-1.5 py-0.5 font-semibold hover:bg-[var(--koma-accent)] cursor-pointer"
+                >
+                  {tr("Опции", "Setup")}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => deleteSceneNodes([sliceNode.id])}
+                  title={tr("Удалить полосу", "Delete strip")}
+                  className="p-1 hover:text-rose-400 cursor-pointer"
+                >
+                  <Trash2 className="h-3 w-3" />
+                </button>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+
+  // ==========================================================================
+  // SPECIALIZED WORKSPACE 3 & 4: VN & INTERACTIVE COMIC NODE GRAPH + STAGE CANVAS
+  // ==========================================================================
+  const renderNonlinearGraphWorkspace = () => {
+    if (nonlinearView === "stage" && selectedNode) {
+      const idx = Math.max(
+        0,
+        nodes.findIndex((n) => n.id === selectedNode.id),
+      );
+      return (
+        <SceneCanvasWorkspace
+          node={selectedNode}
+          renderMode={renderMode}
+          nodeIndex={idx}
+          totalNodes={nodes.length}
+          outgoingEdges={storyEdges.filter((e) => e.from === selectedNode.id)}
+          characters={characters}
+          dialogueTheme={dialogueTheme}
+          onChangeNode={(nextNode) =>
+            updateSceneNode(selectedNode.id, () => nextNode)
+          }
+          onUpdateEdge={(updated) => {
+            pushHistoryBeforeMutation();
+            setStoryEdges((eds) =>
+              eds.map((e) => (e.id === updated.id ? updated : e)),
+            );
+          }}
+          onUploadAudioDirect={
+            allowAudio && canManage
+              ? (file, ch) => handleUploadDirectAudio(selectedNode.id, file, ch)
+              : undefined
+          }
+          onBackToGraph={() => setNonlinearView("graph")}
+          onSelectAdjacentNode={selectAdjacentNode}
+          onContinueScene={() => continueSceneNode(selectedNode.id)}
+          onPlayFromHere={() => {
+            setPlaytestStartNode(selectedNode.id);
+            setPlaytestOpen(true);
+          }}
+          onOpenDialogueStyle={() => setStyleModalOpen(true)}
+          onOpenBatchScript={() => setBatchScriptOpen(true)}
+        />
+      );
+    }
+
+    return (
+      <div className="relative flex-1 h-full flex flex-col">
+        {/* Top Floating Mode Pill: Node Graph vs Full Stage Canvas vs Scene Grid */}
+        <div className="absolute left-3 top-3 z-20 flex flex-wrap items-center gap-1 rounded-lg border border-[var(--koma-border-strong)] bg-[var(--koma-surface)]/95 p-1 text-xs shadow-lg backdrop-blur-sm">
+          <button
+            type="button"
+            onClick={() => setNonlinearView("graph")}
+            className={`rounded-md px-2.5 py-1 font-semibold cursor-pointer ${
+              nonlinearView === "graph"
+                ? "bg-[var(--koma-ink-plate)] text-[var(--koma-ink-plate-fg)]"
+                : "text-[var(--koma-text-muted)] hover:text-[var(--koma-text)]"
+            }`}
+          >
+            {tr("Граф ветвлений", "Story Graph")}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (!selectedNodeId && nodes[0]) {
+                setSelectedNodeId(nodes[0].id);
+              }
+              setNonlinearView("stage");
+            }}
+            title={tr(
+              "Открыть большой холст сцены (или дважды кликните по узлу графа)",
+              "Open full Stage Canvas (or double-click any graph node)",
+            )}
+            className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-semibold cursor-pointer ${
+              nonlinearView === "stage"
+                ? "bg-[var(--koma-ink-plate)] text-[var(--koma-ink-plate-fg)]"
+                : "text-[var(--koma-accent)] hover:bg-[var(--koma-bg)]"
+            }`}
+          >
+            <MonitorPlay className="h-3.5 w-3.5" />
+            {tr("Режим сцены", "Stage Canvas")}
+          </button>
+          <button
+            type="button"
+            onClick={() => setNonlinearView("grid")}
+            className={`rounded-md px-2.5 py-1 font-semibold cursor-pointer ${
+              nonlinearView === "grid"
+                ? "bg-[var(--koma-ink-plate)] text-[var(--koma-ink-plate-fg)]"
+                : "text-[var(--koma-text-muted)] hover:text-[var(--koma-text)]"
+            }`}
+          >
+            {tr("Карточки", "Cards")} ({nodes.length})
+          </button>
+        </div>
+
+        {/* Top-Right MiniMap Toggle Pill */}
+        {nonlinearView === "graph" && (
+          <div className="hidden md:flex absolute right-3 top-3 z-20 items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowMiniMap((v) => !v)}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold shadow-md backdrop-blur-sm cursor-pointer ${
+                showMiniMap
+                  ? "border-[var(--koma-border-strong)] bg-[#0a0f18]/95 text-[var(--koma-text)]"
+                  : "border-[var(--koma-border)] bg-[var(--koma-surface)]/90 text-[var(--koma-text-muted)] hover:text-[var(--koma-text)]"
+              }`}
+            >
+              <MapIcon className="h-3 w-3 text-[var(--koma-accent)]" />
+              <span>
+                {showMiniMap
+                  ? tr("Скрыть радар", "Hide radar")
+                  : tr("Радар графа", "Graph radar")}
+              </span>
+            </button>
+          </div>
+        )}
+
+        {nonlinearView === "grid" ? (
+          <div className="flex-1 overflow-y-auto p-4 pt-14 sm:p-6 sm:pt-16">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+              {nodes.map((fn) => {
+                const sn = fn.data.sceneNode;
+                const isSelected = sn.id === selectedNodeId;
+                const imgLayer = sn.layers.find(
+                  (
+                    l,
+                  ): l is Layer & {
+                    content: Extract<Layer["content"], { type: "tiledImage" }>;
+                  } => l.content.type === "tiledImage",
+                );
+                const firstDlg = sn.layers.find(
+                  (
+                    l,
+                  ): l is Layer & {
+                    content: Extract<Layer["content"], { type: "dialogue" }>;
+                  } => l.content.type === "dialogue",
+                );
+                const tile = imgLayer?.content.tiles[0];
+                const url = tile ? pickBestUrl(tile, 480) : undefined;
+
+                return (
+                  <button
+                    key={sn.id}
+                    type="button"
+                    onClick={() => focusScene(sn.id, true)}
+                    onDoubleClick={() => {
+                      setSelectedNodeId(sn.id);
+                      setNonlinearView("stage");
+                    }}
+                    className={`flex items-start gap-3 rounded-xl border bg-[var(--koma-surface)] p-3 text-left transition-all cursor-pointer ${
+                      isSelected
+                        ? "border-[var(--koma-accent)] ring-2 ring-[var(--koma-accent)]/30"
+                        : "border-[var(--koma-border)] hover:border-[var(--koma-border-strong)]"
+                    }`}
+                  >
+                    <div className="h-20 w-24 shrink-0 overflow-hidden rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)]">
+                      <CoverThumbnail
+                        url={url}
+                        thumbhash={tile?.thumbhash}
+                        alt={sn.title}
+                        className="h-full w-full"
+                      />
+                    </div>
+                    <div className="min-w-0 flex-1 space-y-1 text-xs">
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="truncate font-bold">{sn.title}</span>
+                        {sn.id === entryNodeId && (
+                          <span className="shrink-0 rounded bg-[var(--koma-accent)] px-1.5 py-0.2 text-[9px] font-bold text-white">
+                            {tr("Старт", "Start")}
+                          </span>
+                        )}
+                      </div>
+                      <p className="line-clamp-2 text-[11px] text-[var(--koma-text-muted)]">
+                        {firstDlg
+                          ? `${firstDlg.content.speaker ? `${firstDlg.content.speaker}: ` : ""}${firstDlg.content.text}`
+                          : tr("Без текстовых реплик", "No dialogue lines")}
+                      </p>
+                      <div className="text-[10px] text-[var(--koma-accent-soft)]">
+                        {tr("Переходов", "Links")}:{" "}
+                        {storyEdges.filter((e) => e.from === sn.id).length} ·{" "}
+                        {tr("Двойной клик — холст", "Double-click — stage")}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ) : (
+          <div className="relative flex-1 h-full">
+            <ReactFlow
+              nodes={nodes}
+              edges={flowEdges}
+              nodeTypes={nodeTypes}
+              onNodesChange={onNodesChange}
+              onConnect={handleConnect}
+              onNodeDragStart={() => {
+                dragBeforeSnapshotRef.current = structuredClone(
+                  latestGraphRef.current,
+                );
+              }}
+              onNodeDragStop={() => {
+                if (dragBeforeSnapshotRef.current) {
+                  pastRef.current = [
+                    ...pastRef.current.slice(-49),
+                    dragBeforeSnapshotRef.current,
+                  ];
+                  futureRef.current = [];
+                  dragBeforeSnapshotRef.current = null;
+                  syncHistoryCounts();
+                  scheduleAutosave();
+                }
+              }}
+              onNodeClick={(_, node) => {
+                setSelectedNodeId(node.id);
+                setSelectedEdgeId(null);
+                setRightOpen(true);
+              }}
+              onNodeDoubleClick={(_, node) => {
+                setSelectedNodeId(node.id);
+                setSelectedEdgeId(null);
+                setRightOpen(true);
+                setNonlinearView("stage");
+              }}
+              onEdgeClick={(_, edge) => {
+                setSelectedEdgeId(edge.id);
+                setSelectedNodeId(null);
+                setRightOpen(true);
+              }}
+              onPaneClick={() => {
+                setSelectedEdgeId(null);
+              }}
+              onNodesDelete={(deleted) => {
+                deleteSceneNodes(deleted.map((d) => d.id));
+              }}
+              onEdgesDelete={(deleted) => {
+                if (deleted.length === 0) return;
+                pushHistoryBeforeMutation();
+                const ids = new Set(deleted.map((d) => d.id));
+                setStoryEdges((eds) => eds.filter((e) => !ids.has(e.id)));
+              }}
+              selectionKeyCode="Shift"
+              multiSelectionKeyCode={["Shift", "Control", "Meta"]}
+              snapToGrid
+              snapGrid={[16, 16]}
+              deleteKeyCode={["Delete"]}
+              minZoom={0.2}
+              maxZoom={1.8}
+              proOptions={{ hideAttribution: true }}
+            >
+              <Background gap={24} size={1} color="var(--koma-border)" />
+              <Controls position="bottom-left" className="hidden sm:flex" />
+              {showMiniMap && (
+                <MiniMap
+                  pannable
+                  zoomable
+                  position="top-right"
+                  style={{
+                    marginTop: 44,
+                    marginRight: 12,
+                    width: 176,
+                    height: 112,
+                    backgroundColor: "rgba(8, 12, 20, 0.94)",
+                    borderRadius: 10,
+                    border: "1px solid rgba(255, 255, 255, 0.16)",
+                    boxShadow: "0 12px 30px rgba(0, 0, 0, 0.55)",
+                    overflow: "hidden",
+                  }}
+                  className="hidden md:block"
+                  maskColor="rgba(4, 7, 13, 0.72)"
+                  maskStrokeColor="#f59e0b"
+                  maskStrokeWidth={1.5}
+                  nodeBorderRadius={4}
+                  nodeColor={(n) => {
+                    const data = n.data as KomaFlowNode["data"] | undefined;
+                    if (data?.isEntry) return "#f43f5e";
+                    switch (data?.sceneNode?.kind) {
+                      case "ending":
+                        return "#10b981";
+                      case "puzzle":
+                        return "#d946ef";
+                      case "choiceHub":
+                        return "#f59e0b";
+                      default:
+                        return "#38bdf8";
+                    }
+                  }}
+                />
+              )}
+            </ReactFlow>
+          </div>
+        )}
+
+        {/* Floating Bottom-Center Creation Dock for VN & Hybrid Comics */}
+        <div className="absolute bottom-3 left-1/2 z-20 flex max-w-[96vw] -translate-x-1/2 items-center gap-1.5 overflow-x-auto rounded-xl border border-[var(--koma-border-strong)] bg-[var(--koma-surface)]/95 p-1.5 shadow-2xl backdrop-blur-md">
+          {selectedNodeId && (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => continueSceneNode(selectedNodeId)}
+              title={tr(
+                "Продолжить сцену: скопировать фон, героев и погоду в новую связанную сцену",
+                "Continue scene: clone background, sprites, and weather into a linked scene",
+              )}
+            >
+              <CopyPlus className="h-3.5 w-3.5 text-emerald-400" />
+              {tr("Продолжить сцену", "Continue scene")}
+            </Button>
+          )}
+          <Button
+            size="sm"
+            variant="plate"
+            onClick={() => addSceneNode("scene", selectedNodeId ?? undefined)}
+          >
+            <Plus className="h-3.5 w-3.5" />
+            {tr("Пустая сцена", "Blank scene")}
+          </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() =>
+              addSceneNode("choiceHub", selectedNodeId ?? undefined)
+            }
+          >
+            <GitBranch className="h-3.5 w-3.5" />
+            {tr("Развилка", "Choice")}
+          </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => addSceneNode("puzzle", selectedNodeId ?? undefined)}
+          >
+            <Puzzle className="h-3.5 w-3.5 text-fuchsia-400" />
+            {tr("Загадка", "Puzzle")}
+          </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => addSceneNode("ending", selectedNodeId ?? undefined)}
+          >
+            {tr("Финал", "Ending")}
+          </Button>
+          {canManage && renderMode === "hybridComic" && (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setBulkOpen(true)}
+            >
+              <Layers className="h-3.5 w-3.5" />
+              {tr("Пачка кадров", "Batch frames")}
+            </Button>
+          )}
+          {nonlinearView === "graph" && (
+            <>
+              <div className="mx-0.5 h-5 w-px bg-[var(--koma-border)] hidden sm:block" />
+              <Button
+                size="icon"
+                variant="ghost"
+                className="h-8 w-8 hidden sm:inline-flex"
+                onClick={handleAutoLayout}
+                title={tr("Выровнять граф по колонкам", "Auto-layout columns")}
+              >
+                <LayoutGrid className="h-4 w-4" />
+              </Button>
+              <Button
+                size="icon"
+                variant="ghost"
+                className="h-8 w-8 hidden sm:inline-flex"
+                onClick={() => fitView({ padding: 0.2, duration: 250 })}
+                title={tr("Вписать весь граф в экран", "Fit graph to view")}
+              >
+                <Maximize2 className="h-4 w-4" />
+              </Button>
+            </>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <div className="fixed inset-0 h-dvh w-screen flex flex-col overflow-hidden bg-[var(--koma-bg)] text-[var(--koma-text)]">
+      {/* ======================================================================
+          TOP STUDIO HEADER (DESKTOP + MOBILE + RU/EN SWITCHER)
+          ====================================================================== */}
+      <header className="z-30 flex h-12 shrink-0 items-center justify-between gap-2 border-b border-[var(--koma-border)] bg-[var(--koma-surface)] px-2 sm:px-3">
+        <div className="flex items-center gap-1.5 min-w-0 overflow-hidden">
+          <Link to={`/title/${slug}`} className="shrink-0">
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-8 w-8"
+              title={tr("На страницу произведения", "Back to title page")}
+            >
+              <ArrowLeft className="h-4 w-4" />
+            </Button>
+          </Link>
+
+          <Button
+            variant={leftOpen ? "secondary" : "ghost"}
+            size="icon"
+            className="h-8 w-8 hidden lg:inline-flex shrink-0"
+            onClick={() => setLeftOpen((v) => !v)}
+            title={tr("Боковая панель главы", "Toggle chapter sidebar")}
+          >
+            <PanelLeft className="h-4 w-4" />
+          </Button>
+
+          <div className="hidden xl:block truncate text-sm font-bold max-w-[160px]">
+            {detail?.project.title}
+          </div>
+
+          {detail && (
+            <div className="flex items-center gap-1 shrink-0">
+              <select
+                value={chapter?.slug ?? ""}
+                onChange={(e) => setSearchParams({ chapter: e.target.value })}
+                className="h-8 max-w-[115px] sm:max-w-[175px] truncate rounded-md border border-[var(--koma-border)] bg-[var(--koma-bg)] px-2 text-xs font-medium"
+              >
+                {detail.chapters.map((ch) => (
+                  <option key={ch.id} value={ch.slug}>
+                    {ch.title}
+                  </option>
+                ))}
+              </select>
+              {canManage && (
+                <Button
+                  size="icon"
+                  variant="outline"
+                  className="h-8 w-8 hidden sm:inline-flex shrink-0"
+                  onClick={async () => {
+                    const nextNum = detail.chapters.length + 1;
+                    const created = await createChapter(detail.project.slug, {
+                      title: `${tr("Глава", "Chapter")} ${nextNum}`,
+                    });
+                    const refreshed = await fetchProject(detail.project.slug);
+                    setDetail(refreshed);
+                    setSearchParams({ chapter: created.slug });
+                    hydrateChapter(created);
+                  }}
+                  title={tr("Создать новую главу", "Create new chapter")}
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                </Button>
+              )}
+            </div>
+          )}
+
+          {/* Undo / Redo */}
+          <div className="hidden sm:flex shrink-0 items-center rounded-md border border-[var(--koma-border)] bg-[var(--koma-bg)]">
+            <button
+              type="button"
+              disabled={historyCounts.past === 0}
+              onClick={handleUndo}
+              title={tr("Отменить (Ctrl+Z)", "Undo (Ctrl+Z)")}
+              className="flex h-8 w-8 items-center justify-center hover:bg-[var(--koma-surface-elevated)] disabled:opacity-35 cursor-pointer"
+            >
+              <Undo2 className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              disabled={historyCounts.future === 0}
+              onClick={handleRedo}
+              title={tr("Повторить (Ctrl+Y)", "Redo (Ctrl+Y)")}
+              className="flex h-8 w-8 items-center justify-center border-l border-[var(--koma-border)] hover:bg-[var(--koma-surface-elevated)] disabled:opacity-35 cursor-pointer"
+            >
+              <Redo2 className="h-3.5 w-3.5" />
+            </button>
+          </div>
+
+          {autosaveLabel && canManage && (
+            <span className="hidden 2xl:inline truncate text-[11px] text-[var(--koma-text-muted)]">
+              {autosaveLabel}
+            </span>
+          )}
+        </div>
+
+        {/* Right Studio Actions */}
+        <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+          {!canManage && (
+            <button
+              type="button"
+              onClick={() => setAuthModalOpen(true)}
+              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-amber-500/40 bg-amber-500/10 px-2 text-[11px] font-semibold text-amber-200 cursor-pointer"
+            >
+              <Lock className="h-3 w-3" />
+              <span className="hidden md:inline">
+                {tr("Войти за автора", "Sign in as author")}
+              </span>
+            </button>
+          )}
+
+          {canManage && (
+            <Button
+              size="icon"
+              variant="ghost"
+              className="h-8 w-8 hidden md:inline-flex"
+              onClick={() => setMediaLibOpen(true)}
+              title={tr("Медиатека проекта", "Project media library")}
+            >
+              <FolderOpen className="h-3.5 w-3.5" />
+            </Button>
+          )}
+
+          <Popover>
+            <PopoverTrigger asChild>
+              <button
+                type="button"
+                className={`hidden sm:inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium cursor-pointer ${
+                  !chapterHasPublishableArt || emptyNodes.length > 0
+                    ? "border-amber-500/40 bg-amber-500/10 text-amber-300"
+                    : report?.isValid
+                      ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-400"
+                      : "border-rose-500/45 bg-rose-500/15 text-rose-300"
+                }`}
+              >
+                {!chapterHasPublishableArt ? (
+                  <>
+                    <AlertTriangle className="h-3.5 w-3.5" />
+                    <span className="hidden md:inline">
+                      {isComic
+                        ? tr("Нет кадров", "No panels")
+                        : isManhwa
+                          ? tr("Нет полос", "No strips")
+                          : isManga
+                            ? tr("Нет страниц", "No pages")
+                            : tr("Пусто", "Empty")}
+                    </span>
+                  </>
+                ) : emptyNodes.length > 0 ? (
+                  <>
+                    <AlertTriangle className="h-3.5 w-3.5" />
+                    <span className="hidden md:inline">
+                      {tr("Пустых", "Empty")}: {emptyNodes.length}
+                    </span>
+                  </>
+                ) : report?.isValid ? (
+                  <>
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    <span className="hidden md:inline">
+                      {tr("Готово", "Ready")}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <AlertCircle className="h-3.5 w-3.5" />
+                    <span>{errorDiagnostics.length}</span>
+                  </>
+                )}
+              </button>
+            </PopoverTrigger>
+            <PopoverContent className="w-80 p-3 space-y-2.5">
+              <div className="text-xs font-bold">
+                {tr("Проверка готовности главы", "Chapter readiness check")}
+              </div>
+              {!chapterHasPublishableArt ? (
+                <p className="text-xs text-[var(--koma-text-muted)]">
+                  {tr(
+                    "Глава пока пуста: загрузите хотя бы один кадр или иллюстрацию.",
+                    "Chapter is empty: upload at least one page or illustration.",
+                  )}
+                </p>
+              ) : emptyNodes.length > 0 ? (
+                <div className="space-y-2">
+                  <p className="text-xs text-amber-200/90 leading-relaxed">
+                    {tr(
+                      `Остались незаполненные заглушки (${emptyNodes.length} шт.): `,
+                      `Unfilled placeholder nodes (${emptyNodes.length}): `,
+                    )}
+                    <strong>
+                      {emptyNodes
+                        .slice(0, 3)
+                        .map((n) => n.title)
+                        .join(", ")}
+                    </strong>
+                    .
+                  </p>
+                  {canManage && nodes.length > emptyNodes.length && (
+                    <Button
+                      size="sm"
+                      variant="plate"
+                      className="w-full text-[11px]"
+                      onClick={() =>
+                        deleteSceneNodes(emptyNodes.map((n) => n.id))
+                      }
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      {tr("Удалить пустые заглушки", "Remove empty stubs")} (
+                      {emptyNodes.length})
+                    </Button>
+                  )}
+                </div>
+              ) : errorDiagnostics.length === 0 ? (
+                <p className="text-xs text-[var(--koma-text-muted)]">
+                  {tr(
+                    "Все страницы и сюжетные переходы проверены — глава готова к публикации.",
+                    "All pages and branches passed validation — chapter is ready to publish.",
+                  )}
+                </p>
+              ) : (
+                <div className="space-y-1.5 max-h-60 overflow-y-auto">
+                  {errorDiagnostics.map((d, idx) => (
+                    <button
+                      key={`${d.code}-${idx}`}
+                      type="button"
+                      onClick={() => {
+                        if (d.nodeIds[0]) focusScene(d.nodeIds[0], true);
+                      }}
+                      className="flex w-full items-start gap-2 rounded-md border border-[var(--koma-border)] bg-[var(--koma-bg)] p-2 text-left text-xs hover:border-[var(--koma-accent)] cursor-pointer"
+                    >
+                      {d.severity === "error" ? (
+                        <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-400" />
+                      ) : (
+                        <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
+                      )}
+                      <span>{humanDiagMap[d.code] ?? d.message}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </PopoverContent>
+          </Popover>
+
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => {
+              setPlaytestStartNode(null);
+              setPlaytestOpen(true);
+            }}
+          >
+            <Play className="h-3.5 w-3.5" />
+            <span className="hidden md:inline">
+              {tr("Предпросмотр", "Preview")}
+            </span>
+          </Button>
+
+          {canManage && (
+            <>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={handleSave}
+                disabled={saving}
+              >
+                <Save className="h-3.5 w-3.5" />
+                <span className="hidden md:inline">
+                  {saving ? "..." : tr("Сохранить", "Save")}
+                </span>
+              </Button>
+
+              <Button
+                size="sm"
+                variant="plate"
+                onClick={handlePublish}
+                disabled={publishing || !isReadyToPublish}
+              >
+                <Rocket className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">
+                  {chapter?.isPublished
+                    ? tr("Обновить релиз", "Update release")
+                    : tr("Опубликовать", "Publish")}
+                </span>
+              </Button>
+            </>
+          )}
+
+          {/* Theme + RU/EN Switcher Visible on Both Desktop & Mobile! */}
+          <ThemeSwitcher />
+
+          <Button
+            variant={rightOpen ? "secondary" : "ghost"}
+            size="icon"
+            className="h-8 w-8 hidden lg:inline-flex"
+            onClick={() => setRightOpen((v) => !v)}
+            title={tr("Инспектор выбранного кадра", "Toggle inspector")}
+          >
+            <PanelRight className="h-4 w-4" />
+          </Button>
+        </div>
+      </header>
+
+      {/* ======================================================================
+          MAIN STUDIO BODY (3-PANE ON DESKTOP, CLEAN TABBED VIEWS ON MOBILE!)
+          ====================================================================== */}
+      <div className="relative flex flex-1 overflow-hidden">
+        {toast && (
+          <div
+            className={`pointer-events-none absolute left-1/2 top-3 z-50 -translate-x-1/2 rounded-lg border px-4 py-2 text-xs font-semibold shadow-xl ${
+              toast.kind === "ok"
+                ? "border-emerald-500/40 bg-[#0d1f18] text-emerald-300"
+                : "border-rose-500/50 bg-[#241016] text-rose-200"
+            }`}
+          >
+            {toast.text}
+          </div>
+        )}
+
+        {leftOpen && (
+          <aside className="hidden lg:flex w-72 shrink-0 flex-col border-r border-[var(--koma-border)] bg-[var(--koma-surface)] overflow-y-auto">
+            {renderChapterAndLogicSidebarContent()}
+          </aside>
+        )}
+
+        {mobilePane === "chapter" && (
+          <div className="flex-1 overflow-y-auto bg-[var(--koma-surface)] lg:hidden">
+            <div className="flex flex-wrap items-center gap-2 border-b border-[var(--koma-border)] p-3.5">
+              {canManage && (
+                <>
+                  <Button
+                    size="sm"
+                    variant="plate"
+                    onClick={() => setBulkOpen(true)}
+                  >
+                    <Layers className="h-3.5 w-3.5" />
+                    {tr("Пачка страниц", "Batch pages")}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setMediaLibOpen(true)}
+                  >
+                    <FolderOpen className="h-3.5 w-3.5" />
+                    {tr("Медиатека", "Media")}
+                  </Button>
+                  {detail && (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={async () => {
+                        const nextNum = detail.chapters.length + 1;
+                        const created = await createChapter(
+                          detail.project.slug,
+                          {
+                            title: `${tr("Глава", "Chapter")} ${nextNum}`,
+                          },
+                        );
+                        const refreshed = await fetchProject(
+                          detail.project.slug,
+                        );
+                        setDetail(refreshed);
+                        setSearchParams({ chapter: created.slug });
+                        hydrateChapter(created);
+                      }}
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      {tr("Новая глава", "New chapter")}
+                    </Button>
+                  )}
+                </>
+              )}
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={handleUndo}
+                disabled={historyCounts.past === 0}
+              >
+                <Undo2 className="h-3.5 w-3.5" />
+                {tr("Отменить", "Undo")}
+              </Button>
+            </div>
+            {renderChapterAndLogicSidebarContent()}
+          </div>
+        )}
+
+        <div
+          className={`flex-1 h-full overflow-hidden ${
+            mobilePane === "workspace" ? "flex" : "hidden lg:flex"
+          }`}
+        >
+          {isManga || isComic
+            ? renderMangaStoryboardWorkspace()
+            : isManhwa
+              ? renderManhwaSeamWorkspace()
+              : renderNonlinearGraphWorkspace()}
+        </div>
+
+        <aside
+          className={`w-full lg:w-[390px] shrink-0 border-l border-[var(--koma-border)] bg-[var(--koma-surface)] overflow-y-auto ${
+            mobilePane === "inspector"
+              ? "block"
+              : rightOpen
+                ? "hidden lg:block"
+                : "hidden"
+          }`}
+        >
+          {selectedNode ? (
+            <SceneInspector
+              node={selectedNode}
+              renderMode={renderMode}
+              allNodes={
+                isLinearFormat
+                  ? orderedLinearNodes
+                  : nodes.map((n) => n.data.sceneNode)
+              }
+              pageIndex={
+                isLinearFormat
+                  ? selectedLinearIndex
+                  : Math.max(
+                      0,
+                      nodes.findIndex((n) => n.id === selectedNode.id),
+                    )
+              }
+              totalPages={
+                isLinearFormat ? orderedLinearNodes.length : nodes.length
+              }
+              isEntry={selectedNode.id === entryNodeId}
+              outgoingEdges={storyEdges.filter(
+                (e) => e.from === selectedNode.id,
+              )}
+              variables={variables}
+              speakerPresets={speakerPresets}
+              characters={characters}
+              dialogueTheme={dialogueTheme}
+              bubblePresets={bubblePresets}
+              isStageOpen={nonlinearView === "stage"}
+              uploadingArt={uploadingArt}
+              onAddSpeakerPreset={(sp) =>
+                setCustomSpeakers((prev) =>
+                  prev.includes(sp) ? prev : [...prev, sp],
+                )
+              }
+              onQuickCreateVariable={quickCreateVariable}
+              onOpenStageCanvas={() => setNonlinearView("stage")}
+              onContinueScene={
+                !isLinearFormat
+                  ? () => continueSceneNode(selectedNode.id)
+                  : undefined
+              }
+              onOpenDialogueStyle={() => setStyleModalOpen(true)}
+              onOpenBatchScript={() => setBatchScriptOpen(true)}
+              onSaveBubblePreset={(name: string, style: BubbleStyle) => {
+                pushHistoryBeforeMutation();
+                setBubblePresets((prev) => [
+                  ...prev,
+                  {
+                    id: `bp-${Math.random().toString(36).slice(2, 7)}`,
+                    name,
+                    style: structuredClone(style),
+                  },
+                ]);
+                showMessage(
+                  "ok",
+                  tr(
+                    `Пресет облачка «${name}» сохранён.`,
+                    `Saved bubble preset '${name}'.`,
+                  ),
+                );
+              }}
+              onMakeEntry={() => {
+                pushHistoryBeforeMutation();
+                setEntryNodeId(selectedNode.id);
+              }}
+              onPlayFromHere={() => {
+                setPlaytestStartNode(selectedNode.id);
+                setPlaytestOpen(true);
+              }}
+              onDuplicateNode={() => duplicateSceneNode(selectedNode.id)}
+              onOpenMediaLibrary={() => setMediaLibOpen(true)}
+              onChange={(nextNode) =>
+                updateSceneNode(selectedNode.id, () => nextNode)
+              }
+              onUploadArt={(file) =>
+                handleUploadSceneArtwork(selectedNode.id, file)
+              }
+              onUploadAudioDirect={
+                allowAudio
+                  ? (file, ch) =>
+                      handleUploadDirectAudio(selectedNode.id, file, ch)
+                  : undefined
+              }
+              onUploadAchievementIcon={handleUploadAchievementIcon}
+              onUploadSpriteImage={(f) =>
+                handleUploadSpriteOrFramePng(
+                  f,
+                  tr("PNG-спрайт загружен.", "PNG sprite uploaded."),
+                )
+              }
+              onMoveLinearOrder={
+                isLinearFormat
+                  ? (delta) => moveLinearNodeOrder(selectedNode.id, delta)
+                  : undefined
+              }
+              onSelectAdjacentNode={selectAdjacentNode}
+              onAddConnectedScene={(kind) =>
+                addSceneNode(kind, selectedNode.id)
+              }
+              onAddEdge={(toId, asChoice) => {
+                pushHistoryBeforeMutation();
+                const newE: StoryEdge = {
+                  id: `e-${Math.random().toString(36).slice(2, 7)}`,
+                  from: selectedNode.id,
+                  to: toId,
+                  trigger: asChoice
+                    ? {
+                        type: "choice",
+                        label: tr("Новый выбор", "New choice"),
+                      }
+                    : { type: "next" },
+                  actions: [],
+                  priority: 0,
+                };
+                setStoryEdges((eds) => [...eds, newE]);
+              }}
+              onUpdateEdge={(updated) => {
+                pushHistoryBeforeMutation();
+                setStoryEdges((eds) =>
+                  eds.map((e) => (e.id === updated.id ? updated : e)),
+                );
+              }}
+              onDeleteEdge={(edgeId) => {
+                pushHistoryBeforeMutation();
+                setStoryEdges((eds) => eds.filter((e) => e.id !== edgeId));
+              }}
+              onDeleteNode={() => deleteSceneNodes([selectedNode.id])}
+              onCloseMobile={() => setMobilePane("workspace")}
+            />
+          ) : selectedEdge ? (
+            <div className="p-4 space-y-3 text-xs">
+              <div className="font-semibold text-xs text-[var(--koma-text)]">
+                {tr("Настройка перехода", "Transition settings")}
+              </div>
+              <EdgeEditorCard
+                edge={selectedEdge}
+                otherNodes={nodes.map((n) => n.data.sceneNode)}
+                variables={variables}
+                onChange={(updated) => {
+                  pushHistoryBeforeMutation();
+                  setStoryEdges((eds) =>
+                    eds.map((e) => (e.id === updated.id ? updated : e)),
+                  );
+                }}
+                onDelete={() => {
+                  pushHistoryBeforeMutation();
+                  setStoryEdges((eds) =>
+                    eds.filter((e) => e.id !== selectedEdge.id),
+                  );
+                  setSelectedEdgeId(null);
+                }}
+              />
+            </div>
+          ) : (
+            <div className="p-6 text-center text-xs text-[var(--koma-text-muted)]">
+              {tr(
+                "Выберите кадр, страницу или сцену, чтобы открыть настройки.",
+                "Select a page, panel, or scene to inspect its settings.",
+              )}
+            </div>
+          )}
+        </aside>
+      </div>
+
+      {/* ======================================================================
+          DEDICATED MOBILE STUDIO BOTTOM NAVIGATION (`< lg`)
+          ====================================================================== */}
+      <nav className="z-30 grid h-13 shrink-0 grid-cols-3 border-t border-[var(--koma-border)] bg-[var(--koma-surface)] text-[11px] font-semibold lg:hidden">
+        <button
+          type="button"
+          onClick={() => setMobilePane("workspace")}
+          className={`flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
+            mobilePane === "workspace"
+              ? "text-[var(--koma-accent)] bg-[var(--koma-bg)]/60"
+              : "text-[var(--koma-text-muted)]"
+          }`}
+        >
+          <LayoutGrid className="h-4 w-4" />
+          <span>
+            {isManga
+              ? `${tr("Страницы", "Pages")} (${orderedLinearNodes.length})`
+              : isComic
+                ? `${tr("Кадры", "Panels")} (${orderedLinearNodes.length})`
+                : isManhwa
+                  ? `${tr("Лента", "Strips")} (${orderedLinearNodes.length})`
+                  : `${tr("Сцены", "Scenes")} (${nodes.length})`}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setMobilePane("inspector")}
+          className={`flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
+            mobilePane === "inspector"
+              ? "text-[var(--koma-accent)] bg-[var(--koma-bg)]/60"
+              : "text-[var(--koma-text-muted)]"
+          }`}
+        >
+          <Sliders className="h-4 w-4" />
+          <span>{tr("Редактор кадра", "Inspector")}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setMobilePane("chapter")}
+          className={`flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
+            mobilePane === "chapter"
+              ? "text-[var(--koma-accent)] bg-[var(--koma-bg)]/60"
+              : "text-[var(--koma-text-muted)]"
+          }`}
+        >
+          <BookOpen className="h-4 w-4" />
+          <span>{tr("Глава и формат", "Chapter & Mode")}</span>
+        </button>
+      </nav>
+
+      <StudioPlaytestModal
+        open={playtestOpen}
+        onOpenChange={setPlaytestOpen}
+        graph={currentGraph}
+        startNodeId={playtestStartNode}
+      />
+
+      <DialogueStyleStudioModal
+        open={styleModalOpen}
+        onOpenChange={setStyleModalOpen}
+        dialogueTheme={dialogueTheme}
+        bubblePresets={bubblePresets}
+        onChangeTheme={(nextTheme) => {
+          pushHistoryBeforeMutation();
+          setDialogueTheme(nextTheme);
+        }}
+        onChangePresets={(nextPresets) => {
+          pushHistoryBeforeMutation();
+          setBubblePresets(nextPresets);
+        }}
+        onUploadFramePng={(f) =>
+          handleUploadSpriteOrFramePng(
+            f,
+            tr("PNG-рамка окна реплик загружена.", "PNG frame uploaded."),
+          )
+        }
+        onUploadCustomFont={handleUploadCustomFont}
+      />
+
+      <BatchDialogueImportModal
+        open={batchScriptOpen}
+        onOpenChange={setBatchScriptOpen}
+        defaultStyle={
+          renderMode === "visualNovel" ? "novelBox" : "speechBubble"
+        }
+        onImportLayers={(newLayers, replaceExisting) => {
+          if (!selectedNodeId) return;
+          updateSceneNode(selectedNodeId, (sn) => ({
+            ...sn,
+            layers: replaceExisting
+              ? [
+                  ...sn.layers.filter((l) => l.content.type !== "dialogue"),
+                  ...newLayers,
+                ]
+              : [...sn.layers, ...newLayers],
+          }));
+          showMessage(
+            "ok",
+            tr(
+              `Добавлено реплик в сцену: ${newLayers.length}`,
+              `Imported lines: ${newLayers.length}`,
+            ),
+          );
+        }}
+      />
+
+      {detail && (
+        <>
+          <BulkUploadModal
+            open={bulkOpen}
+            onOpenChange={setBulkOpen}
+            projectId={detail.project.id}
+            renderMode={renderMode}
+            maxTileHeight={renderMode === "manhwaScroll" ? 1152 : 1600}
+            onCompletedChain={handleBulkChain}
+          />
+
+          <MediaLibraryModal
+            open={mediaLibOpen}
+            onOpenChange={setMediaLibOpen}
+            projectSlug={detail.project.slug}
+            projectId={detail.project.id}
+            allowAudio={allowAudio}
+            onSelectImage={(manifest) => {
+              if (selectedNodeId) {
+                attachManifestToScene(selectedNodeId, manifest);
+                showMessage(
+                  "ok",
+                  tr(
+                    "Иллюстрация из медиатеки добавлена.",
+                    "Artwork attached from library.",
+                  ),
+                );
+              }
+            }}
+            onSelectAudio={(audioUrl) => {
+              if (selectedNodeId && allowAudio) {
+                updateSceneNode(selectedNodeId, (sn) => ({
+                  ...sn,
+                  layers: [
+                    ...sn.layers.filter(
+                      (l) =>
+                        l.content.type !== "audio" ||
+                        l.content.channel !== "bgm",
+                    ),
+                    {
+                      id: `aud-bgm-${Math.random().toString(36).slice(2, 6)}`,
+                      zIndex: 1,
+                      content: {
+                        type: "audio",
+                        url: audioUrl,
+                        channel: "bgm",
+                        volume: 0.65,
+                        crossfadeMs: 800,
+                        loopTrack: true,
+                        action: "play",
+                        startSec: 0,
+                      },
+                    },
+                  ],
+                }));
+                showMessage(
+                  "ok",
+                  tr(
+                    "Музыка из медиатеки прикреплена.",
+                    "Music attached from library.",
+                  ),
+                );
+              }
+            }}
+          />
+        </>
+      )}
+
+      {/* MANDATORY FORMAT SWITCH WARNING MODAL */}
+      {pendingFormatSwitch && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-md rounded-xl border border-amber-500/50 bg-[var(--koma-surface)] p-5 shadow-2xl space-y-3.5 text-xs">
+            <div className="flex items-center gap-2 text-sm font-bold text-amber-300">
+              <AlertTriangle className="h-4 w-4 shrink-0" />
+              <span>
+                {tr(
+                  "Сменить режим конструктора главы?",
+                  "Change chapter builder mode?",
+                )}
+              </span>
+            </div>
+
+            <div className="rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)] p-2.5 text-[11px] font-semibold">
+              <span className="text-[var(--koma-text-muted)]">
+                {renderModeLabelLocalized(renderMode, locale)}
+              </span>{" "}
+              →{" "}
+              <span className="text-[var(--koma-accent)]">
+                {renderModeLabelLocalized(pendingFormatSwitch, locale)}
+              </span>
+            </div>
+
+            <p className="leading-relaxed text-[var(--koma-text-muted)]">
+              {pendingFormatSwitch === "mangaPagedRtl" ||
+              pendingFormatSwitch === "comicPagedLtr" ||
+              pendingFormatSwitch === "manhwaScroll"
+                ? tr(
+                    "Внимание: при переходе в линейный формат (манга / комикс / манхва) фоновые страницы выстроятся в прямую цепочку, а спрайты на сценах, диалоговые реплики новеллы, музыка и развилки будут отключены. Картотека персонажей сохранится, а случайное переключение всегда можно мгновенно отменить клавишами Ctrl+Z.",
+                    "Warning: switching to a linear comic mode arranges background pages into a straight sequence and removes scene sprites, VN dialogue boxes, audio tracks, and branches. Character sheets remain saved, and you can undo anytime with Ctrl+Z.",
+                  )
+                : tr(
+                    "Глава переключится в интерактивный сценарный режим с графом сцен, холстом 16:9, спрайтами персонажей и звуком. Действие в любой момент можно отменить через Ctrl+Z.",
+                    "The chapter will switch to the interactive node graph & 16:9 stage mode with sprites, dialogue, and audio. You can undo anytime via Ctrl+Z.",
+                  )}
+            </p>
+
+            <div className="flex justify-end gap-2 pt-1">
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => setPendingFormatSwitch(null)}
+              >
+                {tr("Отмена", "Cancel")}
+              </Button>
+              <Button
+                size="sm"
+                variant="plate"
+                onClick={() => {
+                  const target = pendingFormatSwitch;
+                  setPendingFormatSwitch(null);
+                  applyConfirmedFormatSwitch(target);
+                }}
+              >
+                {tr("Подтвердить смену формата", "Confirm format switch")}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <AuthModal />
+    </div>
+  );
+}
+
+export default function StudioPage() {
+  return (
+    <ReactFlowProvider>
+      <StudioWorkspace />
+    </ReactFlowProvider>
+  );
+}

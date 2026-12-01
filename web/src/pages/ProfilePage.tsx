@@ -1,0 +1,2238 @@
+import { useEffect, useMemo, useState } from "react";
+import { Link, useParams } from "react-router-dom";
+import {
+  Award,
+  Bookmark,
+  BookOpen,
+  CheckCircle2,
+  Crown,
+  Download,
+  ExternalLink,
+  Flame,
+  ImagePlus,
+  Library,
+  LogOut,
+  Pencil,
+  Quote,
+  Search,
+  Settings,
+  Share2,
+  Sparkles,
+  Trash2,
+  User,
+  UserCheck,
+  UserPlus,
+  X,
+  Zap,
+} from "lucide-react";
+import {
+  deleteSceneBookmark,
+  fetchMyTelegramSub,
+  fetchProfile,
+  fetchProjects,
+  saveMyShowcase,
+  saveMyTierList,
+  toggleFollowAuthor,
+  updateMyProfile,
+  updateMyTelegramSub,
+  uploadMediaInstant,
+} from "@/lib/api";
+import {
+  formatJamBadge,
+  formatPlatformAchievement,
+  formatReaderRank,
+  formatShelfLabel,
+  formatStoryAchievementText,
+} from "@/lib/genresAndDuration";
+import { renderModeLabelLocalized, useStudioLocale } from "@/lib/studioI18n";
+import { useAuthStore } from "@/store/authStore";
+import { useReaderSettingsStore } from "@/store/readerSettingsStore";
+import {
+  type LibraryShelf,
+  type ProfileDetailResponse,
+  type ProjectRecord,
+  type ShowcaseEntryDto,
+  type SocialLinks,
+  type StoryAchievementDto,
+  type TelegramSubDto,
+  type TierListItemDto,
+  type TierRank,
+} from "@/types/koma";
+import { AppShell } from "@/components/AppShell";
+import { AchievementIcon } from "@/components/AchievementIcon";
+import {
+  formatSocialBrandLabel,
+  SocialBrandIcon,
+} from "@/components/SocialBrandIcon";
+import { CoverThumbnail, pickBestUrl } from "@/components/TiledArtwork";
+import { Button } from "@/components/ui/Button";
+
+type ProfileTab =
+  | "shelf"
+  | "tiers"
+  | "achievements"
+  | "endings"
+  | "authored"
+  | "settings";
+
+type KindTierRank = "S" | "A" | "B" | "C";
+
+const KIND_TIER_ORDER: KindTierRank[] = ["S", "A", "B", "C"];
+
+function getKindTierMeta(
+  rank: KindTierRank,
+  isEn: boolean,
+): { badgeBg: string; title: string; subtitle: string; hex: string } {
+  switch (rank) {
+    case "S":
+      return {
+        badgeBg: "bg-[#c93856] text-white",
+        title: isEn ? "Masterpiece" : "Шедевр",
+        subtitle: isEn ? "Straight to the heart" : "В самое сердце",
+        hex: "#c93856",
+      };
+    case "A":
+      return {
+        badgeBg: "bg-[#b86a35] text-white",
+        title: isEn ? "Captivating" : "Зацепило",
+        subtitle: isEn ? "Memorable story" : "Сильная история",
+        hex: "#b86a35",
+      };
+    case "B":
+      return {
+        badgeBg: "bg-[#2d7d8a] text-white",
+        title: isEn ? "Solid Pick" : "Годно",
+        subtitle: isEn ? "Worth reading" : "Советую прочитать",
+        hex: "#2d7d8a",
+      };
+    case "C":
+      return {
+        badgeBg: "bg-[#4d7a43] text-white",
+        title: isEn ? "Cozy Mood" : "Под настроение",
+        subtitle: isEn ? "Relaxing evening" : "Уютный вечер",
+        hex: "#4d7a43",
+      };
+  }
+}
+
+function normalizeKindTier(raw: string): KindTierRank {
+  if (raw === "S" || raw === "A" || raw === "B" || raw === "C") return raw;
+  return "C";
+}
+
+export function ProfilePage() {
+  const { username = "aira_art" } = useParams();
+  const { locale, isEn, tr } = useStudioLocale();
+  const me = useAuthStore((s) => s.user);
+  const setUser = useAuthStore((s) => s.setUser);
+  const logout = useAuthStore((s) => s.logout);
+  const setAuthModalOpen = useAuthStore((s) => s.setAuthModalOpen);
+  const showAdultThumbnails = useReaderSettingsStore((s) => s.showAdultThumbnails);
+
+  const [data, setData] = useState<ProfileDetailResponse | null>(null);
+  const [catalogProjects, setCatalogProjects] = useState<ProjectRecord[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [tab, setTab] = useState<ProfileTab>("shelf");
+  const [shelfFilter, setShelfFilter] = useState<"all" | LibraryShelf>("all");
+  const [tierViewFilter, setTierViewFilter] = useState<"ALL" | KindTierRank>(
+    "ALL",
+  );
+
+  // Layer 1: Personal Favorite Showcase Editor
+  const [editingShowcase, setEditingShowcase] = useState(false);
+  const [showcaseDraft, setShowcaseDraft] = useState<
+    Array<{
+      projectSlug: string;
+      projectTitle: string;
+      coverUrl?: string | null;
+      coverThumbhash?: string | null;
+      personalNote: string;
+    }>
+  >([]);
+  const [showcaseSearch, setShowcaseSearch] = useState("");
+  const [savingShowcase, setSavingShowcase] = useState(false);
+
+  // Separate Tab: Non-Toxic Kind Tier-List Editor (max 15 titles)
+  const [editingTiers, setEditingTiers] = useState(false);
+  const [savingTiers, setSavingTiers] = useState(false);
+  const [pickTier, setPickTier] = useState<KindTierRank>("S");
+  const [tierSearchQuery, setTierSearchQuery] = useState("");
+
+  // Edit profile & Telegram state
+  const [displayName, setDisplayName] = useState("");
+  const [bio, setBio] = useState("");
+  const [links, setLinks] = useState<SocialLinks>({});
+  const [saving, setSaving] = useState(false);
+  const [uploadingImg, setUploadingImg] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const [tgSub, setTgSub] = useState<TelegramSubDto | null>(null);
+  const [tgChatIdInput, setTgChatIdInput] = useState("");
+  const [tgEnabledInput, setTgEnabledInput] = useState(true);
+  const [savingTg, setSavingTg] = useState(false);
+
+  const isOwnProfile = Boolean(
+    me &&
+      data &&
+      (me.id === data.user.id ||
+        me.username.trim().toLowerCase() ===
+          data.user.username.trim().toLowerCase()),
+  );
+
+  const showNotice = (msg: string) => setNotice(msg);
+
+  useEffect(() => {
+    if (!notice) return;
+    const id = setTimeout(() => setNotice(null), 3200);
+    return () => clearTimeout(id);
+  }, [notice]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    setTab("shelf");
+    setEditingShowcase(false);
+    setEditingTiers(false);
+    setTierViewFilter("ALL");
+    fetchProfile(username)
+      .then((res) => {
+        if (cancelled) return;
+        setData(res);
+        setDisplayName(res.user.displayName);
+        setBio(res.user.bio);
+        setLinks(res.user.socialLinks ?? {});
+      })
+      .catch(() => {
+        if (!cancelled) setData(null);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [username, me?.id]);
+
+  useEffect(() => {
+    if ((!editingTiers && !editingShowcase) || catalogProjects.length > 0) return;
+    fetchProjects()
+      .then((list) => setCatalogProjects(list))
+      .catch(() => {});
+  }, [editingTiers, editingShowcase, catalogProjects.length]);
+
+  useEffect(() => {
+    if (!isOwnProfile || tab !== "settings") return;
+    fetchMyTelegramSub()
+      .then((sub) => {
+        setTgSub(sub);
+        setTgChatIdInput(sub.chatId);
+        setTgEnabledInput(sub.enabled);
+      })
+      .catch(() => {});
+  }, [isOwnProfile, tab]);
+
+  const handleOpenEditShowcase = () => {
+    if (!data) return;
+    setShowcaseDraft(
+      data.showcase.map((s) => ({
+        projectSlug: s.projectSlug,
+        projectTitle: s.projectTitle,
+        coverUrl: s.coverUrl,
+        coverThumbhash: s.coverThumbhash,
+        personalNote: s.personalNote,
+      })),
+    );
+    setEditingShowcase(true);
+  };
+
+  const handleSaveShowcase = async () => {
+    if (!data) return;
+    setSavingShowcase(true);
+    try {
+      const updated = await saveMyShowcase(
+        showcaseDraft.slice(0, 6).map((d) => ({
+          projectSlug: d.projectSlug,
+          personalNote: d.personalNote,
+        })),
+      );
+      setData({ ...data, showcase: updated });
+      setEditingShowcase(false);
+      showNotice(
+        tr(
+          "Личная витрина любимых тайтлов обновлена!",
+          "Favorites showcase updated!",
+        ),
+      );
+    } finally {
+      setSavingShowcase(false);
+    }
+  };
+
+  const availableForShowcase = useMemo(() => {
+    const used = new Set(showcaseDraft.map((d) => d.projectSlug));
+    const base = catalogProjects.filter((p) => !used.has(p.slug));
+    const q = showcaseSearch.trim().toLowerCase();
+    if (!q) return base;
+    return base.filter((p) =>
+      `${p.title} ${p.authorName} ${p.tags.join(" ")}`.toLowerCase().includes(q),
+    );
+  }, [catalogProjects, showcaseDraft, showcaseSearch]);
+
+  const handleUploadProfileMedia = async (
+    kind: "avatar" | "banner",
+    file: File,
+  ) => {
+    if (!data) return;
+    setUploadingImg(true);
+    try {
+      const ev = await uploadMediaInstant(file, {
+        maxTileHeight: kind === "banner" ? 1080 : 600,
+      });
+      const tile = ev.manifest?.tiles[0];
+      const url = tile
+        ? pickBestUrl(tile, kind === "banner" ? 1280 : 800)
+        : undefined;
+      if (url) {
+        const updated = await updateMyProfile(
+          kind === "avatar" ? { avatarUrl: url } : { bannerUrl: url },
+        );
+        setData({ ...data, user: updated });
+        setUser(updated);
+        showNotice(
+          kind === "avatar"
+            ? tr("Аватар обновлён.", "Avatar updated.")
+            : tr("Баннер обновлён.", "Banner updated."),
+        );
+      }
+    } finally {
+      setUploadingImg(false);
+    }
+  };
+
+  const handleSaveProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!data) return;
+    setSaving(true);
+    try {
+      const updated = await updateMyProfile({
+        displayName,
+        bio,
+        socialLinks: links,
+      });
+      setData({ ...data, user: updated });
+      setUser(updated);
+      showNotice(tr("Настройки профиля сохранены.", "Profile settings saved."));
+    } catch (err) {
+      showNotice(
+        err instanceof Error
+          ? err.message
+          : tr("Ошибка сохранения профиля", "Failed to save profile"),
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleFollow = async () => {
+    if (!me) {
+      setAuthModalOpen(true);
+      return;
+    }
+    if (!data) return;
+    const res = await toggleFollowAuthor(data.user.username);
+    setData({
+      ...data,
+      isFollowing: res.isFollowing,
+      user: { ...data.user, followersCount: res.followersCount },
+    });
+  };
+
+  const persistTierEntries = async (
+    nextItems: Array<{ projectSlug: string; tier: TierRank }>,
+  ) => {
+    if (!data) return;
+    setSavingTiers(true);
+    try {
+      const updated = await saveMyTierList(nextItems.slice(0, 15));
+      setData({ ...data, tierList: updated });
+      showNotice(tr("Тир-лист обновлён.", "Tier list updated."));
+    } finally {
+      setSavingTiers(false);
+    }
+  };
+
+  const handleChangeItemTier = async (
+    projectSlug: string,
+    nextTier: KindTierRank,
+  ) => {
+    if (!data) return;
+    const next = data.tierList.map((i) =>
+      i.projectSlug === projectSlug
+        ? { projectSlug: i.projectSlug, tier: nextTier as TierRank }
+        : {
+            projectSlug: i.projectSlug,
+            tier: normalizeKindTier(i.tier) as TierRank,
+          },
+    );
+    await persistTierEntries(next);
+  };
+
+  const handleRemoveTierItem = async (projectSlug: string) => {
+    if (!data) return;
+    const next = data.tierList
+      .filter((i) => i.projectSlug !== projectSlug)
+      .map((i) => ({
+        projectSlug: i.projectSlug,
+        tier: normalizeKindTier(i.tier) as TierRank,
+      }));
+    await persistTierEntries(next);
+  };
+
+  const availableToAddToTier = useMemo(() => {
+    const used = new Set((data?.tierList ?? []).map((t) => t.projectSlug));
+    const base = catalogProjects.filter((p) => !used.has(p.slug));
+    const q = tierSearchQuery.trim().toLowerCase();
+    if (!q) return base;
+    return base.filter((p) =>
+      `${p.title} ${p.authorName} ${p.tags.join(" ")}`.toLowerCase().includes(q),
+    );
+  }, [catalogProjects, data?.tierList, tierSearchQuery]);
+
+  const handleShareTierList = () => {
+    if (!data) return;
+    const shareUrl = `${window.location.origin}/u/${data.user.username}`;
+    navigator.clipboard?.writeText(shareUrl).catch(() => {});
+
+    const activeRows = KIND_TIER_ORDER.map((rk) => ({
+      tier: rk,
+      meta: getKindTierMeta(rk, isEn),
+      items: data.tierList.filter((i) => normalizeKindTier(i.tier) === rk),
+    })).filter((r) => r.items.length > 0);
+
+    if (activeRows.length > 0) {
+      const width = 980;
+      const rowH = 76;
+      const height = 140 + activeRows.length * (rowH + 10) + 40;
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext("2d");
+      if (ctx) {
+        ctx.fillStyle = "#0b1312";
+        ctx.fillRect(0, 0, width, height);
+
+        ctx.fillStyle = "#e8e4dc";
+        ctx.font = "bold 30px Georgia, serif";
+        ctx.fillText(
+          isEn
+            ? `Tier Picks · ${data.user.displayName}`
+            : `Подборка по уровням · ${data.user.displayName}`,
+          36,
+          56,
+        );
+        ctx.fillStyle = "#939990";
+        ctx.font = "16px system-ui, sans-serif";
+        ctx.fillText(`KOMA · @${data.user.username} · ${shareUrl}`, 36, 86);
+
+        activeRows.forEach((row, idx) => {
+          const y = 116 + idx * (rowH + 10);
+          ctx.fillStyle = "#142220";
+          ctx.fillRect(36, y, width - 72, rowH);
+
+          ctx.fillStyle = row.meta.hex;
+          ctx.fillRect(36, y, 170, rowH);
+
+          ctx.fillStyle = "#ffffff";
+          ctx.font = "bold 17px system-ui, sans-serif";
+          ctx.fillText(row.meta.title, 52, y + 44);
+
+          ctx.fillStyle = "#e8e4dc";
+          ctx.font = "600 17px system-ui, sans-serif";
+          const names = row.items
+            .map((x) => (isEn ? `"${x.projectTitle}"` : `«${x.projectTitle}»`))
+            .join("  ·  ");
+          ctx.fillText(names.slice(0, 62), 224, y + 44);
+        });
+
+        const pngUrl = canvas.toDataURL("image/png");
+        const a = document.createElement("a");
+        a.href = pngUrl;
+        a.download = `koma-tierlist-${data.user.username}.png`;
+        a.click();
+      }
+    }
+
+    showNotice(
+      tr(
+        "Карточка скачана (PNG), ссылка на профиль скопирована!",
+        "PNG card downloaded and profile link copied!",
+      ),
+    );
+  };
+
+  const storyAchByProject = useMemo(() => {
+    const groups = new Map<
+      string,
+      { slug: string; title: string; items: StoryAchievementDto[] }
+    >();
+    for (const item of data?.storyAchievements ?? []) {
+      const existing = groups.get(item.projectSlug);
+      if (existing) {
+        existing.items.push(item);
+      } else {
+        groups.set(item.projectSlug, {
+          slug: item.projectSlug,
+          title: item.projectTitle,
+          items: [item],
+        });
+      }
+    }
+    return Array.from(groups.values());
+  }, [data?.storyAchievements]);
+
+  const socialEntries = Object.entries(data?.user.socialLinks ?? {}).filter(
+    ([, val]) => Boolean(val && val.trim()),
+  ) as [keyof SocialLinks, string][];
+
+  const unlockedMilestoneCount =
+    data?.achievements.filter((a) => a.unlocked).length ?? 0;
+  const unlockedStoryCount =
+    data?.storyAchievements.filter((a) => a.unlocked).length ?? 0;
+  const totalUnlockedAch = unlockedMilestoneCount + unlockedStoryCount;
+
+  const populatedTiers = useMemo(() => {
+    const counts = new Map<KindTierRank, number>();
+    for (const r of KIND_TIER_ORDER) counts.set(r, 0);
+    for (const item of data?.tierList ?? []) {
+      const rk = normalizeKindTier(item.tier);
+      counts.set(rk, (counts.get(rk) ?? 0) + 1);
+    }
+    return counts;
+  }, [data?.tierList]);
+
+  const completedBooks = useMemo(
+    () =>
+      (data?.library ?? []).filter(
+        (b) => b.shelf === "completed" || b.shelf === "reading",
+      ),
+    [data?.library],
+  );
+
+  const effectiveShowcase: ShowcaseEntryDto[] = useMemo(() => {
+    if (!data) return [];
+    if (data.showcase.length > 0) return data.showcase;
+    return data.library
+      .filter((l) => l.isFavorite || l.shelf === "completed")
+      .slice(0, 4)
+      .map((l, idx) => ({
+        projectId: l.projectId,
+        projectSlug: l.projectSlug,
+        projectTitle: l.projectTitle,
+        authorName: l.authorName,
+        authorUsername: "",
+        primaryFormat: l.primaryFormat,
+        ageRating: l.ageRating ?? "12+",
+        coverUrl: l.coverUrl,
+        coverThumbhash: l.coverThumbhash,
+        jamBadge: l.jamBadge,
+        personalNote: "",
+        position: idx,
+      }));
+  }, [data]);
+
+  const showTierTab = Boolean(
+    data && (isOwnProfile || data.tierList.length > 0),
+  );
+
+  return (
+    <AppShell>
+      <div className="mx-auto max-w-[1260px] px-4 py-5 sm:px-8 sm:py-6">
+        {loading ? (
+          <div className="h-80 rounded-xl koma-skeleton border border-[var(--koma-border)]" />
+        ) : !data ? (
+          <div className="rounded-xl border border-[var(--koma-border)] bg-[var(--koma-surface)] p-10 text-center text-sm">
+            {tr(
+              `Профиль @${username} не найден.`,
+              `Profile @${username} not found.`,
+            )}
+          </div>
+        ) : (
+          <div className="space-y-6 sm:space-y-8">
+            {/* ==============================================================
+                PROFILE BANNER + UNCLIPPED IDENTITY HEADER
+                ============================================================== */}
+            <div className="overflow-hidden rounded-2xl border border-[var(--koma-border-strong)] bg-[var(--koma-surface)] shadow-sm">
+              <div className="relative h-36 sm:h-56 w-full bg-[#131d29] overflow-hidden">
+                {data.user.bannerUrl ? (
+                  <img
+                    src={data.user.bannerUrl}
+                    alt=""
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  <div className="h-full w-full koma-editorial-grid opacity-50" />
+                )}
+                <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/65 via-transparent to-black/25" />
+
+                {isOwnProfile && (
+                  <label className="absolute right-3 top-3 inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/35 bg-black/65 px-3 py-1.5 text-xs font-semibold text-white backdrop-blur-sm transition-colors hover:bg-white hover:text-[#0a0e14]">
+                    <ImagePlus className="h-3.5 w-3.5" />
+                    <span>
+                      {uploadingImg
+                        ? tr("Загрузка...", "Uploading...")
+                        : tr("Сменить баннер", "Change Banner")}
+                    </span>
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        if (f) handleUploadProfileMedia("banner", f);
+                        e.target.value = "";
+                      }}
+                      className="hidden"
+                    />
+                  </label>
+                )}
+              </div>
+
+              <div className="px-4 pb-5 sm:px-8 sm:pb-6">
+                <div className="flex items-end justify-between gap-3">
+                  <div className="relative -mt-11 sm:-mt-14 h-22 w-22 sm:h-28 sm:w-28 shrink-0 overflow-hidden rounded-xl border-2 border-[var(--koma-ink-plate)] bg-[var(--koma-bg)] shadow-xl">
+                    {data.user.avatarUrl ? (
+                      <img
+                        src={data.user.avatarUrl}
+                        alt={data.user.displayName}
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      <div className="flex h-full w-full items-center justify-center">
+                        <User className="h-9 w-9 text-[var(--koma-text-muted)]" />
+                      </div>
+                    )}
+
+                    {isOwnProfile && (
+                      <label
+                        title={tr("Загрузить аватар", "Upload avatar")}
+                        className="absolute inset-x-0 bottom-0 flex cursor-pointer items-center justify-center bg-black/75 py-1 text-[10px] font-semibold text-white hover:bg-[var(--koma-accent)]"
+                      >
+                        {tr("Аватар", "Avatar")}
+                        <input
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp"
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            if (f) handleUploadProfileMedia("avatar", f);
+                            e.target.value = "";
+                          }}
+                          className="hidden"
+                        />
+                      </label>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-end gap-2 pt-3">
+                    {isOwnProfile ? (
+                      <>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setTab("settings")}
+                        >
+                          <Settings className="h-3.5 w-3.5" />
+                          <span className="hidden sm:inline">
+                            {tr("Редактировать профиль", "Edit Profile")}
+                          </span>
+                          <span className="sm:hidden">
+                            {tr("Настройки", "Settings")}
+                          </span>
+                        </Button>
+                        <Button size="sm" variant="ghost" onClick={logout}>
+                          <LogOut className="h-3.5 w-3.5" />
+                          <span>{tr("Выйти", "Sign Out")}</span>
+                        </Button>
+                      </>
+                    ) : (
+                      <Button
+                        size="sm"
+                        variant={data.isFollowing ? "secondary" : "plate"}
+                        onClick={handleFollow}
+                      >
+                        {data.isFollowing ? (
+                          <>
+                            <UserCheck className="h-3.5 w-3.5" />
+                            {tr("Вы подписаны", "Following")}
+                          </>
+                        ) : (
+                          <>
+                            <UserPlus className="h-3.5 w-3.5" />
+                            {tr("Подписаться", "Follow")}
+                          </>
+                        )}
+                      </Button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="mt-3.5 space-y-2">
+                  <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                    <h1 className="font-display text-2xl sm:text-4xl font-bold leading-tight text-[var(--koma-text)] break-words">
+                      {data.user.displayName}
+                    </h1>
+                    <span className="font-mono-tech text-xs sm:text-sm text-[var(--koma-text-muted)]">
+                      @{data.user.username}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--koma-text-muted)]">
+                    <span>
+                      {tr("Подписчиков:", "Followers:")}{" "}
+                      <strong className="text-[var(--koma-text)]">
+                        {data.user.followersCount}
+                      </strong>
+                    </span>
+                    <span className="inline-flex items-center gap-1 rounded-md border border-[var(--koma-border-strong)] bg-[var(--koma-bg)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--koma-text)]">
+                      <Crown className="h-3 w-3 text-[var(--koma-accent)]" />
+                      {formatReaderRank(data.readerStats.rankTitle, locale)}
+                    </span>
+                    {data.readerStats.currentStreak > 0 && (
+                      <span
+                        title={tr(
+                          `Лучшая серия: ${data.readerStats.bestStreak} дн.`,
+                          `Best streak: ${data.readerStats.bestStreak}d`,
+                        )}
+                        className="inline-flex items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/10 px-2.5 py-0.5 text-[11px] font-bold text-amber-300"
+                      >
+                        <Flame className="h-3.5 w-3.5 fill-amber-400 text-amber-400" />
+                        {data.readerStats.currentStreak} {tr("дн.", "d")}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {data.user.bio && (
+                  <p className="mt-3 max-w-2xl text-xs sm:text-sm leading-relaxed text-[var(--koma-text-muted)]">
+                    {data.user.bio}
+                  </p>
+                )}
+
+                {socialEntries.length > 0 && (
+                  <div className="mt-4 flex flex-wrap items-center gap-2">
+                    {socialEntries.map(([key, url]) => (
+                      <a
+                        key={key}
+                        href={url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-2 rounded-lg border border-[var(--koma-border-strong)] bg-[var(--koma-bg)] px-3 py-1.5 text-xs font-semibold transition-colors hover:border-[var(--koma-accent)] hover:text-[var(--koma-accent)]"
+                      >
+                        <SocialBrandIcon
+                          kind={key}
+                          className="h-4 w-4 shrink-0 text-[var(--koma-accent)]"
+                        />
+                        <span>{formatSocialBrandLabel(key, locale)}</span>
+                        <ExternalLink className="h-3 w-3 opacity-60" />
+                      </a>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {notice && (
+              <div
+                role="status"
+                aria-live="polite"
+                className="fixed bottom-20 right-4 md:bottom-6 md:right-6 z-50 flex items-center gap-2.5 rounded-lg border border-emerald-500/50 bg-[var(--koma-surface-elevated)] px-4 py-2.5 text-xs font-semibold text-emerald-300 shadow-2xl backdrop-blur-md"
+              >
+                <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+                <span>{notice}</span>
+              </div>
+            )}
+
+            {/* Profile Navigation Tabs */}
+            <div className="koma-no-scrollbar flex items-center gap-1 overflow-x-auto border-b border-[var(--koma-border)] pb-2 text-xs font-semibold whitespace-nowrap">
+              {(
+                [
+                  [
+                    "shelf",
+                    tr(
+                      `Личная полка и витрина (${Math.max(
+                        effectiveShowcase.length,
+                        data.library.length,
+                      )})`,
+                      `Shelf & Showcase (${Math.max(
+                        effectiveShowcase.length,
+                        data.library.length,
+                      )})`,
+                    ),
+                  ],
+                  ...(showTierTab
+                    ? ([
+                        [
+                          "tiers",
+                          tr(
+                            `Тир-лист${data.tierList.length > 0 ? ` (${data.tierList.length})` : ""}`,
+                            `Tier List${data.tierList.length > 0 ? ` (${data.tierList.length})` : ""}`,
+                          ),
+                        ],
+                      ] as const)
+                    : []),
+                  [
+                    "achievements",
+                    tr(
+                      `Звание и награды (${totalUnlockedAch})`,
+                      `Rank & Achievements (${totalUnlockedAch})`,
+                    ),
+                  ],
+                  [
+                    "endings",
+                    tr(
+                      `Финалы (${data.unlockedEndings.length}) и закладки (${data.bookmarks.length})`,
+                      `Endings (${data.unlockedEndings.length}) & Bookmarks (${data.bookmarks.length})`,
+                    ),
+                  ],
+                  ...(data.authoredProjects.length > 0
+                    ? ([
+                        [
+                          "authored",
+                          tr(
+                            `Работы автора (${data.authoredProjects.length})`,
+                            `Created Works (${data.authoredProjects.length})`,
+                          ),
+                        ],
+                      ] as const)
+                    : []),
+                  ...(isOwnProfile
+                    ? ([
+                        [
+                          "settings",
+                          tr("Редактировать профиль", "Profile Settings"),
+                        ],
+                      ] as const)
+                    : []),
+                ] as [ProfileTab, string][]
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setTab(id)}
+                  className={`shrink-0 rounded-lg px-3.5 py-2 transition-colors cursor-pointer ${
+                    tab === id
+                      ? "bg-[var(--koma-ink-plate)] text-[var(--koma-ink-plate-fg)]"
+                      : "text-[var(--koma-text-muted)] hover:text-[var(--koma-text)]"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            {/* ==============================================================
+                TAB 1: TWO-LAYER PERSONAL SHELF
+                ============================================================== */}
+            {tab === "shelf" && (
+              <div className="space-y-9">
+                <section className="space-y-4">
+                  <div className="flex flex-wrap items-end justify-between gap-3">
+                    <div>
+                      <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[var(--koma-accent)]">
+                        <Sparkles className="h-3.5 w-3.5" />
+                        {tr("Витрина любимого", "Favorites Showcase")}
+                      </div>
+                      <h2 className="font-display text-2xl sm:text-3xl font-bold">
+                        {tr(
+                          "Истории, которыми горжусь в коллекции",
+                          "Highlights of My Reading Collection",
+                        )}
+                      </h2>
+                      <p className="text-xs text-[var(--koma-text-muted)]">
+                        {tr(
+                          "До 6 главных произведений профиля с личной заметкой читателя",
+                          "Up to 6 signature works featured on this profile with a personal note",
+                        )}
+                      </p>
+                    </div>
+
+                    {isOwnProfile && !editingShowcase && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={handleOpenEditShowcase}
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                        {tr("Оформить витрину", "Customize Showcase")}
+                      </Button>
+                    )}
+                  </div>
+
+                  {editingShowcase && isOwnProfile ? (
+                    <div className="rounded-2xl border border-[var(--koma-border-strong)] bg-[var(--koma-surface)] p-4 sm:p-5 space-y-4 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-bold">
+                          {tr(
+                            `Настройка витрины любимого (${showcaseDraft.length}/6)`,
+                            `Customize Favorites Showcase (${showcaseDraft.length}/6)`,
+                          )}
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => setEditingShowcase(false)}
+                          >
+                            {tr("Отмена", "Cancel")}
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="plate"
+                            disabled={savingShowcase}
+                            onClick={handleSaveShowcase}
+                          >
+                            {savingShowcase
+                              ? tr("Сохранение...", "Saving...")
+                              : tr("Сохранить витрину", "Save Showcase")}
+                          </Button>
+                        </div>
+                      </div>
+
+                      {showcaseDraft.length < 6 && (
+                        <div className="space-y-2">
+                          <div className="relative">
+                            <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--koma-text-muted)]" />
+                            <input
+                              type="search"
+                              value={showcaseSearch}
+                              onChange={(e) => setShowcaseSearch(e.target.value)}
+                              placeholder={tr(
+                                "Добавить тайтл на витрину: введите название или жанр...",
+                                "Add a title to your showcase: search by title or genre...",
+                              )}
+                              className="h-9 w-full rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)] pl-8 pr-3 text-xs focus:border-[var(--koma-accent)] focus:outline-none"
+                            />
+                          </div>
+                          <div className="koma-no-scrollbar flex items-center gap-2 overflow-x-auto pb-1">
+                            {availableForShowcase.slice(0, 10).map((p) => (
+                              <button
+                                key={p.id}
+                                type="button"
+                                onClick={() =>
+                                  setShowcaseDraft((prev) =>
+                                    prev.length >= 6
+                                      ? prev
+                                      : [
+                                          ...prev,
+                                          {
+                                            projectSlug: p.slug,
+                                            projectTitle: p.title,
+                                            coverUrl: p.coverUrl,
+                                            coverThumbhash: p.coverThumbhash,
+                                            personalNote: "",
+                                          },
+                                        ],
+                                  )
+                                }
+                                className="flex shrink-0 items-center gap-2 rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)] p-1.5 pr-2.5 text-left hover:border-[var(--koma-accent)] cursor-pointer"
+                              >
+                                <CoverThumbnail
+                                  url={p.coverUrl}
+                                  thumbhash={p.coverThumbhash}
+                                  alt={p.title}
+                                  className="h-9 w-7 rounded-xs"
+                                />
+                                <span className="max-w-[140px] truncate font-bold text-[11px]">
+                                  + {p.title}
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {showcaseDraft.length === 0 ? (
+                        <p className="py-4 text-center text-[var(--koma-text-muted)]">
+                          {tr(
+                            "Выберите от 1 до 6 любимых произведений выше и добавьте короткую подпись от себя.",
+                            "Pick 1 to 6 favorite works above and add a short personal note.",
+                          )}
+                        </p>
+                      ) : (
+                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                          {showcaseDraft.map((item, idx) => (
+                            <div
+                              key={item.projectSlug}
+                              className="flex items-start gap-3 rounded-xl border border-[var(--koma-border)] bg-[var(--koma-bg)] p-3"
+                            >
+                              <CoverThumbnail
+                                url={item.coverUrl}
+                                thumbhash={item.coverThumbhash}
+                                alt={item.projectTitle}
+                                className="h-16 w-12 shrink-0 rounded"
+                              />
+                              <div className="min-w-0 flex-1 space-y-1.5">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="truncate font-bold">
+                                    #{idx + 1} · {item.projectTitle}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setShowcaseDraft((prev) =>
+                                        prev.filter(
+                                          (x) =>
+                                            x.projectSlug !== item.projectSlug,
+                                        ),
+                                      )
+                                    }
+                                    className="p-0.5 text-[var(--koma-text-muted)] hover:text-rose-400 cursor-pointer"
+                                  >
+                                    <X className="h-3.5 w-3.5" />
+                                  </button>
+                                </div>
+                                <input
+                                  type="text"
+                                  maxLength={120}
+                                  value={item.personalNote}
+                                  onChange={(e) =>
+                                    setShowcaseDraft((prev) =>
+                                      prev.map((x) =>
+                                        x.projectSlug === item.projectSlug
+                                          ? { ...x, personalNote: e.target.value }
+                                          : x,
+                                      ),
+                                    )
+                                  }
+                                  placeholder={tr(
+                                    "Ваша строчка: чем зацепил сюжет или рисовка...",
+                                    "Your note: what hooked you about the story or art...",
+                                  )}
+                                  className="h-8 w-full rounded-md border border-[var(--koma-border)] bg-[var(--koma-surface)] px-2.5 text-xs"
+                                />
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  ) : effectiveShowcase.length === 0 ? (
+                    <div className="rounded-2xl border border-dashed border-[var(--koma-border)] bg-[var(--koma-surface)]/50 p-7 text-center space-y-2.5 text-xs text-[var(--koma-text-muted)]">
+                      <p>
+                        {tr(
+                          "Витрина любимых работ пока пуста.",
+                          "Favorites showcase is currently empty.",
+                        )}
+                      </p>
+                      {isOwnProfile && (
+                        <Button
+                          size="sm"
+                          variant="plate"
+                          onClick={handleOpenEditShowcase}
+                        >
+                          <Sparkles className="h-3.5 w-3.5" />
+                          {tr("Выбрать любимые обложки", "Pick Favorite Covers")}
+                        </Button>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
+                      {effectiveShowcase.map((item) => {
+                        const blur =
+                          item.ageRating === "18+" && !showAdultThumbnails;
+                        return (
+                          <article
+                            key={item.projectSlug}
+                            className="group flex flex-col justify-between rounded-2xl border border-[var(--koma-border)] bg-[var(--koma-surface)] p-3 shadow-sm transition-all hover:-translate-y-0.5 hover:border-[var(--koma-accent)]/60 hover:shadow-lg"
+                          >
+                            <div>
+                              <Link
+                                to={`/title/${item.projectSlug}`}
+                                className="relative block aspect-[3/4] w-full overflow-hidden rounded-xl border border-[var(--koma-border)] bg-[var(--koma-bg)]"
+                              >
+                                <CoverThumbnail
+                                  url={item.coverUrl}
+                                  thumbhash={item.coverThumbhash}
+                                  alt={item.projectTitle}
+                                  className={`h-full w-full transition-transform duration-500 group-hover:scale-105 ${
+                                    blur ? "blur-xl scale-110 opacity-55" : ""
+                                  }`}
+                                />
+                                <span className="absolute left-2 top-2 rounded bg-black/80 px-2 py-0.5 text-[10px] font-semibold text-white backdrop-blur-xs">
+                                  {renderModeLabelLocalized(
+                                    item.primaryFormat,
+                                    locale,
+                                    false,
+                                  )}
+                                </span>
+                                {item.jamBadge && (
+                                  <span className="absolute bottom-2 left-2 rounded bg-amber-500/95 px-2 py-0.5 text-[10px] font-bold text-black shadow">
+                                    {tr("🏆 Джем", "🏆 Jam")}
+                                  </span>
+                                )}
+                              </Link>
+
+                              <Link
+                                to={`/title/${item.projectSlug}`}
+                                className="mt-2.5 block truncate font-display text-lg sm:text-xl font-bold leading-snug group-hover:text-[var(--koma-accent)]"
+                              >
+                                {item.projectTitle}
+                              </Link>
+                              <div className="truncate text-[11px] text-[var(--koma-text-muted)]">
+                                {item.authorName}
+                              </div>
+                            </div>
+
+                            {item.personalNote && (
+                              <div className="mt-2.5 rounded-xl border border-[var(--koma-border)] bg-[var(--koma-bg)] p-2.5 text-[11px] leading-snug text-[var(--koma-text)]/90">
+                                <Quote className="mb-1 inline h-3 w-3 text-[var(--koma-accent)] mr-1" />
+                                {item.personalNote}
+                              </div>
+                            )}
+                          </article>
+                        );
+                      })}
+                    </div>
+                  )}
+                </section>
+
+                {/* LAYER 2: COLLECTOR'S COMPLETED BOOKSHELF */}
+                <section className="space-y-4 border-t border-[var(--koma-border)] pt-7">
+                  <div className="flex flex-wrap items-end justify-between gap-4">
+                    <div>
+                      <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[var(--koma-accent-soft)]">
+                        <Library className="h-3.5 w-3.5" />
+                        {tr(
+                          "Коллекционная полка прочитанного",
+                          "Collector's Completed Shelf",
+                        )}
+                      </div>
+                      <h2 className="font-display text-2xl sm:text-3xl font-bold">
+                        {tr(
+                          "Пройденные истории и редкие значки",
+                          "Completed Stories & Collector Badges",
+                        )}
+                      </h2>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <span className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--koma-border-strong)] bg-[var(--koma-surface)] px-3 py-1.5">
+                        <BookOpen className="h-3.5 w-3.5 text-[var(--koma-accent)]" />
+                        <span>{tr("Историй:", "Stories:")}</span>
+                        <strong>{data.readerStats.titlesReadCount}</strong>
+                      </span>
+                      <span className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--koma-border-strong)] bg-[var(--koma-surface)] px-3 py-1.5">
+                        <Sparkles className="h-3.5 w-3.5 text-amber-400" />
+                        <span>{tr("Финалов:", "Endings:")}</span>
+                        <strong>{data.readerStats.endingsUnlockedCount}</strong>
+                      </span>
+                      <span className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--koma-border-strong)] bg-[var(--koma-surface)] px-3 py-1.5">
+                        <Award className="h-3.5 w-3.5 text-emerald-400" />
+                        <span>{tr("Наград:", "Badges:")}</span>
+                        <strong>{totalUnlockedAch}</strong>
+                      </span>
+                    </div>
+                  </div>
+
+                  {completedBooks.length > 0 && (
+                    <div className="rounded-2xl border border-[var(--koma-border-strong)] border-b-[6px] border-b-[var(--koma-accent)]/45 bg-gradient-to-b from-[var(--koma-surface)] to-[var(--koma-bg)] p-4 sm:p-5 shadow-inner">
+                      <div className="koma-no-scrollbar flex items-end gap-3.5 overflow-x-auto pb-1">
+                        {completedBooks.map((book) => {
+                          const blur =
+                            book.ageRating === "18+" && !showAdultThumbnails;
+                          return (
+                            <Link
+                              key={`spine-${book.projectId}`}
+                              to={`/title/${book.projectSlug}`}
+                              className="group relative w-[112px] sm:w-[132px] shrink-0 space-y-1.5 transition-transform duration-200 hover:-translate-y-1.5"
+                            >
+                              <div className="relative aspect-[3/4] w-full overflow-hidden rounded-md border border-[var(--koma-border-strong)] border-l-[4px] border-l-white/25 bg-[var(--koma-bg)] shadow-[4px_6px_14px_rgba(0,0,0,0.45)]">
+                                <CoverThumbnail
+                                  url={book.coverUrl}
+                                  thumbhash={book.coverThumbhash}
+                                  alt={book.projectTitle}
+                                  className={`h-full w-full ${
+                                    blur ? "blur-xl scale-110 opacity-55" : ""
+                                  }`}
+                                />
+                              </div>
+                              <div className="space-y-1 pt-0.5">
+                                <div className="truncate text-[11px] font-bold group-hover:text-[var(--koma-accent)]">
+                                  {book.projectTitle}
+                                </div>
+                                {(book.isEarlyReader ||
+                                  book.jamBadge ||
+                                  (book.unlockedEndingsCount ?? 0) > 0) && (
+                                  <div className="flex items-center gap-1">
+                                    {book.isEarlyReader && (
+                                      <span
+                                        title={tr(
+                                          "Первая сотня читателей этого релиза",
+                                          "First 100 early readers of this release",
+                                        )}
+                                        className="inline-flex h-5 w-5 items-center justify-center rounded-md border border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
+                                      >
+                                        <Zap className="h-2.5 w-2.5 fill-current" />
+                                      </span>
+                                    )}
+                                    {book.jamBadge && (
+                                      <span
+                                        title={tr(
+                                          `Прочитано на джеме: ${book.jamBadge}`,
+                                          `Jam entry: ${formatJamBadge(book.jamBadge, locale)}`,
+                                        )}
+                                        className="inline-flex h-5 w-5 items-center justify-center rounded-md border border-amber-500/40 bg-amber-500/15 text-[10px] leading-none text-amber-300"
+                                      >
+                                        🏆
+                                      </span>
+                                    )}
+                                    {(book.unlockedEndingsCount ?? 0) > 0 && (
+                                      <span
+                                        title={tr(
+                                          `Открыто финалов: ${book.unlockedEndingsCount}`,
+                                          `Unlocked endings: ${book.unlockedEndingsCount}`,
+                                        )}
+                                        className="inline-flex h-5 items-center gap-0.5 rounded-md border border-[var(--koma-border-strong)] bg-[var(--koma-surface)] px-1.5 text-[9px] font-bold text-amber-200"
+                                      >
+                                        <Sparkles className="h-2.5 w-2.5 text-amber-400" />
+                                        {book.unlockedEndingsCount}
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            </Link>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Working Library Tracker Filter Pills */}
+                  <div className="space-y-3 pt-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-bold uppercase tracking-wider text-[var(--koma-text-muted)]">
+                        {tr(
+                          `Все списки чтения (${data.library.length})`,
+                          `All Reading Lists (${data.library.length})`,
+                        )}
+                      </span>
+                      <div className="koma-no-scrollbar flex items-center gap-1 overflow-x-auto text-xs">
+                        {(
+                          [
+                            ["all", tr("Все", "All")],
+                            ["completed", formatShelfLabel("completed", locale)],
+                            ["reading", formatShelfLabel("reading", locale)],
+                            ["planned", formatShelfLabel("planned", locale)],
+                            ["dropped", formatShelfLabel("dropped", locale)],
+                          ] as const
+                        ).map(([k, lbl]) => (
+                          <button
+                            key={k}
+                            type="button"
+                            onClick={() => setShelfFilter(k)}
+                            className={`shrink-0 rounded-full border px-3 py-1 cursor-pointer ${
+                              shelfFilter === k
+                                ? "border-[var(--koma-accent)] bg-[var(--koma-accent)] text-white"
+                                : "border-[var(--koma-border)] bg-[var(--koma-surface)] text-[var(--koma-text-muted)] hover:text-[var(--koma-text)]"
+                            }`}
+                          >
+                            {lbl}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {data.library.filter(
+                      (i) => shelfFilter === "all" || i.shelf === shelfFilter,
+                    ).length === 0 ? (
+                      <p className="py-6 text-center text-xs text-[var(--koma-text-muted)]">
+                        {tr(
+                          "В этом списке пока нет произведений.",
+                          "No works in this list yet.",
+                        )}
+                      </p>
+                    ) : (
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                        {data.library
+                          .filter(
+                            (i) =>
+                              shelfFilter === "all" || i.shelf === shelfFilter,
+                          )
+                          .map((item) => {
+                            const blur =
+                              item.ageRating === "18+" && !showAdultThumbnails;
+                            return (
+                              <Link
+                                key={item.projectId}
+                                to={`/title/${item.projectSlug}`}
+                                className="flex items-center gap-3 rounded-xl border border-[var(--koma-border)] bg-[var(--koma-surface)] p-3 hover:border-[var(--koma-accent)]"
+                              >
+                                <div className="h-16 w-12 shrink-0 overflow-hidden rounded border border-[var(--koma-border)] bg-[var(--koma-bg)]">
+                                  <CoverThumbnail
+                                    url={item.coverUrl}
+                                    thumbhash={item.coverThumbhash}
+                                    alt={item.projectTitle}
+                                    className={`h-full w-full ${
+                                      blur ? "blur-md scale-110" : ""
+                                    }`}
+                                  />
+                                </div>
+                                <div className="min-w-0 flex-1 space-y-1">
+                                  <div className="truncate font-bold text-sm">
+                                    {item.projectTitle}
+                                  </div>
+                                  <div className="text-[11px] text-[var(--koma-text-muted)]">
+                                    {renderModeLabelLocalized(
+                                      item.primaryFormat,
+                                      locale,
+                                      false,
+                                    )}{" "}
+                                    · {formatShelfLabel(item.shelf, locale)}
+                                  </div>
+                                </div>
+                              </Link>
+                            );
+                          })}
+                      </div>
+                    )}
+                  </div>
+                </section>
+              </div>
+            )}
+
+            {/* ==============================================================
+                TAB 2: KIND THEMATIC TIER-LIST
+                ============================================================== */}
+            {tab === "tiers" && (
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="font-display text-2xl sm:text-3xl font-bold">
+                      {tr("Авторский тир-лист вкусов", "Personal Taste Tier List")}
+                    </h2>
+                    <p className="text-xs text-[var(--koma-text-muted)]">
+                      {tr(
+                        `Тёплая шкала рекомендаций для друзей и чатов · выбрано ${data.tierList.length}/15`,
+                        `Kind recommendation tiers for friends & chats · ${data.tierList.length}/15 picked`,
+                      )}
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {data.tierList.length > 0 && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={handleShareTierList}
+                        title={tr(
+                          "Скачать PNG-карточку для Telegram и скопировать ссылку",
+                          "Download shareable PNG card and copy profile link",
+                        )}
+                      >
+                        <Share2 className="h-3.5 w-3.5" />
+                        <span>{tr("Поделиться PNG", "Share PNG")}</span>
+                        <Download className="h-3 w-3 opacity-65" />
+                      </Button>
+                    )}
+                    {isOwnProfile && (
+                      <Button
+                        size="sm"
+                        variant={editingTiers ? "plate" : "outline"}
+                        onClick={() => setEditingTiers((v) => !v)}
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                        {editingTiers
+                          ? tr("Готово", "Done")
+                          : tr("Настроить тир-лист", "Customize Tiers")}
+                      </Button>
+                    )}
+                  </div>
+                </div>
+
+                {data.tierList.length > 0 && !editingTiers && (
+                  <div className="koma-no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => setTierViewFilter("ALL")}
+                      className={`shrink-0 rounded-md border px-2.5 py-1 font-semibold cursor-pointer ${
+                        tierViewFilter === "ALL"
+                          ? "border-[var(--koma-ink-plate)] bg-[var(--koma-ink-plate)] text-[var(--koma-ink-plate-fg)]"
+                          : "border-[var(--koma-border)] bg-[var(--koma-surface)] text-[var(--koma-text-muted)]"
+                      }`}
+                    >
+                      {tr("Все", "All")} ({data.tierList.length})
+                    </button>
+                    {KIND_TIER_ORDER.map((rk) => {
+                      const cnt = populatedTiers.get(rk) ?? 0;
+                      if (cnt === 0) return null;
+                      const meta = getKindTierMeta(rk, isEn);
+                      return (
+                        <button
+                          key={rk}
+                          type="button"
+                          onClick={() => setTierViewFilter(rk)}
+                          className={`shrink-0 rounded-md border px-2.5 py-1 font-semibold cursor-pointer ${
+                            tierViewFilter === rk
+                              ? `${meta.badgeBg} border-transparent`
+                              : "border-[var(--koma-border)] bg-[var(--koma-surface)] text-[var(--koma-text-muted)] hover:text-[var(--koma-text)]"
+                          }`}
+                        >
+                          {meta.title} · {cnt}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {editingTiers && isOwnProfile && (
+                  <div className="rounded-xl border border-[var(--koma-border-strong)] bg-[var(--koma-surface)] p-3.5 space-y-3 text-xs">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <div className="relative min-w-[200px] flex-1">
+                        <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--koma-text-muted)]" />
+                        <input
+                          type="search"
+                          value={tierSearchQuery}
+                          onChange={(e) => setTierSearchQuery(e.target.value)}
+                          disabled={data.tierList.length >= 15}
+                          placeholder={tr(
+                            "Живой поиск по названию, автору или жанру...",
+                            "Search by title, creator, or genre...",
+                          )}
+                          className="h-9 w-full rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)] pl-8 pr-3 text-xs focus:outline-none focus:border-[var(--koma-accent)]"
+                        />
+                      </div>
+
+                      <select
+                        value={pickTier}
+                        onChange={(e) =>
+                          setPickTier(e.target.value as KindTierRank)
+                        }
+                        disabled={data.tierList.length >= 15}
+                        className="h-9 rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)] px-2.5 text-xs font-bold"
+                      >
+                        {KIND_TIER_ORDER.map((r) => {
+                          const meta = getKindTierMeta(r, isEn);
+                          return (
+                            <option key={r} value={r}>
+                              {meta.title} — {meta.subtitle}
+                            </option>
+                          );
+                        })}
+                      </select>
+                    </div>
+
+                    {data.tierList.length >= 15 ? (
+                      <div className="text-[11px] text-amber-300">
+                        {tr(
+                          "Достигнут максимум 15/15 произведений.",
+                          "Maximum of 15/15 titles reached.",
+                        )}
+                      </div>
+                    ) : availableToAddToTier.length === 0 ? (
+                      <div className="text-[11px] text-[var(--koma-text-muted)]">
+                        {tr(
+                          "Все подходящие тайтлы уже распределены.",
+                          "All matching titles have already been added.",
+                        )}
+                      </div>
+                    ) : (
+                      <div className="koma-no-scrollbar flex items-center gap-2 overflow-x-auto pb-1">
+                        {availableToAddToTier.slice(0, 12).map((p) => (
+                          <button
+                            key={p.id}
+                            type="button"
+                            disabled={savingTiers}
+                            onClick={async () => {
+                              const next = [
+                                ...data.tierList.map((i) => ({
+                                  projectSlug: i.projectSlug,
+                                  tier: normalizeKindTier(i.tier) as TierRank,
+                                })),
+                                {
+                                  projectSlug: p.slug,
+                                  tier: pickTier as TierRank,
+                                },
+                              ];
+                              await persistTierEntries(next);
+                            }}
+                            className="group flex shrink-0 items-center gap-2 rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)] p-1.5 pr-2.5 text-left transition-colors hover:border-[var(--koma-accent)] cursor-pointer"
+                          >
+                            <CoverThumbnail
+                              url={p.coverUrl}
+                              thumbhash={p.coverThumbhash}
+                              alt={p.title}
+                              className="h-9 w-7 shrink-0 rounded-xs"
+                            />
+                            <div className="min-w-0">
+                              <div className="max-w-[140px] truncate font-bold text-[11px] group-hover:text-[var(--koma-accent)]">
+                                {p.title}
+                              </div>
+                              <div className="text-[10px] text-[var(--koma-text-muted)]">
+                                {tr(
+                                  `+ в «${getKindTierMeta(pickTier, false).title}»`,
+                                  `+ to "${getKindTierMeta(pickTier, true).title}"`,
+                                )}
+                              </div>
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {data.tierList.length === 0 && !editingTiers ? (
+                  <div className="rounded-xl border border-dashed border-[var(--koma-border)] bg-[var(--koma-surface)]/50 p-7 text-center space-y-2.5 text-xs text-[var(--koma-text-muted)]">
+                    <p>
+                      {tr(
+                        "Соберите свой тематический тир-лист («Шедевр», «Зацепило», «Годно», «Под настроение») и скачайте красивую PNG-карточку для друзей.",
+                        "Build your thematic tier list ('Masterpiece', 'Captivating', 'Solid Pick', 'Cozy Mood') and export a clean PNG card to share with friends.",
+                      )}
+                    </p>
+                    {isOwnProfile && (
+                      <Button
+                        size="sm"
+                        variant="plate"
+                        onClick={() => setEditingTiers(true)}
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                        {tr("Заполнить тир-лист", "Build Tier List")}
+                      </Button>
+                    )}
+                  </div>
+                ) : (
+                  <div className="overflow-hidden rounded-xl divide-y divide-[var(--koma-border)] border border-[var(--koma-border-strong)] bg-[var(--koma-surface)]">
+                    {KIND_TIER_ORDER.map((tierKey) => {
+                      if (
+                        !editingTiers &&
+                        tierViewFilter !== "ALL" &&
+                        tierViewFilter !== tierKey
+                      ) {
+                        return null;
+                      }
+                      const rowItems: TierListItemDto[] = data.tierList.filter(
+                        (x) => normalizeKindTier(x.tier) === tierKey,
+                      );
+                      if (!editingTiers && rowItems.length === 0) {
+                        return null;
+                      }
+                      const meta = getKindTierMeta(tierKey, isEn);
+                      return (
+                        <div key={tierKey} className="flex flex-row items-stretch">
+                          <div
+                            className={`flex w-26 sm:w-36 shrink-0 flex-col items-center justify-center gap-0.5 px-2.5 py-2.5 text-center ${meta.badgeBg}`}
+                          >
+                            <span className="text-xs sm:text-sm font-bold leading-tight">
+                              {meta.title}
+                            </span>
+                            <span className="text-[10px] opacity-85 leading-tight">
+                              {meta.subtitle}
+                            </span>
+                          </div>
+
+                          <div className="koma-no-scrollbar flex min-w-0 flex-1 flex-nowrap sm:flex-wrap items-start gap-2.5 overflow-x-auto sm:overflow-visible snap-x snap-mandatory p-2.5 min-h-[84px]">
+                            {rowItems.length === 0 ? (
+                              <span className="self-center text-[11px] text-[var(--koma-text-muted)] px-1">
+                                {tr("Пока пусто", "Empty")}
+                              </span>
+                            ) : (
+                              rowItems.map((item) => (
+                                <div
+                                  key={item.projectId}
+                                  className="group relative w-[76px] sm:w-24 shrink-0 snap-start space-y-1"
+                                >
+                                  <Link
+                                    to={`/title/${item.projectSlug}`}
+                                    className="block aspect-[3/4] overflow-hidden rounded-md border border-[var(--koma-border)] bg-[var(--koma-bg)] hover:border-[var(--koma-accent)]"
+                                  >
+                                    <CoverThumbnail
+                                      url={item.coverUrl}
+                                      thumbhash={item.coverThumbhash}
+                                      alt={item.projectTitle}
+                                      className="h-full w-full group-hover:scale-105 transition-transform"
+                                    />
+                                  </Link>
+                                  <Link
+                                    to={`/title/${item.projectSlug}`}
+                                    className="block truncate text-[10px] sm:text-[11px] font-semibold leading-tight hover:text-[var(--koma-accent)]"
+                                    title={item.projectTitle}
+                                  >
+                                    {item.projectTitle}
+                                  </Link>
+
+                                  {editingTiers && isOwnProfile && (
+                                    <div className="flex items-center justify-between gap-0.5 pt-0.5">
+                                      <select
+                                        aria-label={tr("Сменить уровень", "Change tier")}
+                                        value={normalizeKindTier(item.tier)}
+                                        disabled={savingTiers}
+                                        onChange={(e) =>
+                                          handleChangeItemTier(
+                                            item.projectSlug,
+                                            e.target.value as KindTierRank,
+                                          )
+                                        }
+                                        className="h-6 min-w-0 flex-1 rounded border border-[var(--koma-border)] bg-[var(--koma-bg)] px-1 text-[9px] font-bold"
+                                      >
+                                        {KIND_TIER_ORDER.map((rk) => (
+                                          <option key={rk} value={rk}>
+                                            {getKindTierMeta(rk, isEn).title}
+                                          </option>
+                                        ))}
+                                      </select>
+                                      <button
+                                        type="button"
+                                        disabled={savingTiers}
+                                        onClick={() =>
+                                          handleRemoveTierItem(item.projectSlug)
+                                        }
+                                        title={tr("Убрать", "Remove")}
+                                        className="p-1 text-[var(--koma-text-muted)] hover:text-rose-400 cursor-pointer"
+                                      >
+                                        <X className="h-3 w-3" />
+                                      </button>
+                                    </div>
+                                  )}
+                                </div>
+                              ))
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* ==============================================================
+                TAB 3: 2-TIER ACHIEVEMENTS (FULLY LOCALIZED!)
+                ============================================================== */}
+            {tab === "achievements" && (
+              <div className="space-y-9">
+                <div className="space-y-4">
+                  <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+                    <div className="rounded-xl border border-[var(--koma-border-strong)] bg-[var(--koma-surface)] p-4 space-y-2.5">
+                      <div className="flex items-center justify-between text-[11px] font-semibold text-[var(--koma-text-muted)]">
+                        <span>{tr("Звание читателя", "Reader Rank")}</span>
+                        <Crown className="h-4 w-4 text-[var(--koma-accent)]" />
+                      </div>
+                      <div className="font-display text-2xl font-bold">
+                        {formatReaderRank(data.readerStats.rankTitle, locale)}
+                      </div>
+                      <div className="space-y-1 text-xs">
+                        <div className="flex justify-between text-[11px] text-[var(--koma-text-muted)]">
+                          <span>
+                            {tr(
+                              `Прочитано историй: ${data.readerStats.titlesReadCount}`,
+                              `Stories read: ${data.readerStats.titlesReadCount}`,
+                            )}
+                          </span>
+                          {data.readerStats.nextRankTitle && (
+                            <span>
+                              {tr(
+                                `До «${formatReaderRank(data.readerStats.nextRankTitle, locale)}»: ${data.readerStats.titlesReadCount}/${data.readerStats.nextRankTarget}`,
+                                `Next: ${formatReaderRank(data.readerStats.nextRankTitle, locale)} (${data.readerStats.titlesReadCount}/${data.readerStats.nextRankTarget})`,
+                              )}
+                            </span>
+                          )}
+                        </div>
+                        <div className="h-1.5 w-full rounded-full bg-[var(--koma-bg)] overflow-hidden">
+                          <div
+                            style={{
+                              width: `${Math.min(
+                                100,
+                                Math.round(
+                                  (data.readerStats.titlesReadCount /
+                                    Math.max(1, data.readerStats.nextRankTarget)) *
+                                    100,
+                                ),
+                              )}%`,
+                            }}
+                            className="h-full bg-[var(--koma-accent)]"
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="rounded-xl border border-[var(--koma-border-strong)] bg-[var(--koma-surface)] p-4 space-y-2">
+                      <div className="flex items-center justify-between text-[11px] font-semibold text-[var(--koma-text-muted)]">
+                        <span>{tr("Ежедневный огонёк", "Daily Streak")}</span>
+                        <Flame className="h-4 w-4 fill-amber-400 text-amber-400" />
+                      </div>
+                      <div className="flex items-baseline gap-2">
+                        <span className="font-graphic text-3xl font-bold text-amber-300">
+                          {data.readerStats.currentStreak}
+                        </span>
+                        <span className="text-xs text-[var(--koma-text-muted)]">
+                          {tr("дн. подряд", "days in a row")}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-[var(--koma-text-muted)]">
+                        {tr(
+                          `Лучшая серия: ${data.readerStats.bestStreak} дн.`,
+                          `Best streak: ${data.readerStats.bestStreak} days`,
+                        )}
+                      </p>
+                    </div>
+
+                    <div className="rounded-xl border border-[var(--koma-border-strong)] bg-[var(--koma-surface)] p-4 space-y-2">
+                      <div className="flex items-center justify-between text-[11px] font-semibold text-[var(--koma-text-muted)]">
+                        <span>{tr("Сюжетные открытия", "Story Discoveries")}</span>
+                        <Sparkles className="h-4 w-4 text-[var(--koma-accent)]" />
+                      </div>
+                      <div className="flex items-baseline gap-2">
+                        <span className="font-graphic text-3xl font-bold">
+                          {unlockedStoryCount}
+                        </span>
+                        <span className="text-xs text-[var(--koma-text-muted)]">
+                          {tr(
+                            `из ${data.storyAchievements.length} в читаемых работах`,
+                            `of ${data.storyAchievements.length} in shelved works`,
+                          )}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-[var(--koma-text-muted)]">
+                        {tr(
+                          `Открыто финалов: ${data.readerStats.endingsUnlockedCount}`,
+                          `Unlocked endings: ${data.readerStats.endingsUnlockedCount}`,
+                        )}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="space-y-3 pt-1">
+                    <h2 className="font-display text-2xl font-bold">
+                      {tr(
+                        `Вехи чтения и постоянства (${unlockedMilestoneCount}/${data.achievements.length})`,
+                        `Reading & Streak Milestones (${unlockedMilestoneCount}/${data.achievements.length})`,
+                      )}
+                    </h2>
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                      {data.achievements.map((ach) => {
+                        const pct = Math.min(
+                          100,
+                          Math.round(
+                            (ach.progress / Math.max(1, ach.target)) * 100,
+                          ),
+                        );
+                        const locAch = formatPlatformAchievement(ach, locale);
+                        return (
+                          <div
+                            key={ach.code}
+                            className={`rounded-xl border p-4 space-y-2.5 ${
+                              ach.unlocked
+                                ? "border-[var(--koma-border-strong)] bg-[var(--koma-surface)]"
+                                : "border-dashed border-[var(--koma-border)] bg-[var(--koma-surface)]/45 opacity-75"
+                            }`}
+                          >
+                            <div className="flex items-center justify-between">
+                              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[var(--koma-accent-soft)]">
+                                <AchievementIcon
+                                  icon={ach.icon}
+                                  className="h-4 w-4 text-[var(--koma-accent)]"
+                                />
+                                {locAch.rarityLabel}
+                              </span>
+                              <span className="font-mono-tech text-[10px] text-[var(--koma-text-muted)]">
+                                {ach.progress}/{ach.target} ·{" "}
+                                {ach.unlocked
+                                  ? tr("Открыто", "Unlocked")
+                                  : tr("В процессе", "In Progress")}
+                              </span>
+                            </div>
+                            <div className="font-bold text-sm">{locAch.title}</div>
+                            <p className="text-xs text-[var(--koma-text-muted)]">
+                              {locAch.description}
+                            </p>
+                            <div className="h-1.5 w-full rounded-full bg-[var(--koma-bg)] overflow-hidden">
+                              <div
+                                style={{ width: `${pct}%` }}
+                                className="h-full bg-[var(--koma-accent)]"
+                              />
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-4 border-t border-[var(--koma-border)] pt-6">
+                  <div>
+                    <h2 className="font-display text-2xl font-bold">
+                      {tr(
+                        `Сюжетные достижения читаемых произведений (${unlockedStoryCount}/${data.storyAchievements.length})`,
+                        `Story Achievements from Your Works (${unlockedStoryCount}/${data.storyAchievements.length})`,
+                      )}
+                    </h2>
+                    <p className="text-xs text-[var(--koma-text-muted)]">
+                      {tr(
+                        "Отображаются только награды из историй, которые вы уже начали читать или добавили на полку.",
+                        "Shows only custom story badges from works you have started reading or added to your shelf.",
+                      )}
+                    </p>
+                  </div>
+
+                  {storyAchByProject.length === 0 ? (
+                    <div className="rounded-xl border border-dashed border-[var(--koma-border)] bg-[var(--koma-surface)]/45 p-6 text-center text-xs text-[var(--koma-text-muted)]">
+                      {tr(
+                        "Пока нет сюжетных достижений — начните читать произведения с авторскими наградами.",
+                        "No story achievements yet — start reading works featuring creator badges.",
+                      )}
+                    </div>
+                  ) : (
+                    <div className="space-y-6">
+                      {storyAchByProject.map((group) => (
+                        <div key={group.slug} className="space-y-2.5">
+                          <div className="flex items-center justify-between border-b border-[var(--koma-border)] pb-1.5">
+                            <Link
+                              to={`/title/${group.slug}`}
+                              className="font-display text-xl font-bold hover:text-[var(--koma-accent)]"
+                            >
+                              {group.title}
+                            </Link>
+                            <span className="text-xs text-[var(--koma-text-muted)]">
+                              {tr("Открыто:", "Unlocked:")}{" "}
+                              {group.items.filter((x) => x.unlocked).length}/
+                              {group.items.length}
+                            </span>
+                          </div>
+
+                          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                            {group.items.map((sa) => {
+                              const hiddenSpoiler = !sa.unlocked && sa.isSecret;
+                              const locSa = formatStoryAchievementText(
+                                sa,
+                                locale,
+                              );
+                              return (
+                                <div
+                                  key={`${sa.projectSlug}-${sa.achId}`}
+                                  className={`flex items-start gap-3 rounded-xl border p-3.5 ${
+                                    sa.unlocked
+                                      ? "border-[var(--koma-border-strong)] bg-[var(--koma-surface)]"
+                                      : "border-dashed border-[var(--koma-border)] bg-[var(--koma-surface)]/40 opacity-70"
+                                  }`}
+                                >
+                                  <div
+                                    className={`flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-lg border ${
+                                      sa.unlocked
+                                        ? "border-[var(--koma-accent)] bg-[var(--koma-accent)]/15 text-[var(--koma-accent)]"
+                                        : "border-[var(--koma-border)] bg-[var(--koma-bg)] text-[var(--koma-text-muted)]"
+                                    }`}
+                                  >
+                                    <AchievementIcon
+                                      icon={sa.icon}
+                                      locked={hiddenSpoiler}
+                                      className="h-6 w-6"
+                                    />
+                                  </div>
+
+                                  <div className="min-w-0 flex-1 space-y-1">
+                                    <div className="flex items-center justify-between gap-2">
+                                      <span className="font-bold text-sm truncate">
+                                        {hiddenSpoiler
+                                          ? tr(
+                                              "Скрытое сюжетное событие",
+                                              "Secret Story Event",
+                                            )
+                                          : locSa.title}
+                                      </span>
+                                      <span className="shrink-0 text-[10px] font-semibold uppercase text-[var(--koma-text-muted)]">
+                                        {sa.unlocked
+                                          ? tr("Открыто", "Unlocked")
+                                          : tr("Закрыто", "Locked")}
+                                      </span>
+                                    </div>
+                                    <p className="text-xs text-[var(--koma-text-muted)]">
+                                      {hiddenSpoiler
+                                        ? tr(
+                                            "Откроется во время чтения ключевой главы.",
+                                            "Unlocks automatically while reading a key chapter scene.",
+                                          )
+                                        : locSa.description}
+                                    </p>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* TAB 4: UNLOCKED ENDINGS & FRAME BOOKMARKS */}
+            {tab === "endings" && (
+              <div className="grid grid-cols-1 gap-8 lg:grid-cols-2">
+                <div className="space-y-3">
+                  <h3 className="flex items-center gap-2 font-display text-2xl font-bold">
+                    <Sparkles className="h-4 w-4 text-[var(--koma-accent)]" />
+                    {tr("Коллекция открытых финалов", "Unlocked Endings")}
+                  </h3>
+                  {data.unlockedEndings.length === 0 ? (
+                    <p className="text-xs text-[var(--koma-text-muted)]">
+                      {tr(
+                        "Пока не открыт ни один финал.",
+                        "No endings unlocked yet.",
+                      )}
+                    </p>
+                  ) : (
+                    <div className="space-y-2">
+                      {data.unlockedEndings.map((e) => (
+                        <Link
+                          key={`${e.projectSlug}-${e.nodeId}`}
+                          to={`/read/${e.projectSlug}/${e.chapterSlug}?node=${e.nodeId}`}
+                          className="flex items-center justify-between rounded-xl border border-[var(--koma-border)] bg-[var(--koma-surface)] p-3 text-xs hover:border-[var(--koma-accent)]"
+                        >
+                          <div>
+                            <div className="font-bold">{e.nodeTitle}</div>
+                            <div className="text-[11px] text-[var(--koma-text-muted)]">
+                              {e.projectTitle}
+                            </div>
+                          </div>
+                          <span className="text-xs font-semibold text-[var(--koma-accent)]">
+                            {tr("Перейти →", "Open →")}
+                          </span>
+                        </Link>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="space-y-3">
+                  <h3 className="flex items-center gap-2 font-display text-2xl font-bold">
+                    <Bookmark className="h-4 w-4 text-[var(--koma-accent)]" />
+                    {tr("Сохранённые кадры и сцены", "Saved Panels & Scenes")}
+                  </h3>
+                  {data.bookmarks.length === 0 ? (
+                    <p className="text-xs text-[var(--koma-text-muted)]">
+                      {tr(
+                        "Закладки на кадры пока не добавлены.",
+                        "No panel or scene bookmarks saved yet.",
+                      )}
+                    </p>
+                  ) : (
+                    <div className="space-y-2">
+                      {data.bookmarks.map((bm) => (
+                        <div
+                          key={bm.id}
+                          className="flex items-center justify-between gap-2 rounded-xl border border-[var(--koma-border)] bg-[var(--koma-surface)] p-3 text-xs"
+                        >
+                          <Link
+                            to={`/read/${bm.projectSlug}/${bm.chapterSlug}?node=${bm.nodeId}`}
+                            className="min-w-0 flex-1 hover:text-[var(--koma-accent)]"
+                          >
+                            <div className="font-bold truncate">
+                              {bm.nodeTitle}
+                            </div>
+                            <div className="text-[11px] text-[var(--koma-text-muted)]">
+                              {bm.projectTitle} · {bm.chapterSlug}
+                            </div>
+                          </Link>
+
+                          {isOwnProfile && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await deleteSceneBookmark(bm.id);
+                                setData({
+                                  ...data,
+                                  bookmarks: data.bookmarks.filter(
+                                    (x) => x.id !== bm.id,
+                                  ),
+                                });
+                              }}
+                              className="p-1 text-[var(--koma-text-muted)] hover:text-rose-400 cursor-pointer"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* TAB 5: AUTHOR PORTFOLIO */}
+            {tab === "authored" && (
+              <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
+                {data.authoredProjects.map((p) => {
+                  const blur = p.ageRating === "18+" && !showAdultThumbnails;
+                  return (
+                    <Link
+                      key={p.id}
+                      to={`/title/${p.slug}`}
+                      className="group space-y-2"
+                    >
+                      <div className="aspect-[3/4] overflow-hidden rounded-lg border border-[var(--koma-border)] bg-[var(--koma-surface)]">
+                        <CoverThumbnail
+                          url={p.coverUrl}
+                          thumbhash={p.coverThumbhash}
+                          alt={p.title}
+                          className={`h-full w-full group-hover:scale-105 transition-transform ${
+                            blur ? "blur-xl scale-110 opacity-55" : ""
+                          }`}
+                        />
+                      </div>
+                      <div className="font-display text-lg font-bold leading-tight group-hover:text-[var(--koma-accent)]">
+                        {p.title}
+                      </div>
+                    </Link>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* TAB 6: EDIT PROFILE, DONATION LINKS & TELEGRAM NOTIFICATIONS */}
+            {tab === "settings" && isOwnProfile && (
+              <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-start">
+                <form
+                  onSubmit={handleSaveProfile}
+                  className="lg:col-span-7 rounded-xl border border-[var(--koma-border-strong)] bg-[var(--koma-surface)] p-5 space-y-4 text-xs"
+                >
+                  <h3 className="font-display text-2xl font-bold">
+                    {tr(
+                      "Настройки профиля и донат-ссылки (0% комиссии)",
+                      "Profile Settings & Direct Creator Support Links (0% fee)",
+                    )}
+                  </h3>
+
+                  <div>
+                    <label className="block font-semibold mb-1">
+                      {tr("Отображаемое имя", "Display Name")}
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={displayName}
+                      onChange={(e) => setDisplayName(e.target.value)}
+                      className="w-full rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)] px-3 py-2 text-xs"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block font-semibold mb-1">
+                      {tr("О себе", "Bio")}
+                    </label>
+                    <textarea
+                      rows={3}
+                      value={bio}
+                      onChange={(e) => setBio(e.target.value)}
+                      className="w-full rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)] px-3 py-2 text-xs"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    {(
+                      [
+                        [
+                          "telegram",
+                          tr(
+                            "Telegram (@ник или t.me/...)",
+                            "Telegram (@handle or t.me/...)",
+                          ),
+                        ],
+                        ["boosty", "Boosty"],
+                        [
+                          "tribute",
+                          tr("Tribute (Telegram-донаты)", "Tribute (Telegram)"),
+                        ],
+                        ["donationalerts", "DonationAlerts"],
+                        [
+                          "kaspi",
+                          tr("Kaspi (ссылка оплаты)", "Kaspi (payment link)"),
+                        ],
+                        ["kofi", "Ko-fi"],
+                        ["github", "GitHub"],
+                        [
+                          "website",
+                          tr(
+                            "Личный сайт / портфолио",
+                            "Personal Website / Portfolio",
+                          ),
+                        ],
+                      ] as [keyof SocialLinks, string][]
+                    ).map(([field, label]) => (
+                      <div key={field}>
+                        <label className="mb-1 flex items-center gap-1.5 font-semibold">
+                          <SocialBrandIcon
+                            kind={field}
+                            className="h-3.5 w-3.5 text-[var(--koma-accent)]"
+                          />
+                          <span>{label}</span>
+                        </label>
+                        <input
+                          type="text"
+                          value={links[field] ?? ""}
+                          onChange={(e) =>
+                            setLinks({
+                              ...links,
+                              [field]: e.target.value || undefined,
+                            })
+                          }
+                          placeholder={
+                            field === "telegram" ? "@username" : "https://..."
+                          }
+                          className="w-full rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)] px-2.5 py-2 text-xs"
+                        />
+                      </div>
+                    ))}
+                  </div>
+
+                  <Button
+                    type="submit"
+                    variant="plate"
+                    size="md"
+                    disabled={saving}
+                  >
+                    {saving
+                      ? tr("Сохранение...", "Saving...")
+                      : tr("Сохранить профиль", "Save Profile")}
+                  </Button>
+                </form>
+
+                <div className="lg:col-span-5 rounded-xl border border-[var(--koma-border-strong)] bg-[var(--koma-surface)] p-5 space-y-4 text-xs">
+                  <div className="flex items-center gap-2.5">
+                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--koma-accent)]/15 text-[var(--koma-accent)]">
+                      <SocialBrandIcon kind="telegram" className="h-4 w-4" />
+                    </div>
+                    <div>
+                      <h3 className="font-display text-xl font-bold leading-tight">
+                        {tr("Уведомления в Telegram", "Telegram Notifications")}
+                      </h3>
+                      <p className="text-[11px] text-[var(--koma-text-muted)]">
+                        {tr(
+                          "Мгновенные оповещения о выходе новых глав любимых авторов",
+                          "Instant alerts when creators you follow publish new chapters",
+                        )}
+                      </p>
+                    </div>
+                  </div>
+
+                  {tgSub && (
+                    <div className="rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)] p-3 space-y-2">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="text-[var(--koma-text-muted)]">
+                          {tr("Код привязки аккаунта:", "Account link code:")}
+                        </span>
+                        <code className="font-mono-tech font-bold text-[var(--koma-accent)]">
+                          {tgSub.bindCode}
+                        </code>
+                      </div>
+                      <a
+                        href={`https://t.me/${tgSub.botUsername}?start=${tgSub.bindCode}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-lg border border-[var(--koma-border-strong)] bg-[var(--koma-surface)] font-semibold hover:border-[var(--koma-accent)]"
+                      >
+                        <SocialBrandIcon
+                          kind="telegram"
+                          className="h-3.5 w-3.5 text-[var(--koma-accent)]"
+                        />
+                        <span>
+                          {tr(
+                            `Открыть @${tgSub.botUsername}`,
+                            `Open @${tgSub.botUsername}`,
+                          )}
+                        </span>
+                        <ExternalLink className="h-3 w-3 opacity-65" />
+                      </a>
+                    </div>
+                  )}
+
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      setSavingTg(true);
+                      try {
+                        const updated = await updateMyTelegramSub({
+                          chatId: tgChatIdInput.trim(),
+                          enabled: tgEnabledInput,
+                        });
+                        setTgSub(updated);
+                        showNotice(
+                          updated.connected
+                            ? tr(
+                                "Telegram-уведомления успешно подключены!",
+                                "Telegram notifications connected!",
+                              )
+                            : tr(
+                                "Настройки Telegram сохранены.",
+                                "Telegram settings saved.",
+                              ),
+                        );
+                      } catch (err) {
+                        showNotice(
+                          err instanceof Error
+                            ? err.message
+                            : tr(
+                                "Ошибка сохранения Telegram",
+                                "Failed to save Telegram settings",
+                              ),
+                        );
+                      } finally {
+                        setSavingTg(false);
+                      }
+                    }}
+                    className="space-y-3"
+                  >
+                    <div>
+                      <label className="block font-semibold mb-1">
+                        {tr("Ваш Telegram Chat ID", "Your Telegram Chat ID")}
+                      </label>
+                      <input
+                        type="text"
+                        value={tgChatIdInput}
+                        onChange={(e) => setTgChatIdInput(e.target.value)}
+                        placeholder={tr(
+                          "Например: 482910384",
+                          "e.g. 482910384",
+                        )}
+                        className="h-9 w-full rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)] px-2.5 text-xs"
+                      />
+                    </div>
+
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={tgEnabledInput}
+                        onChange={(e) => setTgEnabledInput(e.target.checked)}
+                      />
+                      <span>
+                        {tr(
+                          "Присылать уведомления о выходе новых глав",
+                          "Send notifications when new chapters drop",
+                        )}
+                      </span>
+                    </label>
+
+                    <Button
+                      type="submit"
+                      size="sm"
+                      variant="secondary"
+                      disabled={savingTg}
+                      className="w-full"
+                    >
+                      {savingTg
+                        ? tr("Сохранение...", "Saving...")
+                        : tr(
+                            "Сохранить привязку Telegram",
+                            "Save Telegram Link",
+                          )}
+                    </Button>
+                  </form>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </AppShell>
+  );
+}

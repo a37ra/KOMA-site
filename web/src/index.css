@@ -1,0 +1,364 @@
+@import "tailwindcss";
+
+:root {
+  --font-display: "Cormorant Garamond", Georgia, serif;
+  --font-graphic: "Unbounded", system-ui, sans-serif;
+  --font-sans: "Manrope", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+}
+
+/* ============================================================================
+   1. MIDNIGHT BERRY (夜明けのベリー) — Deep Obsidian Ink, Vivid Berry & Ice Cyan
+   ============================================================================ */
+html[data-palette="midnight-berry"][data-mode="dark"] {
+  color-scheme: dark;
+  --koma-bg: #0a0e14;
+  --koma-surface: #111822;
+  --koma-surface-elevated: #182230;
+  --koma-secondary: #154563;
+  --koma-accent: #b81d4e;
+  --koma-accent-hover: #d4265d;
+  --koma-accent-fg: #ffffff;
+  --koma-accent-soft: #6cc2dc;
+  --koma-ink-plate: #f2f4f8;
+  --koma-ink-plate-fg: #0a0e14;
+  --koma-text: #f0f3f7;
+  --koma-text-muted: #8a96a8;
+  --koma-border: rgba(240, 243, 247, 0.12);
+  --koma-border-strong: rgba(240, 243, 247, 0.28);
+  --koma-ring: rgba(184, 29, 78, 0.5);
+  --koma-header-bg: rgba(10, 14, 20, 0.94);
+}
+
+html[data-palette="midnight-berry"][data-mode="light"] {
+  color-scheme: light;
+  --koma-bg: #f3f1f3;
+  --koma-surface: #ffffff;
+  --koma-surface-elevated: #e8e4ea;
+  --koma-secondary: #114665;
+  --koma-accent: #8c123b;
+  --koma-accent-hover: #720f32;
+  --koma-accent-fg: #ffffff;
+  --koma-accent-soft: #114665;
+  --koma-ink-plate: #121720;
+  --koma-ink-plate-fg: #f7f6f8;
+  --koma-text: #121720;
+  --koma-text-muted: #5b6270;
+  --koma-border: rgba(18, 23, 32, 0.12);
+  --koma-border-strong: rgba(18, 23, 32, 0.28);
+  --koma-ring: rgba(140, 18, 59, 0.35);
+  --koma-header-bg: rgba(243, 241, 243, 0.94);
+}
+
+/* ============================================================================
+   2. WIND ATRIUM (風のアトリウム) — Editorial Gallery Paper & Cerulean Sky
+   ============================================================================ */
+html[data-palette="wind-atrium"][data-mode="light"] {
+  color-scheme: light;
+  --koma-bg: #edeae3;
+  --koma-surface: #f8f7f3;
+  --koma-surface-elevated: #dfe8ea;
+  --koma-secondary: #b9cece;
+  --koma-accent: #22769e;
+  --koma-accent-hover: #195f80;
+  --koma-accent-fg: #ffffff;
+  --koma-accent-soft: #2c6d75;
+  --koma-ink-plate: #14181f;
+  --koma-ink-plate-fg: #f8f7f3;
+  --koma-text: #14181f;
+  --koma-text-muted: #5d5a53;
+  --koma-border: rgba(20, 24, 31, 0.13);
+  --koma-border-strong: rgba(20, 24, 31, 0.32);
+  --koma-ring: rgba(34, 118, 158, 0.38);
+  --koma-header-bg: rgba(237, 234, 227, 0.94);
+}
+
+html[data-palette="wind-atrium"][data-mode="dark"] {
+  color-scheme: dark;
+  --koma-bg: #0d1418;
+  --koma-surface: #141f25;
+  --koma-surface-elevated: #1c2b33;
+  --koma-secondary: #32525c;
+  --koma-accent: #6ec1d8;
+  --koma-accent-hover: #8fd2e5;
+  --koma-accent-fg: #0b1216;
+  --koma-accent-soft: #95c8cc;
+  --koma-ink-plate: #eef2f3;
+  --koma-ink-plate-fg: #0d1418;
+  --koma-text: #eceae4;
+  --koma-text-muted: #93a3a8;
+  --koma-border: rgba(185, 206, 206, 0.14);
+  --koma-border-strong: rgba(185, 206, 206, 0.3);
+  --koma-ring: rgba(110, 193, 216, 0.45);
+  --koma-header-bg: rgba(13, 20, 24, 0.94);
+}
+
+/* ============================================================================
+   3. QUIET GROVE (草花のまどろみ) — Washi Paper & Botanical Cedar Ink
+   ============================================================================ */
+html[data-palette="quiet-grove"][data-mode="light"] {
+  color-scheme: light;
+  --koma-bg: #e4e0d8;
+  --koma-surface: #f2efe9;
+  --koma-surface-elevated: #d8d5c8;
+  --koma-secondary: #a6a495;
+  --koma-accent: #355916;
+  --koma-accent-hover: #284410;
+  --koma-accent-fg: #f7f6f2;
+  --koma-accent-soft: #596b2c;
+  --koma-ink-plate: #11201e;
+  --koma-ink-plate-fg: #f2efe9;
+  --koma-text: #11201e;
+  --koma-text-muted: #525953;
+  --koma-border: rgba(17, 32, 30, 0.14);
+  --koma-border-strong: rgba(17, 32, 30, 0.3);
+  --koma-ring: rgba(53, 89, 22, 0.38);
+  --koma-header-bg: rgba(228, 224, 216, 0.94);
+}
+
+html[data-palette="quiet-grove"][data-mode="dark"] {
+  color-scheme: dark;
+  --koma-bg: #0b1413;
+  --koma-surface: #12201e;
+  --koma-surface-elevated: #1a2d2a;
+  --koma-secondary: #2e4d18;
+  --koma-accent: #c5c286;
+  --koma-accent-hover: #d8d59c;
+  --koma-accent-fg: #0e1816;
+  --koma-accent-soft: #96b85c;
+  --koma-ink-plate: #e8e4dc;
+  --koma-ink-plate-fg: #0b1413;
+  --koma-text: #e6e2da;
+  --koma-text-muted: #939990;
+  --koma-border: rgba(197, 194, 134, 0.14);
+  --koma-border-strong: rgba(197, 194, 134, 0.3);
+  --koma-ring: rgba(197, 194, 134, 0.42);
+  --koma-header-bg: rgba(11, 20, 19, 0.94);
+}
+
+@layer base {
+  * {
+    border-color: var(--koma-border);
+  }
+
+  html,
+  body {
+    background-color: var(--koma-bg);
+    color: var(--koma-text);
+    font-family: var(--font-sans);
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    overflow-x: hidden;
+  }
+
+  /* Prevent Tailwind v4 arbitrary font-size classes from collapsing paragraph line-height */
+  p,
+  li,
+  dd {
+    line-height: 1.55;
+  }
+
+  ::selection {
+    background-color: var(--koma-accent);
+    color: var(--koma-accent-fg);
+  }
+
+  /* Hide native browser search clear button so custom clear icon never duplicates */
+  input[type="search"]::-webkit-search-cancel-button,
+  input[type="search"]::-webkit-search-decoration,
+  input[type="search"]::-webkit-search-results-button,
+  input[type="search"]::-webkit-search-results-decoration {
+    -webkit-appearance: none;
+    appearance: none;
+    display: none;
+  }
+
+  /* Subtle theme-aware scrollbars across dropdowns, modals, and studio sidebars */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--koma-border-strong) transparent;
+  }
+
+  *::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  *::-webkit-scrollbar-thumb {
+    background-color: var(--koma-border-strong);
+    border-radius: 9999px;
+  }
+
+  *::-webkit-scrollbar-thumb:hover {
+    background-color: var(--koma-text-muted);
+  }
+}
+
+/* Accessibility & Reader Reduced Motion Override */
+html[data-reduced-motion="true"] *,
+html[data-reduced-motion="true"] *::before,
+html[data-reduced-motion="true"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-graphic {
+  font-family: var(--font-graphic);
+}
+
+.font-mono-tech {
+  font-family: var(--font-mono);
+}
+
+/* Safe-area helpers for notched smartphones */
+.pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.px-safe {
+  padding-left: max(1rem, env(safe-area-inset-left, 0px));
+  padding-right: max(1rem, env(safe-area-inset-right, 0px));
+}
+
+/* Editorial skeleton placeholder */
+.koma-skeleton {
+  background: linear-gradient(
+    90deg,
+    var(--koma-surface) 0%,
+    var(--koma-surface-elevated) 50%,
+    var(--koma-surface) 100%
+  );
+  background-size: 200% 100%;
+  animation: koma-shimmer 1.6s ease-in-out infinite;
+}
+
+@keyframes koma-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+/* Subtle editorial grid pattern inspired by Japanese graphic posters */
+.koma-editorial-grid {
+  background-size: 64px 64px;
+  background-image:
+    linear-gradient(to right, var(--koma-border) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--koma-border) 1px, transparent 1px);
+}
+
+/* Sharp graphic action tag (Persona / Japanese editorial style) */
+.koma-plate {
+  background-color: var(--koma-ink-plate);
+  color: var(--koma-ink-plate-fg);
+  transition: transform 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+
+.koma-plate:hover {
+  background-color: var(--koma-accent);
+  color: var(--koma-accent-fg);
+}
+
+/* Mobile scroll FPS discipline: GPU-composited animations only */
+.koma-gpu-layer {
+  will-change: transform, opacity;
+  transform: translate3d(0, 0, 0);
+}
+
+/* React Flow clean node overrides so dragging never lags or jumps */
+.react-flow__node {
+  transition: none !important;
+}
+
+.react-flow__controls button {
+  background-color: var(--koma-surface) !important;
+  color: var(--koma-text) !important;
+  border-bottom: 1px solid var(--koma-border) !important;
+}
+
+.react-flow__controls button:hover {
+  background-color: var(--koma-surface-elevated) !important;
+}
+
+.react-flow__controls button svg {
+  fill: currentColor !important;
+}
+
+/* Dark/theme-native ReactFlow MiniMap without harsh default white/gray frame */
+.react-flow__minimap {
+  background-color: var(--koma-surface) !important;
+  border: 1px solid var(--koma-border-strong) !important;
+  border-radius: 10px !important;
+  overflow: hidden !important;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45) !important;
+}
+
+.react-flow__minimap svg {
+  background-color: var(--koma-bg) !important;
+  display: block;
+}
+
+.react-flow__minimap-mask {
+  fill: rgba(10, 14, 20, 0.72) !important;
+  stroke: var(--koma-accent) !important;
+  stroke-width: 2 !important;
+}
+
+/* Hide ugly native scrollbars on horizontal editorial carousels while preserving touch/wheel/button scroll */
+.koma-no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.koma-no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Crisp ink contrast for semantic accent badges in Light Mode (Washi / Gallery Paper) */
+html[data-mode="light"] .text-amber-300,
+html[data-mode="light"] .text-amber-200,
+html[data-mode="light"] .text-amber-100,
+html[data-mode="light"] .text-amber-400 {
+  color: #92400e !important;
+}
+
+html[data-mode="light"] .text-emerald-300,
+html[data-mode="light"] .text-emerald-200,
+html[data-mode="light"] .text-emerald-100,
+html[data-mode="light"] .text-emerald-400 {
+  color: #065f46 !important;
+}
+
+html[data-mode="light"] .text-rose-300,
+html[data-mode="light"] .text-rose-200,
+html[data-mode="light"] .text-rose-400 {
+  color: #9f1239 !important;
+}
+
+html[data-mode="light"] .text-sky-300,
+html[data-mode="light"] .text-sky-200,
+html[data-mode="light"] .text-sky-400 {
+  color: #075985 !important;
+}
+
+html[data-mode="light"] .text-violet-300,
+html[data-mode="light"] .text-indigo-200,
+html[data-mode="light"] .text-indigo-300 {
+  color: #4338ca !important;
+}

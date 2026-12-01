@@ -1,0 +1,19 @@
+[package]
+name = "koma-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Universal directed-graph story engine, static validator, and WASM runtime for KOMA"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "0.2"
+serde-wasm-bindgen = "0.6"
+js-sys = "0.3"

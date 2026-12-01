@@ -1,0 +1,21 @@
+[package]
+name = "koma-media"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "High-performance Rust media slicing, SIMD resize, WebP/AVIF/ThumbHash pipeline, and benchmarks for KOMA"
+
+[dependencies]
+koma-core = { path = "../koma-core" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "rayon"] }
+fast_image_resize = { version = "5", features = ["image"] }
+ravif = { version = "0.11", default-features = false, features = ["threading"] }
+rgb = "0.8"
+webp = "0.3"
+thumbhash = "0.1"
+base64 = "0.22"
+rayon = "1.10"
+chrono = { version = "0.4", features = ["serde"] }

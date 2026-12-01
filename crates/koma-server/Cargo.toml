@@ -1,0 +1,29 @@
+[package]
+name = "koma-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Axum backend for KOMA with dual PostgreSQL/SQLite persistence, S3/local storage, Argon2id + OAuth auth, analytics, and media pipeline"
+
+[dependencies]
+koma-core = { path = "../koma-core" }
+koma-media = { path = "../koma-media" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { version = "1", features = ["full"] }
+axum = { version = "0.8", features = ["multipart"] }
+tower-http = { version = "0.6", features = ["cors", "fs", "trace"] }
+sqlx = { version = "0.8", features = ["runtime-tokio", "tls-rustls-ring", "postgres", "sqlite", "chrono", "uuid", "json"] }
+rust-s3 = { version = "0.35", default-features = false, features = ["tokio-rustls-tls"] }
+async-trait = "0.1"
+dotenvy = "0.15"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+chrono = { version = "0.4", features = ["serde"] }
+tokio-stream = { version = "0.1", features = ["sync"] }
+argon2 = { version = "0.5", features = ["std"] }
+rand_core = { version = "0.6", features = ["std", "getrandom"] }
+sha2 = "0.10"
+hex = "0.4"

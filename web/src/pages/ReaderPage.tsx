@@ -1,0 +1,1384 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
+import {
+  Link,
+  useNavigate,
+  useParams,
+  useSearchParams,
+} from "react-router-dom";
+import {
+  ArrowLeft,
+  Bookmark,
+  Bug,
+  ExternalLink,
+  FastForward,
+  GitBranch,
+  Heart,
+  History,
+  Maximize2,
+  MessageSquare,
+  QrCode,
+  Save,
+  Send,
+  Sliders,
+  Volume2,
+  VolumeX,
+} from "lucide-react";
+import {
+  createSceneBookmark,
+  fetchChapter,
+  fetchChapterReactions,
+  fetchComments,
+  fetchProject,
+  fetchSaveSlots,
+  postComment,
+  putSaveSlot,
+  recordAnalyticsEvent,
+  removeSaveSlot,
+  saveReadingProgressToServer,
+  submitSceneIssueReport,
+  toggleChapterReactionApi,
+  unlockStoryAchievementApi,
+} from "@/lib/api";
+import { KomaRuntimeSession } from "@/lib/wasmCore";
+import { formatStoryAchievementText } from "@/lib/genresAndDuration";
+import { useLocaleStore } from "@/lib/i18n";
+import { useAuthStore } from "@/store/authStore";
+import { useReaderSettingsStore } from "@/store/readerSettingsStore";
+import { useReadingProgressStore } from "@/store/readingProgressStore";
+import {
+  type BranchMapSnapshot,
+  type ChapterReactionKey,
+  type ChapterReactionsDto,
+  type ChapterRecord,
+  type CommentDto,
+  type NodeAchievement,
+  type ProjectDetailResponse,
+  type RuntimeSnapshot,
+  type SaveSlotDto,
+  type SocialLinks,
+} from "@/types/koma";
+import { AchievementIcon } from "@/components/AchievementIcon";
+import {
+  CommentFormattingToolbar,
+  FormattedCommentText,
+  handleTelegramFormatKeyDown,
+  hasTelegramFormatting,
+} from "@/components/FormattedCommentText";
+import {
+  formatSocialBrandLabel,
+  SocialBrandIcon,
+} from "@/components/SocialBrandIcon";
+import {
+  AgeWarningModal,
+  isMatureConfirmedForSlug,
+  recordMatureConfirmation,
+} from "@/components/SafetyAndSupportModals";
+import { ReaderViewport } from "@/components/reader/ReaderViewport";
+import {
+  BacklogModal,
+  BranchMapModal,
+  ReaderSettingsModal,
+  ReportIssueModal,
+  SaveSlotsModal,
+} from "@/components/reader/ReaderDrawers";
+import { QrShareModal } from "@/components/QrShareModal";
+import { Button } from "@/components/ui/Button";
+
+const EMPTY_ENDINGS_MAP: Record<
+  string,
+  { chapterSlug: string; nodeTitle: string }
+> = {};
+const EMPTY_SLOTS: SaveSlotDto[] = [];
+
+const REACTION_META: Array<{
+  key: ChapterReactionKey;
+  emoji: string;
+  labelRu: string;
+  labelEn: string;
+}> = [
+  { key: "fire", emoji: "🔥", labelRu: "Огонь", labelEn: "Fire" },
+  { key: "heart", emoji: "❤️", labelRu: "Любовь", labelEn: "Love" },
+  { key: "shock", emoji: "😱", labelRu: "Поворот!", labelEn: "Plot Twist!" },
+  { key: "tears", emoji: "😭", labelRu: "Стекло", labelEn: "Tears" },
+  { key: "clap", emoji: "👏", labelRu: "Браво", labelEn: "Bravo" },
+];
+
+export function ReaderPage() {
+  const { slug = "azure-dome", chapterSlug } = useParams();
+  const [searchParams] = useSearchParams();
+  const previewToken = searchParams.get("preview");
+  const startFresh = searchParams.get("fresh") === "1";
+  const jumpParam = searchParams.get("node");
+  const navigate = useNavigate();
+
+  const locale = useLocaleStore((s) => s.locale);
+  const isEn = locale === "en";
+  const user = useAuthStore((s) => s.user);
+  const setAuthModalOpen = useAuthStore((s) => s.setAuthModalOpen);
+  const initialized = useAuthStore((s) => s.initialized);
+  const refreshMe = useAuthStore((s) => s.refreshMe);
+  const settings = useReaderSettingsStore();
+
+  useEffect(() => {
+    if (!initialized) {
+      void refreshMe();
+    }
+  }, [initialized, refreshMe]);
+
+  const [detail, setDetail] = useState<ProjectDetailResponse | null>(null);
+  const [chapter, setChapter] = useState<ChapterRecord | null>(null);
+  const [snapshot, setSnapshot] = useState<RuntimeSnapshot | null>(null);
+  const [branchMap, setBranchMap] = useState<BranchMapSnapshot | null>(null);
+  const [serverSlots, setServerSlots] = useState<SaveSlotDto[]>([]);
+  const [reactions, setReactions] = useState<ChapterReactionsDto>({
+    counts: {},
+    viewerReactions: [],
+  });
+  const [chapterComments, setChapterComments] = useState<CommentDto[]>([]);
+  const [commentInput, setCommentInput] = useState("");
+  const [postingComment, setPostingComment] = useState(false);
+  const commentTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const scrollSaveTimerRef = useRef<number | null>(null);
+
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [hudHidden, setHudHidden] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+  const [unlockedBanner, setUnlockedBanner] = useState<NodeAchievement | null>(
+    null,
+  );
+  const achTimerRef = useRef<number | null>(null);
+
+  const [qrOpen, setQrOpen] = useState(false);
+  const [backlogOpen, setBacklogOpen] = useState(false);
+  const [branchMapOpen, setBranchMapOpen] = useState(false);
+  const [savesOpen, setSavesOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [reportOpen, setReportOpen] = useState(false);
+  const [ageGateOpen, setAgeGateOpen] = useState(false);
+
+  const sessionRef = useRef<KomaRuntimeSession | null>(null);
+  const scrollPctRef = useRef<number>(0);
+  const sessionKeyRef = useRef<string>(
+    `rs-${Math.random().toString(36).slice(2, 10)}-${Date.now().toString(36)}`,
+  );
+  const firstViewTrackedRef = useRef<boolean>(false);
+  const allPreviouslyVisitedRef = useRef<Set<string>>(new Set());
+
+  const saveLocalProgress = useReadingProgressStore((s) => s.saveProgress);
+  const recordLocalEnding = useReadingProgressStore((s) => s.recordEnding);
+  const markStoryAchievementSeen = useReadingProgressStore(
+    (s) => s.markStoryAchievementSeen,
+  );
+  const addGuestSceneBookmark = useReadingProgressStore(
+    (s) => s.addGuestSceneBookmark,
+  );
+  const putGuestSaveSlot = useReadingProgressStore((s) => s.putGuestSaveSlot);
+  const removeGuestSaveSlot = useReadingProgressStore(
+    (s) => s.removeGuestSaveSlot,
+  );
+  const guestSlots = useReadingProgressStore(
+    (s) => s.guestSaveSlots[slug] ?? EMPTY_SLOTS,
+  );
+  const localEndingsMap = useReadingProgressStore(
+    (s) => s.discoveredEndings[slug] ?? EMPTY_ENDINGS_MAP,
+  );
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    window.setTimeout(() => setToast(null), 2400);
+  }, []);
+
+  const persistSnapshot = useCallback(
+    (
+      nextSnap: RuntimeSnapshot,
+      proj: ProjectDetailResponse,
+      ch: ChapterRecord,
+    ) => {
+      setSnapshot(nextSnap);
+      if (sessionRef.current) {
+        setBranchMap(sessionRef.current.branchMap());
+      }
+
+      for (const v of nextSnap.visitedNodes) {
+        allPreviouslyVisitedRef.current.add(v);
+      }
+
+      const saveData = sessionRef.current?.exportSave();
+      if (saveData) {
+        saveLocalProgress({
+          slug: proj.project.slug,
+          title: proj.project.title,
+          coverUrl: proj.project.coverUrl,
+          coverThumbhash: proj.project.coverThumbhash,
+          chapterSlug: ch.slug,
+          nodeId: nextSnap.currentNodeId,
+          nodeTitle: nextSnap.title,
+          scrollPercent: scrollPctRef.current,
+          saveData,
+        });
+
+        if (user) {
+          saveReadingProgressToServer(proj.project.slug, {
+            chapterSlug: ch.slug,
+            nodeId: nextSnap.currentNodeId,
+            nodeTitle: nextSnap.title,
+            scrollPercent: scrollPctRef.current,
+            saveData,
+            isEnding: nextSnap.isEnding,
+          }).catch(() => {});
+        }
+      }
+
+      if (nextSnap.isEnding) {
+        recordLocalEnding(
+          proj.project.slug,
+          ch.slug,
+          nextSnap.currentNodeId,
+          nextSnap.title,
+        );
+      }
+
+      // Custom Author Story Achievement Unlock (pops up top-center banner!)
+      const ach = nextSnap.achievement;
+      if (ach && ach.id.trim() && ach.title.trim()) {
+        const triggerBanner = () => {
+          if (achTimerRef.current) {
+            window.clearTimeout(achTimerRef.current);
+          }
+          setUnlockedBanner(ach);
+          achTimerRef.current = window.setTimeout(
+            () => setUnlockedBanner(null),
+            4800,
+          );
+        };
+
+        if (user) {
+          unlockStoryAchievementApi(proj.project.slug, {
+            chapterSlug: ch.slug,
+            nodeId: nextSnap.currentNodeId,
+            achId: ach.id,
+            title: ach.title,
+            description: ach.description ?? "",
+            icon: ach.icon || "sparkles",
+          })
+            .then((res) => {
+              const firstLocal = markStoryAchievementSeen(
+                proj.project.slug,
+                ach.id,
+              );
+              if (res.newlyUnlocked || firstLocal) {
+                triggerBanner();
+              }
+            })
+            .catch(() => {});
+        } else if (markStoryAchievementSeen(proj.project.slug, ach.id)) {
+          triggerBanner();
+        }
+      }
+
+      recordAnalyticsEvent(proj.project.slug, {
+        chapterSlug: ch.slug,
+        sessionKey: sessionKeyRef.current,
+        eventType: "scene_enter",
+        nodeId: nextSnap.currentNodeId,
+        isFirstView: !firstViewTrackedRef.current,
+      });
+      firstViewTrackedRef.current = true;
+    },
+    [saveLocalProgress, recordLocalEnding, markStoryAchievementSeen, user],
+  );
+
+  const initSession = useCallback(
+    async (
+      proj: ProjectDetailResponse,
+      ch: ChapterRecord,
+      resumeAllowed: boolean,
+    ) => {
+      sessionRef.current?.dispose();
+      const session = await KomaRuntimeSession.create(ch.storyGraph, locale);
+      sessionRef.current = session;
+
+      // Seed historical visited set from both server progress & local progress for Skip Read
+      const serverSave = proj.viewer.progress?.saveData;
+      const localSave =
+        useReadingProgressStore.getState().bookmarks[proj.project.slug]
+          ?.saveData;
+      for (const nid of serverSave?.visitedNodes ?? []) {
+        allPreviouslyVisitedRef.current.add(nid);
+      }
+      for (const nid of localSave?.visitedNodes ?? []) {
+        allPreviouslyVisitedRef.current.add(nid);
+      }
+
+      let snap = session.snapshot();
+      let savedScrollPct = 0;
+
+      if (jumpParam) {
+        try {
+          snap = session.jumpToNode(jumpParam);
+        } catch {
+          // fallback to entry
+        }
+      } else if (resumeAllowed) {
+        const localBm =
+          useReadingProgressStore.getState().bookmarks[proj.project.slug];
+        const serverMatching =
+          proj.viewer.progress?.chapterSlug === ch.slug
+            ? proj.viewer.progress
+            : null;
+        const localMatching =
+          localBm?.chapterSlug === ch.slug ? localBm : null;
+
+        savedScrollPct =
+          serverMatching?.scrollPercent ?? localMatching?.scrollPercent ?? 0;
+
+        const candidate = serverMatching?.saveData ?? localMatching?.saveData;
+
+        if (
+          candidate &&
+          candidate.currentNodeId &&
+          candidate.currentNodeId !== ch.storyGraph.entryNodeId
+        ) {
+          try {
+            snap = session.restoreSave(candidate);
+          } catch {
+            // fallback cleanly if graph schema changed
+          }
+        }
+      }
+
+      scrollPctRef.current = savedScrollPct;
+      persistSnapshot(snap, proj, ch);
+
+      // Restore exact vertical Webtoon scroll offset once tiles lay out their aspect-ratio boxes
+      if (
+        savedScrollPct > 0.03 &&
+        (ch.storyGraph.renderMode === "manhwaScroll" ||
+          useReaderSettingsStore.getState().directionOverride === "scroll")
+      ) {
+        window.setTimeout(() => {
+          const maxScroll = Math.max(
+            0,
+            document.documentElement.scrollHeight - window.innerHeight,
+          );
+          if (maxScroll > 80) {
+            window.scrollTo({
+              top: Math.round(maxScroll * savedScrollPct),
+              behavior: "auto",
+            });
+          }
+        }, 160);
+      }
+    },
+    [locale, jumpParam, persistSnapshot],
+  );
+
+  // Sync live locale changes into active WASM session
+  useEffect(() => {
+    if (!sessionRef.current) return;
+    try {
+      const next = sessionRef.current.setLocale(locale);
+      setSnapshot(next);
+      setBranchMap(sessionRef.current.branchMap());
+    } catch {
+      // ignore
+    }
+  }, [locale]);
+
+  useEffect(() => {
+    if (!initialized) return;
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+    firstViewTrackedRef.current = false;
+
+    fetchProject(slug, previewToken)
+      .then(async (d) => {
+        if (cancelled) return;
+        setDetail(d);
+        if (
+          d.project.ageRating === "18+" &&
+          !d.viewer.canManage &&
+          !isMatureConfirmedForSlug(d.project.slug)
+        ) {
+          setAgeGateOpen(true);
+        } else {
+          setAgeGateOpen(false);
+        }
+        let targetChapter = d.activeChapter ?? null;
+        if (chapterSlug && targetChapter?.slug !== chapterSlug) {
+          targetChapter = await fetchChapter(slug, chapterSlug, previewToken);
+        }
+        if (!targetChapter) {
+          throw new Error(
+            useLocaleStore.getState().locale === "en"
+              ? "This work has no published chapters yet."
+              : "В этом произведении пока нет опубликованных глав.",
+          );
+        }
+        if (cancelled) return;
+        setChapter(targetChapter);
+        await initSession(d, targetChapter, !startFresh);
+
+        fetchChapterReactions(d.project.slug, targetChapter.slug)
+          .then((rx) => {
+            if (!cancelled) setReactions(rx);
+          })
+          .catch(() => {});
+        fetchComments(d.project.slug, { chapter: targetChapter.slug })
+          .then((cms) => {
+            if (!cancelled) setChapterComments(cms);
+          })
+          .catch(() => {});
+
+        if (user) {
+          fetchSaveSlots(slug)
+            .then((s) => {
+              if (!cancelled) setServerSlots(s);
+            })
+            .catch(() => {});
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setError(
+            err instanceof Error
+              ? err.message
+              : useLocaleStore.getState().locale === "en"
+                ? "Failed to open work"
+                : "Не удалось открыть произведение",
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+      sessionRef.current?.dispose();
+      sessionRef.current = null;
+    };
+  }, [initialized, slug, chapterSlug, previewToken, startFresh, user, initSession]);
+
+  const handleAdvance = useCallback(() => {
+    if (!sessionRef.current || !detail || !chapter) return;
+    scrollPctRef.current = 0;
+    persistSnapshot(sessionRef.current.advanceNext(), detail, chapter);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }, [detail, chapter, persistSnapshot]);
+
+  const handleChoose = useCallback(
+    (edgeId: string) => {
+      if (!sessionRef.current || !detail || !chapter || !snapshot) return;
+      recordAnalyticsEvent(detail.project.slug, {
+        chapterSlug: chapter.slug,
+        sessionKey: sessionKeyRef.current,
+        eventType: "choice_pick",
+        nodeId: snapshot.currentNodeId,
+        edgeId,
+      });
+      scrollPctRef.current = 0;
+      persistSnapshot(sessionRef.current.choose(edgeId), detail, chapter);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    },
+    [detail, chapter, snapshot, persistSnapshot],
+  );
+
+  const handleStepBack = useCallback(() => {
+    if (!sessionRef.current || !detail || !chapter) return;
+    persistSnapshot(sessionRef.current.stepBack(), detail, chapter);
+  }, [detail, chapter, persistSnapshot]);
+
+  const handleJumpToNode = useCallback(
+    (targetNodeId: string) => {
+      if (!sessionRef.current || !detail || !chapter) return;
+      const next = sessionRef.current.jumpToNode(targetNodeId);
+      persistSnapshot(next, detail, chapter);
+      showToast(isEn ? `Jumped to: ${next.title}` : `Переход: ${next.title}`);
+    },
+    [detail, chapter, persistSnapshot, showToast, isEn],
+  );
+
+  // Skip Read: fast-forwards through already-seen linear scenes, stopping at choices or new scenes
+  const handleSkipRead = useCallback(() => {
+    if (!sessionRef.current || !detail || !chapter) return;
+    let curr = sessionRef.current.snapshot();
+    let skipped = 0;
+    while (
+      curr.canAdvanceNext &&
+      curr.availableChoices.length === 0 &&
+      skipped < 32
+    ) {
+      // Peek next scene
+      const next = sessionRef.current.advanceNext();
+      skipped += 1;
+      curr = next;
+      if (
+        !allPreviouslyVisitedRef.current.has(curr.currentNodeId) ||
+        curr.availableChoices.length > 0 ||
+        curr.isEnding
+      ) {
+        break;
+      }
+    }
+    if (skipped > 0) {
+      persistSnapshot(curr, detail, chapter);
+      showToast(
+        isEn
+          ? `Skipped read scenes: ${skipped}`
+          : `Пропущено прочитанных сцен: ${skipped}`,
+      );
+    } else {
+      showToast(
+        isEn
+          ? "A choice or unread scene is ahead."
+          : "Впереди выбор или новая сцена.",
+      );
+    }
+  }, [detail, chapter, persistSnapshot, showToast, isEn]);
+
+  const handleFireTrigger = useCallback(
+    (triggerId: string) => {
+      if (!sessionRef.current || !detail || !chapter) return;
+      const res = sessionRef.current.fireTrigger(triggerId);
+      if (res.fired) {
+        persistSnapshot(res.snapshot, detail, chapter);
+      }
+    },
+    [detail, chapter, persistSnapshot],
+  );
+
+  const handleResolvePuzzle = useCallback(
+    (passed: boolean) => {
+      if (!sessionRef.current || !detail || !chapter) return;
+      try {
+        const nextSnap = sessionRef.current.resolvePuzzle(passed);
+        persistSnapshot(nextSnap, detail, chapter);
+      } catch {
+        showToast(
+          isEn
+            ? "No story transition configured for this puzzle yet."
+            : "Для этой загадки ещё не настроен сюжетный переход.",
+        );
+      }
+    },
+    [detail, chapter, persistSnapshot, showToast, isEn],
+  );
+
+  const handleRestart = useCallback(() => {
+    if (detail && chapter) {
+      initSession(detail, chapter, false);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+  }, [detail, chapter, initSession]);
+
+  const handleBookmarkScene = async () => {
+    if (!detail || !chapter || !snapshot) return;
+    addGuestSceneBookmark({
+      projectSlug: detail.project.slug,
+      chapterSlug: chapter.slug,
+      nodeId: snapshot.currentNodeId,
+      nodeTitle: snapshot.title,
+      note: "",
+    });
+    if (user) {
+      await createSceneBookmark(detail.project.slug, {
+        chapterSlug: chapter.slug,
+        nodeId: snapshot.currentNodeId,
+        nodeTitle: snapshot.title,
+      }).catch(() => {});
+    }
+    showToast(
+      isEn
+        ? "Panel saved to profile bookmarks."
+        : "Кадр сохранён в закладки профиля.",
+    );
+  };
+
+  const handleSaveToSlot = async (slotNumber: number) => {
+    if (!sessionRef.current || !detail || !chapter || !snapshot) return;
+    const saveData = sessionRef.current.exportSave();
+    const label = `${chapter.title} · ${snapshot.title}`;
+
+    if (user) {
+      const updated = await putSaveSlot(detail.project.slug, slotNumber, {
+        label,
+        chapterSlug: chapter.slug,
+        nodeId: snapshot.currentNodeId,
+        nodeTitle: snapshot.title,
+        scrollPercent: scrollPctRef.current,
+        saveData,
+      });
+      setServerSlots(updated);
+    } else {
+      putGuestSaveSlot(detail.project.slug, {
+        id: `guest-slot-${slotNumber}`,
+        slotNumber,
+        label,
+        chapterSlug: chapter.slug,
+        nodeId: snapshot.currentNodeId,
+        nodeTitle: snapshot.title,
+        scrollPercent: scrollPctRef.current,
+        saveData,
+        updatedAt: new Date().toISOString(),
+      });
+    }
+    showToast(
+      isEn ? `Saved to slot 0${slotNumber}` : `Сохранено в слот 0${slotNumber}`,
+    );
+  };
+
+  const handleLoadSlot = async (slot: SaveSlotDto) => {
+    if (!detail || !chapter || !sessionRef.current) return;
+    if (slot.chapterSlug !== chapter.slug) {
+      const otherCh = await fetchChapter(
+        detail.project.slug,
+        slot.chapterSlug,
+        previewToken,
+      );
+      setChapter(otherCh);
+      sessionRef.current.dispose();
+      const s = await KomaRuntimeSession.create(otherCh.storyGraph, locale);
+      sessionRef.current = s;
+      const snap = s.restoreSave(slot.saveData);
+      persistSnapshot(snap, detail, otherCh);
+    } else {
+      const snap = sessionRef.current.restoreSave(slot.saveData);
+      persistSnapshot(snap, detail, chapter);
+    }
+    showToast(
+      isEn
+        ? `Loaded slot 0${slot.slotNumber}`
+        : `Загружен слот 0${slot.slotNumber}`,
+    );
+  };
+
+  const handleDeleteSlot = async (slotNumber: number) => {
+    if (!detail) return;
+    if (user) {
+      const updated = await removeSaveSlot(detail.project.slug, slotNumber);
+      setServerSlots(updated);
+    } else {
+      removeGuestSaveSlot(detail.project.slug, slotNumber);
+    }
+  };
+
+  const activeSlots = user ? serverSlots : guestSlots;
+
+  const discoveredEndingsCount = useMemo(() => {
+    const set = new Set<string>(Object.keys(localEndingsMap));
+    for (const id of detail?.viewer.unlockedEndingIds ?? []) {
+      set.add(id);
+    }
+    return set.size;
+  }, [localEndingsMap, detail?.viewer.unlockedEndingIds]);
+
+  const totalEndingsCount =
+    chapter?.storyGraph.nodes.filter((n) => n.kind === "ending").length ?? 1;
+
+  const effectiveFormat =
+    snapshot?.effectiveRenderMode ??
+    chapter?.storyGraph.renderMode ??
+    detail?.project.primaryFormat;
+  const allowAudio =
+    effectiveFormat === "visualNovel" || effectiveFormat === "hybridComic";
+
+  return (
+    <div
+      style={settings.oledBlack ? { backgroundColor: "#000000" } : undefined}
+      className="min-h-dvh flex flex-col bg-[var(--koma-bg)] text-[var(--koma-text)] pb-safe"
+    >
+      {/* Collapsible Distraction-Free Reader HUD */}
+      {!hudHidden && (
+        <header className="sticky top-0 z-40 border-b border-[var(--koma-border)] bg-[var(--koma-header-bg)] pt-safe backdrop-blur-md">
+          <div className="mx-auto flex h-13 max-w-[1440px] items-center justify-between gap-2 px-3 sm:px-6">
+            <div className="flex items-center gap-2 min-w-0">
+              <Link to={`/title/${slug}`}>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label={isEn ? "Back to title page" : "К описанию тайтла"}
+                >
+                  <ArrowLeft className="h-4 w-4" />
+                </Button>
+              </Link>
+              <div className="min-w-0">
+                <div className="truncate text-xs sm:text-sm font-bold">
+                  {detail?.project.title ?? (isEn ? "Loading..." : "Загрузка...")}
+                </div>
+                {chapter && (
+                  <div className="truncate text-[11px] text-[var(--koma-text-muted)]">
+                    {chapter.title}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+              {detail && detail.chapters.length > 1 && (
+                <select
+                  value={chapter?.slug ?? ""}
+                  onChange={(e) => navigate(`/read/${slug}/${e.target.value}`)}
+                  className="hidden md:block h-8 border border-[var(--koma-border)] bg-[var(--koma-surface)] px-2 text-xs"
+                >
+                  {detail.chapters.map((ch) => (
+                    <option key={ch.id} value={ch.slug}>
+                      {ch.title}
+                    </option>
+                  ))}
+                </select>
+              )}
+
+              {/* 1-Tap Instant Mute (only for Visual Novels & Hybrid Comics) */}
+              {allowAudio && (
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="h-8 w-8"
+                  onClick={settings.toggleMute}
+                  title={
+                    settings.isMuted
+                      ? isEn
+                        ? "Unmute audio"
+                        : "Включить звук"
+                      : isEn
+                        ? "Mute audio"
+                        : "Выключить звук (Mute)"
+                  }
+                >
+                  {settings.isMuted ? (
+                    <VolumeX className="h-4 w-4 text-rose-400" />
+                  ) : (
+                    <Volume2 className="h-4 w-4" />
+                  )}
+                </Button>
+              )}
+
+              {/* VN & Interactive Comic Nonlinear Tools: Skip Read, Backlog, Branch Map & Save Slots */}
+              {allowAudio && (
+                <>
+                  {snapshot?.canAdvanceNext &&
+                    snapshot.availableChoices.length === 0 && (
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="h-8 w-8"
+                        onClick={handleSkipRead}
+                        title={
+                          isEn
+                            ? "Skip already read scenes"
+                            : "Пропустить уже прочитанное"
+                        }
+                      >
+                        <FastForward className="h-4 w-4" />
+                      </Button>
+                    )}
+
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="h-8 w-8"
+                    onClick={() => setBacklogOpen(true)}
+                    title={isEn ? "Dialogue backlog" : "История реплик (Backlog)"}
+                  >
+                    <History className="h-4 w-4" />
+                  </Button>
+
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-8 px-2.5 text-xs"
+                    onClick={() => setBranchMapOpen(true)}
+                    title={isEn ? "Chapter branch map" : "Карта развилок главы"}
+                  >
+                    <GitBranch className="h-3.5 w-3.5" />
+                    <span className="hidden lg:inline">
+                      {isEn ? "Branch Map" : "Карта веток"}
+                    </span>
+                  </Button>
+
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="h-8 w-8"
+                    onClick={() => setSavesOpen(true)}
+                    title={isEn ? "Save slots" : "Слоты сохранений"}
+                  >
+                    <Save className="h-4 w-4" />
+                  </Button>
+                </>
+              )}
+
+              {/* Bookmark current frame */}
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-8 w-8 hidden sm:inline-flex"
+                onClick={handleBookmarkScene}
+                title={
+                  isEn
+                    ? "Bookmark this panel"
+                    : "Сохранить закладку на этот кадр"
+                }
+              >
+                <Bookmark className="h-4 w-4" />
+              </Button>
+
+              {/* Reader Settings */}
+              <Button
+                variant="outline"
+                size="icon"
+                className="h-8 w-8"
+                onClick={() => setSettingsOpen(true)}
+                title={
+                  allowAudio
+                    ? isEn
+                      ? "Display, font & audio settings"
+                      : "Настройки экрана, шрифта и звука"
+                    : isEn
+                      ? "Display & reading settings"
+                      : "Настройки экрана и чтения"
+                }
+              >
+                <Sliders className="h-4 w-4" />
+              </Button>
+
+              {/* Fullscreen (+ Auto-Landscape for VN / Comics on Phones) */}
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-8 w-8 inline-flex"
+                onClick={() => {
+                  if (document.fullscreenElement) {
+                    (
+                      screen.orientation as unknown as { unlock?: () => void }
+                    )?.unlock?.();
+                    document.exitFullscreen().catch(() => {});
+                  } else {
+                    document.documentElement
+                      .requestFullscreen()
+                      .then(() => {
+                        if (
+                          effectiveFormat === "visualNovel" ||
+                          effectiveFormat === "hybridComic" ||
+                          effectiveFormat === "comicPagedLtr"
+                        ) {
+                          (
+                            screen.orientation as unknown as {
+                              lock?: (m: string) => Promise<void>;
+                            }
+                          )
+                            ?.lock?.("landscape")
+                            ?.catch(() => {});
+                        }
+                      })
+                      .catch(() => {});
+                  }
+                }}
+                title={isEn ? "Fullscreen mode (F)" : "Полноэкранный режим (F)"}
+              >
+                <Maximize2 className="h-4 w-4" />
+              </Button>
+
+              {/* Report Scene Bug */}
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-8 w-8"
+                onClick={() => setReportOpen(true)}
+                title={
+                  isEn
+                    ? "Report a bug in this scene"
+                    : "Сообщить о баге в сцене"
+                }
+              >
+                <Bug className="h-4 w-4 text-[var(--koma-text-muted)]" />
+              </Button>
+
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-8 w-8 hidden sm:inline-flex"
+                onClick={() => setQrOpen(true)}
+                title={
+                  isEn
+                    ? "Open on phone via QR"
+                    : "Открыть на смартфоне по QR"
+                }
+              >
+                <QrCode className="h-4 w-4" />
+              </Button>
+            </div>
+          </div>
+        </header>
+      )}
+
+      {/* Top-Center Custom Story Achievement Unlock Notification */}
+      <AnimatePresence>
+        {unlockedBanner &&
+          (() => {
+            const achText = formatStoryAchievementText(
+              {
+                id: unlockedBanner.id,
+                title: unlockedBanner.title,
+                description: unlockedBanner.description ?? "",
+              },
+              locale,
+            );
+            return (
+              <motion.div
+                key={unlockedBanner.id}
+                initial={{ opacity: 0, y: -36, scale: 0.96 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: -24, scale: 0.96 }}
+                transition={{ duration: 0.34, ease: [0.22, 1, 0.36, 1] }}
+                onClick={() => setUnlockedBanner(null)}
+                className="fixed top-16 left-1/2 z-50 flex w-[92vw] max-w-md -translate-x-1/2 cursor-pointer items-center gap-3.5 border border-[var(--koma-accent)] bg-[#0c1118]/96 px-4 py-3 text-white shadow-2xl backdrop-blur-md"
+              >
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center border border-[var(--koma-accent)] bg-[var(--koma-accent)]/20 text-[var(--koma-accent)]">
+                  <AchievementIcon
+                    icon={unlockedBanner.icon}
+                    className="h-5 w-5"
+                  />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="font-mono-tech text-[10px] font-bold uppercase tracking-[0.22em] text-amber-300">
+                    {isEn ? "ACHIEVEMENT UNLOCKED" : "ДОСТИЖЕНИЕ ОТКРЫТО"}
+                  </div>
+                  <div className="truncate font-display text-lg font-bold leading-snug">
+                    {achText.title}
+                  </div>
+                  {achText.description && (
+                    <div className="truncate text-[11px] text-white/75">
+                      {achText.description}
+                    </div>
+                  )}
+                </div>
+              </motion.div>
+            );
+          })()}
+      </AnimatePresence>
+
+      {toast && (
+        <div className="pointer-events-none fixed bottom-6 left-1/2 z-50 -translate-x-1/2 border border-[var(--koma-border-strong)] bg-[var(--koma-surface)] px-4 py-2 text-xs font-semibold shadow-2xl">
+          {toast}
+        </div>
+      )}
+
+      <main className="flex-1 px-2 py-4 sm:px-6 sm:py-7">
+        {loading ? (
+          <div className="mx-auto h-[70vh] max-w-4xl koma-skeleton border border-[var(--koma-border)]" />
+        ) : error ? (
+          <div className="mx-auto max-w-md border border-rose-500/40 bg-rose-500/10 p-6 text-center space-y-4">
+            <div className="text-sm font-semibold text-rose-300">{error}</div>
+            <Link to="/">
+              <Button variant="secondary" size="sm">
+                {isEn ? "Back to Catalog" : "Вернуться в каталог"}
+              </Button>
+            </Link>
+          </div>
+        ) : snapshot ? (
+          <>
+            <ReaderViewport
+              snapshot={snapshot}
+              chapterGraph={chapter?.storyGraph}
+              studioUrl={
+                detail?.viewer.canManage
+                  ? `/studio/${detail.project.slug}?chapter=${chapter?.slug ?? "ch-1"}`
+                  : undefined
+              }
+              totalEndingsCount={totalEndingsCount}
+              discoveredEndingsCount={discoveredEndingsCount}
+              onAdvanceNext={handleAdvance}
+              onChoose={handleChoose}
+              onResolvePuzzle={handleResolvePuzzle}
+              onStepBack={handleStepBack}
+              onFireTrigger={handleFireTrigger}
+              onJumpToNode={handleJumpToNode}
+              onRestart={handleRestart}
+              onToggleHud={() => setHudHidden((v) => !v)}
+              onScrollProgress={(p) => {
+                scrollPctRef.current = p;
+                if (!detail || !chapter || !sessionRef.current) return;
+                if (scrollSaveTimerRef.current) {
+                  window.clearTimeout(scrollSaveTimerRef.current);
+                }
+                scrollSaveTimerRef.current = window.setTimeout(() => {
+                  const sd = sessionRef.current?.exportSave();
+                  if (!sd) return;
+                  saveLocalProgress({
+                    slug: detail.project.slug,
+                    title: detail.project.title,
+                    coverUrl: detail.project.coverUrl,
+                    coverThumbhash: detail.project.coverThumbhash,
+                    chapterSlug: chapter.slug,
+                    nodeId: sd.currentNodeId,
+                    nodeTitle: snapshot.title,
+                    scrollPercent: scrollPctRef.current,
+                    saveData: sd,
+                  });
+                  if (user) {
+                    saveReadingProgressToServer(detail.project.slug, {
+                      chapterSlug: chapter.slug,
+                      nodeId: sd.currentNodeId,
+                      nodeTitle: snapshot.title,
+                      scrollPercent: scrollPctRef.current,
+                      saveData: sd,
+                      isEnding: snapshot.isEnding,
+                    }).catch(() => {});
+                  }
+                }, 650);
+              }}
+            />
+
+            {/* ==============================================================
+                END-OF-CHAPTER ENGAGEMENT: REACTIONS + DIRECT DONATE + COMMENTS
+                ============================================================== */}
+            {detail && chapter && (
+              <section className="mx-auto mt-10 max-w-3xl space-y-5 border-t border-[var(--koma-border)] pt-7">
+                {/* 1. 1-Tap Chapter Reactions */}
+                <div className="rounded-xl border border-[var(--koma-border)] bg-[var(--koma-surface)] p-4 sm:p-5 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="text-xs font-bold uppercase tracking-wider text-[var(--koma-text-muted)]">
+                        {isEn ? "Chapter Reactions" : "Эмоция после главы"}
+                      </div>
+                      <div className="font-display text-xl font-bold">
+                        {isEn
+                          ? `How did you like “${chapter.title}”?`
+                          : `Как вам «${chapter.title}»?`}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {REACTION_META.map((rm) => {
+                      const active = reactions.viewerReactions.includes(rm.key);
+                      const count = reactions.counts[rm.key] ?? 0;
+                      const reactionLabel = isEn ? rm.labelEn : rm.labelRu;
+                      return (
+                        <button
+                          key={rm.key}
+                          type="button"
+                          onClick={async () => {
+                            if (!user) {
+                              setAuthModalOpen(true);
+                              return;
+                            }
+                            const prev = reactions;
+                            const nextViewer = active
+                              ? reactions.viewerReactions.filter((x) => x !== rm.key)
+                              : [...reactions.viewerReactions, rm.key];
+                            const nextCount = Math.max(
+                              0,
+                              count + (active ? -1 : 1),
+                            );
+                            setReactions({
+                              counts: { ...reactions.counts, [rm.key]: nextCount },
+                              viewerReactions: nextViewer,
+                            });
+                            try {
+                              const fresh = await toggleChapterReactionApi(
+                                detail.project.slug,
+                                chapter.slug,
+                                rm.key,
+                              );
+                              setReactions(fresh);
+                            } catch {
+                              setReactions(prev);
+                            }
+                          }}
+                          title={reactionLabel}
+                          aria-label={reactionLabel}
+                          className={`inline-flex h-9 items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold transition-colors cursor-pointer ${
+                            active
+                              ? "border-[var(--koma-accent)] bg-[var(--koma-accent)]/15 text-[var(--koma-text)]"
+                              : "border-[var(--koma-border)] bg-[var(--koma-bg)] text-[var(--koma-text-muted)] hover:border-[var(--koma-border-strong)] hover:text-[var(--koma-text)]"
+                          }`}
+                        >
+                          <span className="text-base leading-none">{rm.emoji}</span>
+                          <span className="font-mono-tech text-xs font-bold">
+                            {count}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* 2. Author Direct Support Plate (Boosty / Tribute / DonationAlerts / Kaspi / Ko-fi / Telegram) */}
+                <div className="rounded-xl border border-[var(--koma-border-strong)] bg-[var(--koma-surface)] p-4 sm:p-5 flex flex-col gap-3.5 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="flex items-center gap-3 min-w-0">
+                    {detail.authorAvatarUrl ? (
+                      <img
+                        src={detail.authorAvatarUrl}
+                        alt={detail.project.authorName}
+                        className="h-11 w-11 shrink-0 rounded-lg border border-[var(--koma-border)] object-cover"
+                      />
+                    ) : (
+                      <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)] text-[var(--koma-accent)]">
+                        <Heart className="h-4 w-4" />
+                      </div>
+                    )}
+                    <div className="min-w-0">
+                      <Link
+                        to={`/profile/${detail.project.authorUsername}`}
+                        className="block truncate font-bold text-sm hover:text-[var(--koma-accent)]"
+                      >
+                        {detail.project.authorName} (@{detail.project.authorUsername})
+                      </Link>
+                      <p className="text-[11px] text-[var(--koma-text-muted)]">
+                        {isEn
+                          ? "Direct creator support & subscription with 0% platform fee"
+                          : "Прямая поддержка автора и подписка без комиссии площадки"}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {detail.authorSocialLinks &&
+                      (["boosty", "tribute", "donationalerts", "kaspi", "kofi", "telegram"] as (keyof SocialLinks)[])
+                        .filter((k) => Boolean(detail.authorSocialLinks?.[k]))
+                        .map((k) => (
+                          <a
+                            key={k}
+                            href={detail.authorSocialLinks![k]!}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--koma-border-strong)] bg-[var(--koma-bg)] px-2.5 text-xs font-semibold hover:border-[var(--koma-accent)] hover:text-[var(--koma-accent)]"
+                          >
+                            <SocialBrandIcon
+                              kind={k}
+                              className="h-3.5 w-3.5 text-[var(--koma-accent)]"
+                            />
+                            <span>{formatSocialBrandLabel(k, locale)}</span>
+                            <ExternalLink className="h-2.5 w-2.5 opacity-60" />
+                          </a>
+                        ))}
+                    <Link
+                      to={`/profile/${detail.project.authorUsername}`}
+                      className="inline-flex h-8 items-center rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)] px-2.5 text-xs font-semibold text-[var(--koma-text-muted)] hover:text-[var(--koma-text)]"
+                    >
+                      {isEn ? "Creator Profile" : "Профиль автора"}
+                    </Link>
+                  </div>
+                </div>
+
+                {/* 3. Inline Chapter Comments */}
+                <div className="rounded-xl border border-[var(--koma-border)] bg-[var(--koma-surface)] p-4 sm:p-5 space-y-4 text-xs">
+                  <div className="flex items-center justify-between">
+                    <h3 className="inline-flex items-center gap-2 font-display text-xl font-bold">
+                      <MessageSquare className="h-4 w-4 text-[var(--koma-accent)]" />
+                      {isEn
+                        ? `Chapter Discussion (${chapterComments.length})`
+                        : `Обсуждение главы (${chapterComments.length})`}
+                    </h3>
+                    <Link
+                      to={`/title/${detail.project.slug}?tab=comments`}
+                      className="text-[11px] font-semibold text-[var(--koma-accent)] hover:underline"
+                    >
+                      {isEn ? "All title reviews →" : "Все отзывы к тайтлу →"}
+                    </Link>
+                  </div>
+
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      if (!user) {
+                        setAuthModalOpen(true);
+                        return;
+                      }
+                      if (!commentInput.trim()) return;
+                      setPostingComment(true);
+                      try {
+                        const created = await postComment(detail.project.slug, {
+                          body: commentInput.trim(),
+                          isSpoiler: false,
+                          chapterSlug: chapter.slug,
+                        });
+                        setChapterComments((prev) => [created, ...prev]);
+                        setCommentInput("");
+                        showToast(
+                          isEn ? "Comment posted!" : "Комментарий добавлен!",
+                        );
+                      } catch (err) {
+                        showToast(
+                          err instanceof Error
+                            ? err.message
+                            : isEn
+                              ? "Failed to post comment"
+                              : "Не удалось отправить комментарий",
+                        );
+                      } finally {
+                        setPostingComment(false);
+                      }
+                    }}
+                    className="space-y-2.5 rounded-xl border border-[var(--koma-border)] bg-[var(--koma-bg)] p-3"
+                  >
+                    <CommentFormattingToolbar
+                      inputRef={commentTextareaRef}
+                      value={commentInput}
+                      onChange={setCommentInput}
+                    />
+                    <textarea
+                      ref={commentTextareaRef}
+                      rows={2}
+                      value={commentInput}
+                      onChange={(e) => setCommentInput(e.target.value)}
+                      onKeyDown={(e) =>
+                        handleTelegramFormatKeyDown(
+                          e,
+                          commentInput,
+                          isEn,
+                          setCommentInput,
+                        )
+                      }
+                      placeholder={
+                        user
+                          ? isEn
+                            ? "Share your thoughts... Supports *italic*, **bold**, and ||spoiler||"
+                            : "Поделитесь впечатлением... Поддерживается *курсив*, **жирный** и ||спойлер||"
+                          : isEn
+                            ? "Sign in to leave a comment on this chapter..."
+                            : "Войдите, чтобы оставить комментарий под главой..."
+                      }
+                      className="w-full rounded-lg border border-[var(--koma-border)] bg-[var(--koma-surface)] p-2.5 text-xs leading-relaxed focus:outline-none focus:border-[var(--koma-accent)]"
+                    />
+
+                    {hasTelegramFormatting(commentInput) && (
+                      <div className="rounded-lg border border-dashed border-[var(--koma-border-strong)] bg-[var(--koma-surface)]/70 px-3 py-2 space-y-1">
+                        <div className="font-mono-tech text-[10px] uppercase tracking-wider text-[var(--koma-text-muted)]">
+                          {isEn ? "Preview:" : "Предпросмотр:"}
+                        </div>
+                        <FormattedCommentText
+                          text={commentInput}
+                          className="text-xs text-[var(--koma-text)]"
+                        />
+                      </div>
+                    )}
+
+                    <div className="flex justify-end">
+                      <Button
+                        type="submit"
+                        size="sm"
+                        variant="plate"
+                        disabled={postingComment}
+                      >
+                        <Send className="h-3.5 w-3.5" />
+                        {isEn ? "Post" : "Отправить"}
+                      </Button>
+                    </div>
+                  </form>
+
+                  {chapterComments.length > 0 && (
+                    <div className="space-y-2 pt-1">
+                      {chapterComments.slice(0, 8).map((c) => (
+                        <div
+                          key={c.id}
+                          className="rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)] p-3 space-y-1.5"
+                        >
+                          <div className="flex items-center justify-between gap-2 text-[11px]">
+                            <Link
+                              to={`/profile/${c.username}`}
+                              className="font-bold hover:text-[var(--koma-accent)]"
+                            >
+                              {c.displayName}{" "}
+                              <span className="font-normal text-[var(--koma-text-muted)]">
+                                @{c.username}
+                              </span>
+                            </Link>
+                            {c.branchLabel && (
+                              <span className="rounded bg-[var(--koma-surface)] px-1.5 py-0.5 text-[10px] text-[var(--koma-accent-soft)]">
+                                {c.branchLabel}
+                              </span>
+                            )}
+                          </div>
+                          <FormattedCommentText
+                            text={c.body}
+                            legacyWholeSpoiler={c.isSpoiler}
+                            className="text-xs text-[var(--koma-text)]"
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </section>
+            )}
+          </>
+        ) : null}
+      </main>
+
+      <BacklogModal
+        open={backlogOpen}
+        onOpenChange={setBacklogOpen}
+        entries={snapshot?.backlog ?? []}
+      />
+
+      <BranchMapModal
+        open={branchMapOpen}
+        onOpenChange={setBranchMapOpen}
+        map={branchMap}
+        onJumpToNode={handleJumpToNode}
+      />
+
+      <SaveSlotsModal
+        open={savesOpen}
+        onOpenChange={setSavesOpen}
+        slots={activeSlots}
+        onSaveToSlot={handleSaveToSlot}
+        onLoadSlot={handleLoadSlot}
+        onDeleteSlot={handleDeleteSlot}
+      />
+
+      <ReaderSettingsModal
+        open={settingsOpen}
+        onOpenChange={setSettingsOpen}
+        allowAudio={allowAudio}
+      />
+
+      <ReportIssueModal
+        open={reportOpen}
+        onOpenChange={setReportOpen}
+        nodeTitle={snapshot?.title ?? (isEn ? "Scene" : "Сцена")}
+        onSubmit={async (category, description) => {
+          if (!detail || !chapter || !snapshot) return;
+          await submitSceneIssueReport(detail.project.slug, {
+            chapterSlug: chapter.slug,
+            nodeId: snapshot.currentNodeId,
+            category,
+            description,
+          });
+        }}
+      />
+
+      {detail && (
+        <>
+          <QrShareModal
+            open={qrOpen}
+            onOpenChange={setQrOpen}
+            slug={detail.project.slug}
+            title={detail.project.title}
+          />
+          <AgeWarningModal
+            open={ageGateOpen}
+            title={detail.project.title}
+            ageRating={detail.project.ageRating}
+            warnings={detail.project.contentWarnings}
+            onConfirm={(dontAskAgain) => {
+              recordMatureConfirmation(detail.project.slug, dontAskAgain);
+              setAgeGateOpen(false);
+            }}
+            onCancel={() => {
+              setAgeGateOpen(false);
+              navigate("/");
+            }}
+          />
+        </>
+      )}
+    </div>
+  );
+}

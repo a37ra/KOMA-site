@@ -1,0 +1,2470 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  EXHAUSTIVE_GENRE_TAGS,
+  formatGenreTag,
+  formatJamBadge,
+  formatReaderRank,
+  formatReadingDuration,
+  formatReleaseStatus,
+} from "@/lib/genresAndDuration";
+import { renderModeLabelLocalized } from "@/lib/studioI18n";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { motion } from "motion/react";
+import {
+  ArrowRight,
+  ArrowUpRight,
+  Award,
+  Bookmark,
+  BookOpen,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  Dices,
+  Eye,
+  Heart,
+  Images,
+  LayoutGrid,
+  LayoutList,
+  Play,
+  QrCode,
+  Search,
+  SlidersHorizontal,
+  Sparkles,
+  Users,
+  X,
+} from "lucide-react";
+import {
+  fetchFeedFrames,
+  fetchHomeDigest,
+  fetchProjects,
+  updateLibraryShelf,
+} from "@/lib/api";
+import { useT } from "@/lib/i18n";
+import { useAuthStore } from "@/store/authStore";
+import { useReaderSettingsStore } from "@/store/readerSettingsStore";
+import { useReadingProgressStore } from "@/store/readingProgressStore";
+import {
+  type CommunityShelfCardDto,
+  type FeedFrameDto,
+  type ProjectRecord,
+  type RecentChapterDto,
+  type RenderMode,
+} from "@/types/koma";
+import { AppShell } from "@/components/AppShell";
+import { CoverThumbnail } from "@/components/TiledArtwork";
+import { QrShareModal } from "@/components/QrShareModal";
+import {
+  AgeWarningModal,
+  isMatureConfirmedForSlug,
+  recordMatureConfirmation,
+} from "@/components/SafetyAndSupportModals";
+import { Button } from "@/components/ui/Button";
+
+type FormatFilter = "all" | RenderMode;
+type TagTriState = "include" | "exclude";
+type CatalogViewMode = "grid" | "list";
+type AgeFilterMode = "all" | "safe" | "adult";
+
+const VALID_FORMATS: FormatFilter[] = [
+  "all",
+  "mangaPagedRtl",
+  "comicPagedLtr",
+  "manhwaScroll",
+  "visualNovel",
+  "hybridComic",
+];
+
+const ALL_CATALOG_TAGS = [...EXHAUSTIVE_GENRE_TAGS];
+
+const VIEW_MODE_KEY = "koma-catalog-view-v1";
+
+function formatRelativeShort(isoStr: string, locale: "ru" | "en" = "ru"): string {
+  const ts = Date.parse(isoStr);
+  if (Number.isNaN(ts)) return locale === "en" ? "today" : "сегодня";
+  const diffMin = Math.max(1, Math.floor((Date.now() - ts) / 60000));
+  if (diffMin < 60) return locale === "en" ? `${diffMin}m` : `${diffMin} мин`;
+  const diffHours = Math.floor(diffMin / 60);
+  if (diffHours < 24) return locale === "en" ? `${diffHours}h` : `${diffHours} ч`;
+  const diffDays = Math.floor(diffHours / 24);
+  if (diffDays === 1) return locale === "en" ? "yesterday" : "вчера";
+  if (diffDays < 7) return locale === "en" ? `${diffDays}d` : `${diffDays} дн`;
+  return locale === "en" ? "recently" : "недавно";
+}
+
+function FannedCoversCluster({
+  covers,
+  size = "md",
+}: {
+  covers: Array<{
+    url?: string | null;
+    thumbhash?: string | null;
+    title: string;
+  }>;
+  size?: "sm" | "md";
+}) {
+  const items = covers.slice(0, 3);
+  const dims =
+    size === "sm"
+      ? "h-16 w-12 sm:h-20 sm:w-14"
+      : "h-20 w-14 sm:h-24 sm:w-17";
+
+  if (items.length === 0) return null;
+
+  return (
+    <div className="relative flex items-center justify-center pr-1 select-none pointer-events-none">
+      {items[0] && (
+        <div
+          className={`${dims} -rotate-8 translate-x-2.5 translate-y-1 overflow-hidden rounded-lg border border-white/25 bg-[#121822] shadow-lg`}
+        >
+          <CoverThumbnail
+            url={items[0].url}
+            thumbhash={items[0].thumbhash}
+            alt={items[0].title}
+            className="h-full w-full"
+          />
+        </div>
+      )}
+      {items[1] && (
+        <div
+          className={`relative z-10 ${dims} scale-105 overflow-hidden rounded-lg border border-white/40 bg-[#121822] shadow-xl`}
+        >
+          <CoverThumbnail
+            url={items[1].url}
+            thumbhash={items[1].thumbhash}
+            alt={items[1].title}
+            className="h-full w-full"
+          />
+        </div>
+      )}
+      {items[2] && (
+        <div
+          className={`${dims} rotate-8 -translate-x-2.5 translate-y-1 overflow-hidden rounded-lg border border-white/25 bg-[#121822] shadow-lg`}
+        >
+          <CoverThumbnail
+            url={items[2].url}
+            thumbhash={items[2].thumbhash}
+            alt={items[2].title}
+            className="h-full w-full"
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Steam / YouTube-style Live Cover Preview:
+ * On hover (desktop) or tap on the frames pill (mobile), smoothly cycles through
+ * real interior frames from the chapter so readers immediately see the artist's panelling.
+ */
+function CatalogCoverCardMedia({
+  project,
+  weeklyLabel,
+  readLabel,
+  showAdultThumbnails,
+  locale,
+  rankNumber,
+  showStatusPill = false,
+}: {
+  project: ProjectRecord;
+  weeklyLabel: string;
+  readLabel: string;
+  showAdultThumbnails: boolean;
+  locale: "ru" | "en";
+  rankNumber?: number;
+  showStatusPill?: boolean;
+}) {
+  const frames = project.previewFrames ?? [];
+  const blurMature = project.ageRating === "18+" && !showAdultThumbnails;
+  const canPreviewFrames = frames.length > 0 && !blurMature;
+
+  const [previewIdx, setPreviewIdx] = useState<number>(-1);
+  const [hovering, setHovering] = useState(false);
+
+  useEffect(() => {
+    if (!hovering || !canPreviewFrames) {
+      return;
+    }
+    setPreviewIdx(0);
+    if (frames.length <= 1) return;
+    const id = window.setInterval(() => {
+      setPreviewIdx((prev) => (prev + 1) % frames.length);
+    }, 1350);
+    return () => window.clearInterval(id);
+  }, [hovering, canPreviewFrames, frames.length]);
+
+  const activeFrame =
+    canPreviewFrames && previewIdx >= 0 ? frames[previewIdx] : null;
+  const displayUrl = activeFrame ? activeFrame.imageUrl : project.coverUrl;
+  const displayThumb = activeFrame
+    ? activeFrame.thumbhash ?? project.coverThumbhash
+    : project.coverThumbhash;
+
+  const statusText = formatReleaseStatus(project.releaseStatus, locale);
+
+  return (
+    <div
+      onMouseEnter={() => {
+        if (canPreviewFrames) setHovering(true);
+      }}
+      onMouseLeave={() => {
+        setHovering(false);
+        setPreviewIdx(-1);
+      }}
+      className="relative aspect-[3/4] w-full overflow-hidden rounded-xl border border-[var(--koma-border)] bg-[var(--koma-surface)] shadow-sm transition-all duration-200 group-hover:border-[var(--koma-border-strong)] group-hover:shadow-lg"
+    >
+      <Link to={`/title/${project.slug}`} className="block h-full w-full">
+        <CoverThumbnail
+          url={displayUrl}
+          thumbhash={displayThumb}
+          alt={project.title}
+          className={`h-full w-full transition-all duration-500 group-hover:scale-[1.03] ${
+            blurMature ? "blur-xl scale-110 opacity-55" : ""
+          }`}
+        />
+      </Link>
+
+      {rankNumber !== undefined && (
+        <div
+          className="pointer-events-none absolute inset-x-0 top-0 h-20"
+          style={{
+            background:
+              "linear-gradient(180deg, rgba(6,10,16,0.72) 0%, rgba(6,10,16,0) 100%)",
+          }}
+        />
+      )}
+
+      {blurMature && (
+        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-1.5 bg-black/45 p-3 text-center text-white">
+          <span className="rounded-md bg-rose-600 px-2.5 py-0.5 text-xs font-bold shadow">
+            18+
+          </span>
+          <span className="text-[11px] font-medium text-white/90">
+            {locale === "en" ? "Mature content" : "Контент для взрослых"}
+          </span>
+        </div>
+      )}
+
+      {/* Top Overlay: Rank Number OR Status/Format + Age */}
+      <div className="pointer-events-none absolute inset-x-0 top-0 p-2.5 space-y-1.5">
+        {canPreviewFrames && previewIdx >= 0 && (
+          <div className="flex gap-1">
+            {frames.map((_, idx) => (
+              <span
+                key={idx}
+                className={`h-1 flex-1 rounded-full transition-colors ${
+                  idx === previewIdx ? "bg-white" : "bg-white/35"
+                }`}
+              />
+            ))}
+          </div>
+        )}
+
+        <div className="flex items-start justify-between gap-1">
+          {rankNumber !== undefined && activeFrame === null ? (
+            <span className="inline-flex h-9 min-w-9 items-center justify-center rounded-xl border border-white/25 bg-black/80 px-2.5 font-display text-2xl sm:text-3xl font-black leading-none text-white shadow-[0_6px_18px_rgba(0,0,0,0.75)] backdrop-blur-md">
+              {rankNumber}
+            </span>
+          ) : showStatusPill && activeFrame === null ? (
+            <span
+              className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold shadow-xs backdrop-blur-xs ${
+                project.releaseStatus === "completed"
+                  ? "bg-emerald-500/90 text-white"
+                  : project.releaseStatus === "oneshot"
+                    ? "bg-sky-500/90 text-white"
+                    : "bg-[var(--koma-accent)]/95 text-white"
+              }`}
+            >
+              {statusText}
+            </span>
+          ) : (
+            <span className="rounded-md bg-black/80 px-2 py-0.5 text-[10px] font-semibold text-white backdrop-blur-xs">
+              {activeFrame
+                ? locale === "en"
+                  ? `Frame ${previewIdx + 1}/${frames.length}`
+                  : `Кадр ${previewIdx + 1}/${frames.length}`
+                : renderModeLabelLocalized(project.primaryFormat, locale, false)}
+            </span>
+          )}
+
+          {!blurMature && (
+            <span
+              className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold shadow-xs ${
+                project.ageRating === "18+"
+                  ? "bg-rose-600 text-white"
+                  : "bg-black/75 text-white/95"
+              }`}
+            >
+              {project.ageRating}
+            </span>
+          )}
+        </div>
+      </div>
+
+      {/* Touch / Click Frame Cycling Button for Smartphones */}
+      {canPreviewFrames && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            setPreviewIdx((prev) =>
+              prev + 1 >= frames.length ? -1 : prev + 1,
+            );
+          }}
+          title={
+            locale === "en" ? "Preview chapter frames" : "Посмотреть кадры из главы"
+          }
+          className="absolute right-2 bottom-2 z-10 inline-flex items-center gap-1 rounded-md bg-black/75 px-1.5 py-0.5 text-[10px] font-semibold text-white/90 backdrop-blur-xs transition-opacity sm:group-hover:opacity-0 cursor-pointer"
+        >
+          <Images className="h-3 w-3 text-[var(--koma-accent-soft)]" />
+          <span>
+            {previewIdx >= 0 ? `${previewIdx + 1}/${frames.length}` : frames.length}
+          </span>
+        </button>
+      )}
+
+      {project.jamBadge ? (
+        <div className="pointer-events-none absolute left-2 bottom-2 max-w-[72%] truncate rounded-md bg-amber-500/95 px-2 py-0.5 text-[10px] font-bold text-black shadow-sm group-hover:opacity-0 transition-opacity">
+          {locale === "en" ? "🏆 Jam" : "🏆 Джем"}
+        </div>
+      ) : project.isFeatured && rankNumber === undefined ? (
+        <div className="pointer-events-none absolute left-2 bottom-2 rounded-md bg-[var(--koma-accent)] px-2 py-0.5 text-[10px] font-bold text-white shadow-sm group-hover:opacity-0 transition-opacity">
+          {weeklyLabel}
+        </div>
+      ) : null}
+
+      {/* Quick Read Hover Action */}
+      <div className="absolute inset-x-0 bottom-0 z-20 flex translate-y-full flex-col gap-1.5 bg-gradient-to-t from-black/95 via-black/85 to-transparent p-2.5 pt-6 transition-transform duration-200 group-hover:translate-y-0">
+        {activeFrame?.caption && (
+          <p className="line-clamp-2 text-[10px] leading-snug text-white/90">
+            «{activeFrame.caption}»
+          </p>
+        )}
+        <Link to={`/read/${project.slug}`} className="w-full">
+          <button
+            type="button"
+            className="flex h-8 w-full items-center justify-center gap-1.5 rounded-lg bg-white text-[11px] font-bold text-[#0a0e14] hover:bg-[var(--koma-accent)] hover:text-white cursor-pointer"
+          >
+            <BookOpen className="h-3 w-3" />
+            {readLabel}
+          </button>
+        </Link>
+      </div>
+    </div>
+  );
+}
+
+export function LandingPage({
+  catalogOnly = false,
+}: {
+  catalogOnly?: boolean;
+}) {
+  const { locale, t } = useT();
+  const user = useAuthStore((s) => s.user);
+  const setAuthModalOpen = useAuthStore((s) => s.setAuthModalOpen);
+  const showAdultThumbnails = useReaderSettingsStore(
+    (s) => s.showAdultThumbnails,
+  );
+  const pruneMissingProjects = useReadingProgressStore(
+    (s) => s.pruneMissingProjects,
+  );
+  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  const [allProjects, setAllProjects] = useState<ProjectRecord[]>([]);
+  const [projects, setProjects] = useState<ProjectRecord[]>([]);
+  const [teaserFrames, setTeaserFrames] = useState<FeedFrameDto[]>([]);
+  const [recentChapters, setRecentChapters] = useState<RecentChapterDto[]>([]);
+  const [communityShelves, setCommunityShelves] = useState<
+    CommunityShelfCardDto[]
+  >([]);
+  const [loading, setLoading] = useState(true);
+
+  // Hero Slider State
+  const [heroIdx, setHeroIdx] = useState(0);
+  const [heroPaused, setHeroPaused] = useState(false);
+  const [savedSlugs, setSavedSlugs] = useState<Record<string, boolean>>({});
+
+  // Catalog Filters synced with URL query params
+  const urlFormat = searchParams.get("format") as FormatFilter | null;
+  const urlQuery = searchParams.get("q") ?? "";
+  const urlTag = searchParams.get("tag") ?? "";
+  const urlSort = searchParams.get("sort") ?? "featured";
+  const urlDuration = searchParams.get("duration") ?? "all";
+
+  const [format, setFormat] = useState<FormatFilter>(
+    urlFormat && VALID_FORMATS.includes(urlFormat) ? urlFormat : "all",
+  );
+  const [query, setQuery] = useState(urlQuery);
+  const [searchDraft, setSearchDraft] = useState(urlQuery);
+  const [status, setStatus] = useState("all");
+  const [duration, setDuration] = useState(urlDuration);
+  const [sort, setSort] = useState(urlSort);
+  const [ageMode, setAgeMode] = useState<AgeFilterMode>("all");
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [tagSearch, setTagSearch] = useState("");
+  const [tagStates, setTagStates] = useState<Record<string, TagTriState>>(() =>
+    urlTag ? { [urlTag]: "include" } : {},
+  );
+  const [viewMode, setViewMode] = useState<CatalogViewMode>(() => {
+    try {
+      const saved = window.localStorage.getItem(VIEW_MODE_KEY);
+      return saved === "list" ? "list" : "grid";
+    } catch {
+      return "grid";
+    }
+  });
+
+  const [qrTarget, setQrTarget] = useState<{
+    slug: string;
+    title: string;
+  } | null>(null);
+  const [pendingMatureJump, setPendingMatureJump] = useState<{
+    projectSlug: string;
+    projectTitle: string;
+    ageRating: string;
+    warnings: string[];
+    targetUrl: string;
+  } | null>(null);
+
+  const carouselRef = useRef<HTMLDivElement | null>(null);
+
+  // Sync URL query params when navigating from Omnibox Search or Collection Cards
+  useEffect(() => {
+    const nextFmt =
+      urlFormat && VALID_FORMATS.includes(urlFormat) ? urlFormat : "all";
+    setFormat(nextFmt);
+    setQuery(urlQuery);
+    setSearchDraft(urlQuery);
+    setSort(urlSort || "featured");
+    setDuration(urlDuration || "all");
+    if (urlTag) {
+      setTagStates({ [urlTag]: "include" });
+    }
+  }, [urlFormat, urlQuery, urlTag, urlSort, urlDuration]);
+
+  const handleSelectFormat = (next: FormatFilter) => {
+    setFormat(next);
+    const nextParams = new URLSearchParams(searchParams);
+    if (next === "all") nextParams.delete("format");
+    else nextParams.set("format", next);
+    setSearchParams(nextParams, { replace: true });
+  };
+
+  const handleChangeViewMode = (mode: CatalogViewMode) => {
+    setViewMode(mode);
+    try {
+      window.localStorage.setItem(VIEW_MODE_KEY, mode);
+    } catch {
+      // ignore
+    }
+  };
+
+  const bookmarksObj = useReadingProgressStore((s) => s.bookmarks);
+  const recentBookmarks = useMemo(() => {
+    if (allProjects.length === 0) return [];
+    const validSlugs = new Set(allProjects.map((p) => p.slug));
+    return Object.values(bookmarksObj)
+      .filter((b) => validSlugs.has(b.slug))
+      .sort((a, b) => b.updatedAt - a.updatedAt);
+  }, [bookmarksObj, allProjects]);
+
+  useEffect(() => {
+    fetchProjects()
+      .then((list) => {
+        setAllProjects(list);
+        pruneMissingProjects(list.map((p) => p.slug));
+      })
+      .catch(() => {});
+
+    if (!catalogOnly) {
+      fetchFeedFrames()
+        .then((frames) => setTeaserFrames(frames.slice(0, 10)))
+        .catch(() => {});
+      fetchHomeDigest()
+        .then((digest) => {
+          setRecentChapters(digest.recentChapters ?? []);
+          setCommunityShelves(digest.communityShelves ?? []);
+        })
+        .catch(() => {});
+    }
+  }, [catalogOnly, pruneMissingProjects]);
+
+  const includeTags = useMemo(
+    () =>
+      Object.entries(tagStates)
+        .filter(([, v]) => v === "include")
+        .map(([k]) => k),
+    [tagStates],
+  );
+
+  const excludeTags = useMemo(
+    () =>
+      Object.entries(tagStates)
+        .filter(([, v]) => v === "exclude")
+        .map(([k]) => k),
+    [tagStates],
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    fetchProjects({
+      q: query,
+      format,
+      status,
+      duration,
+      includeTags,
+      excludeTags,
+      sort,
+    })
+      .then((list) => {
+        if (!cancelled) setProjects(list);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [query, format, status, duration, includeTags, excludeTags, sort]);
+
+  const visibleProjects = useMemo(() => {
+    if (ageMode === "safe") {
+      return projects.filter((p) => p.ageRating !== "18+");
+    }
+    if (ageMode === "adult") {
+      return projects.filter((p) => p.ageRating === "18+");
+    }
+    return projects;
+  }, [projects, ageMode]);
+
+  // Safe non-18+ projects for Hero, Random Picker & Collections
+  const safeProjects = useMemo(() => {
+    const safe = allProjects.filter((p) => p.ageRating !== "18+");
+    return safe.length > 0 ? safe : allProjects;
+  }, [allProjects]);
+
+  const heroSlides = useMemo(() => {
+    if (safeProjects.length === 0) return [];
+    const sorted = [...safeProjects].sort((a, b) => {
+      if (a.isFeatured && !b.isFeatured) return -1;
+      if (!a.isFeatured && b.isFeatured) return 1;
+      return b.likesCount * 3 + b.viewsCount - (a.likesCount * 3 + a.viewsCount);
+    });
+    return sorted.slice(0, 4);
+  }, [safeProjects]);
+
+  useEffect(() => {
+    if (catalogOnly || heroPaused || heroSlides.length <= 1) return;
+    const timer = window.setInterval(() => {
+      setHeroIdx((prev) => (prev + 1) % heroSlides.length);
+    }, 7500);
+    return () => window.clearInterval(timer);
+  }, [catalogOnly, heroPaused, heroSlides.length]);
+
+  const activeHero = heroSlides[heroIdx] ?? heroSlides[0] ?? null;
+
+  const trendingProjects = useMemo(() => {
+    return [...allProjects]
+      .sort(
+        (a, b) =>
+          b.likesCount * 4 + b.viewsCount - (a.likesCount * 4 + a.viewsCount),
+      )
+      .slice(0, 5);
+  }, [allProjects]);
+
+  const randomFannedCovers = useMemo(() => {
+    return safeProjects.slice(0, 3).map((p) => ({
+      url: p.coverUrl,
+      thumbhash: p.coverThumbhash,
+      title: p.title,
+    }));
+  }, [safeProjects]);
+
+  const starterPicks = useMemo(() => {
+    return safeProjects.slice(0, 3);
+  }, [safeProjects]);
+
+  const editorialCollections = useMemo(() => {
+    const coversByFilter = (pred: (p: ProjectRecord) => boolean) => {
+      const matched = safeProjects.filter(pred);
+      const pool = matched.length >= 2 ? matched : safeProjects;
+      return pool.slice(0, 3).map((p) => ({
+        url: p.coverUrl,
+        thumbhash: p.coverThumbhash,
+        title: p.title,
+      }));
+    };
+
+    return [
+      {
+        id: "vn",
+        title:
+          locale === "en" ? "Branching Visual Novels" : "Нелинейные новеллы",
+        subtitle:
+          locale === "en"
+            ? "Choices, variables, and secret endings"
+            : "Развилки сюжета и секретные концовки",
+        to: "/catalog?format=visualNovel",
+        bg: "bg-gradient-to-br from-[#3b2917] to-[#21160b] text-white border-[#6e4c2a]",
+        accentText: "text-amber-200/95",
+        covers: coversByFilter(
+          (p) =>
+            p.primaryFormat === "visualNovel" ||
+            p.primaryFormat === "hybridComic",
+        ),
+      },
+      {
+        id: "webtoon",
+        title:
+          locale === "en"
+            ? "Vertical Mobile Webtoons"
+            : "Вебтуны для смартфона",
+        subtitle:
+          locale === "en"
+            ? "Gapless vertical scroll manhwa strips"
+            : "Бесшовная вертикальная лента манхвы",
+        to: "/catalog?format=manhwaScroll",
+        bg: "bg-gradient-to-br from-[#233242] to-[#16202b] text-white border-[#3b5169]",
+        accentText: "text-sky-200/95",
+        covers: coversByFilter(
+          (p) =>
+            p.primaryFormat === "manhwaScroll" || p.tags.includes("Фэнтези"),
+        ),
+      },
+      {
+        id: "mystic",
+        title:
+          locale === "en"
+            ? "Drama & Mystery Manga"
+            : "Драма и остросюжетная манга",
+        subtitle:
+          locale === "en"
+            ? "Crisp black-and-white linework & tension"
+            : "Чёрно-белый лайн, мистика и напряжение",
+        to: "/catalog?tag=%D0%94%D1%80%D0%B0%D0%BC%D0%B0",
+        bg: "bg-gradient-to-br from-[#2b2333] to-[#1a1520] text-white border-[#4a3b59]",
+        accentText: "text-purple-200/95",
+        covers: coversByFilter(
+          (p) =>
+            p.primaryFormat === "mangaPagedRtl" || p.tags.includes("Мистика"),
+        ),
+      },
+      {
+        id: "jams",
+        title: locale === "en" ? "KOMA Comic Jams" : "Комикс-джемы KOMA",
+        subtitle:
+          locale === "en"
+            ? "Top oneshot entries by indie creators"
+            : "Лучшие конкурсные работы инди-авторов",
+        to: "/jams",
+        bg: "bg-gradient-to-br from-[#223831] to-[#15241f] text-white border-[#395e52]",
+        accentText: "text-emerald-200/95",
+        covers: coversByFilter((p) => Boolean(p.jamBadge)),
+      },
+    ];
+  }, [safeProjects, locale]);
+
+  const availableTags = useMemo(() => {
+    const dynamic = new Set<string>(ALL_CATALOG_TAGS);
+    for (const p of allProjects) {
+      for (const tg of p.tags) {
+        if (tg !== "16+" && tg !== "18+" && tg !== "12+") dynamic.add(tg);
+      }
+    }
+    const list = Array.from(dynamic);
+    if (!tagSearch.trim()) return list;
+    const q = tagSearch.trim().toLowerCase();
+    return list.filter((tg) => tg.toLowerCase().includes(q));
+  }, [allProjects, tagSearch]);
+
+  const handleRandomPick = () => {
+    if (safeProjects.length === 0) return;
+    const candidates =
+      safeProjects.length > 1 && activeHero
+        ? safeProjects.filter((p) => p.slug !== activeHero.slug)
+        : safeProjects;
+    const picked =
+      candidates[Math.floor(Math.random() * candidates.length)] ??
+      safeProjects[0];
+    if (picked) {
+      navigate(`/title/${picked.slug}`);
+    }
+  };
+
+  const handleQuickAddToLibrary = async (project: ProjectRecord) => {
+    if (!user) {
+      setAuthModalOpen(true);
+      return;
+    }
+    setSavedSlugs((prev) => ({ ...prev, [project.slug]: true }));
+    try {
+      await updateLibraryShelf(project.slug, "planned", false);
+    } catch {
+      setSavedSlugs((prev) => ({ ...prev, [project.slug]: false }));
+    }
+  };
+
+  const cycleTag = (tag: string) => {
+    setTagStates((prev) => {
+      const next = { ...prev };
+      if (!next[tag]) next[tag] = "include";
+      else if (next[tag] === "include") next[tag] = "exclude";
+      else delete next[tag];
+      return next;
+    });
+  };
+
+  const quickIncludeTag = (tag: string) => {
+    if (!catalogOnly) {
+      navigate(`/catalog?tag=${encodeURIComponent(tag)}`);
+      return;
+    }
+    setTagStates((prev) => {
+      const next = { ...prev };
+      if (next[tag] === "include") delete next[tag];
+      else next[tag] = "include";
+      return next;
+    });
+  };
+
+  const removeTagFilter = (tag: string) => {
+    setTagStates((prev) => {
+      const next = { ...prev };
+      delete next[tag];
+      return next;
+    });
+  };
+
+  const applyCatalogSearch = (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    const trimmed = searchDraft.trim();
+    setQuery(trimmed);
+    const nextParams = new URLSearchParams(searchParams);
+    if (trimmed) nextParams.set("q", trimmed);
+    else nextParams.delete("q");
+    setSearchParams(nextParams, { replace: true });
+  };
+
+  const resetAllFilters = () => {
+    setFormat("all");
+    setQuery("");
+    setSearchDraft("");
+    setStatus("all");
+    setDuration("all");
+    setSort("featured");
+    setAgeMode("all");
+    setTagSearch("");
+    setTagStates({});
+    setSearchParams(new URLSearchParams(), { replace: true });
+  };
+
+  const handleTeaserClick = (frame: FeedFrameDto) => {
+    const targetUrl = `/read/${frame.projectSlug}/${frame.firstChapterSlug}`;
+    if (
+      frame.ageRating === "18+" &&
+      !isMatureConfirmedForSlug(frame.projectSlug)
+    ) {
+      setPendingMatureJump({
+        projectSlug: frame.projectSlug,
+        projectTitle: frame.projectTitle,
+        ageRating: frame.ageRating,
+        warnings: frame.contentWarnings,
+        targetUrl,
+      });
+      return;
+    }
+    navigate(targetUrl);
+  };
+
+  const handleRecentChapterClick = (ch: RecentChapterDto) => {
+    const targetUrl = `/read/${ch.projectSlug}/${ch.chapterSlug}`;
+    if (ch.ageRating === "18+" && !isMatureConfirmedForSlug(ch.projectSlug)) {
+      setPendingMatureJump({
+        projectSlug: ch.projectSlug,
+        projectTitle: ch.projectTitle,
+        ageRating: ch.ageRating,
+        warnings: [],
+        targetUrl,
+      });
+      return;
+    }
+    navigate(targetUrl);
+  };
+
+  const scrollCarousel = (dir: -1 | 1) => {
+    const el = carouselRef.current;
+    if (!el) return;
+    el.scrollBy({ left: dir * 520, behavior: "smooth" });
+  };
+
+  const activeFilterCount =
+    includeTags.length +
+    excludeTags.length +
+    (status !== "all" ? 1 : 0) +
+    (duration !== "all" ? 1 : 0) +
+    (ageMode !== "all" ? 1 : 0);
+
+  const hasAnyActiveFilter =
+    activeFilterCount > 0 || format !== "all" || query.trim().length > 0;
+
+  return (
+    <AppShell
+      onProjectCreated={(d) => {
+        setAllProjects((prev) => [d.project, ...prev]);
+        setProjects((prev) => [d.project, ...prev]);
+      }}
+    >
+      {/* ======================================================================
+          HOME PORTAL MODE (`/`) — BENTO HERO + TRENDING + CHAPTERS + COLLECTIONS
+          ====================================================================== */}
+      {!catalogOnly && (
+        <>
+          {/* 1. 12-COLUMN BENTO HERO GRID */}
+          <section className="mx-auto max-w-[1400px] px-4 pt-5 sm:px-8 sm:pt-7">
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-stretch">
+              {/* LEFT 8 COLS: MULTI-SLIDE FEATURED SHOWCASE */}
+              <div
+                className="lg:col-span-8 flex"
+                onMouseEnter={() => setHeroPaused(true)}
+                onMouseLeave={() => setHeroPaused(false)}
+              >
+                {!activeHero ? (
+                  <div className="min-h-[340px] md:min-h-[420px] w-full rounded-2xl koma-skeleton border border-[var(--koma-border)]" />
+                ) : (
+                  <div className="relative flex w-full flex-col justify-between overflow-hidden rounded-2xl border border-[var(--koma-border-strong)] bg-[#0c131d] text-white shadow-2xl">
+                    {/* Ambient Blurred Backdrop (Softened top-down mask on < md so cover colors breathe, desktop 90deg mask on >= md) */}
+                    <div className="pointer-events-none absolute inset-0 overflow-hidden">
+                      <CoverThumbnail
+                        url={activeHero.coverUrl}
+                        thumbhash={activeHero.coverThumbhash}
+                        alt=""
+                        className={`h-full w-full transition-all duration-700 ${
+                          activeHero.ageRating === "18+" && !showAdultThumbnails
+                            ? "scale-125 opacity-35 blur-2xl"
+                            : "scale-110 opacity-55 blur-sm md:opacity-45 md:blur-md"
+                        }`}
+                      />
+                      {/* Mobile Top-to-Bottom Gradient Mask (`< md`) */}
+                      <div
+                        className="absolute inset-0 md:hidden"
+                        style={{
+                          background:
+                            "linear-gradient(180deg, rgba(10,15,23,0.40) 0%, rgba(10,15,23,0.82) 52%, rgba(10,15,23,0.97) 100%)",
+                        }}
+                      />
+                      {/* Desktop Horizontal + Vertical Mask (`>= md`) */}
+                      <div
+                        className="hidden md:block absolute inset-0"
+                        style={{
+                          background:
+                            "linear-gradient(90deg, rgba(10,15,23,0.96) 0%, rgba(10,15,23,0.88) 54%, rgba(10,15,23,0.52) 100%), linear-gradient(180deg, rgba(10,15,23,0.25) 0%, rgba(10,15,23,0.95) 100%)",
+                        }}
+                      />
+                    </div>
+
+                    {/* ========================================================
+                        MOBILE HERO SLIDE CONTENT (`< md`, 360px–767px)
+                        2-Column Cover + Info Header, Clamped Synopsis, 2-Row CTA
+                        ======================================================== */}
+                    <motion.div
+                      key={`mob-${activeHero.id}`}
+                      initial={{ opacity: 0, y: 5 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ duration: 0.25 }}
+                      className="relative z-10 flex flex-1 flex-col justify-between gap-3.5 p-4 sm:p-5 md:hidden"
+                    >
+                      <div className="space-y-3">
+                        {/* Two-Column Compact Top: Crisp 3:4 Cover Left + Metadata Right */}
+                        <div className="flex items-start gap-3.5">
+                          <Link
+                            to={`/title/${activeHero.slug}`}
+                            className="relative block w-[92px] sm:w-[108px] aspect-[3/4] shrink-0 overflow-hidden rounded-xl border border-white/25 bg-[#121c2b] shadow-[0_12px_30px_rgba(0,0,0,0.65)]"
+                          >
+                            <CoverThumbnail
+                              url={activeHero.coverUrl}
+                              thumbhash={activeHero.coverThumbhash}
+                              alt={activeHero.title}
+                              className={`h-full w-full ${
+                                activeHero.ageRating === "18+" &&
+                                !showAdultThumbnails
+                                  ? "blur-xl scale-110 opacity-55"
+                                  : ""
+                              }`}
+                            />
+                          </Link>
+
+                          <div className="min-w-0 flex-1 space-y-1.5 pt-0.5">
+                            <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                              <span className="inline-flex items-center gap-1 rounded-full bg-[var(--koma-accent)] px-2.5 py-0.5 font-bold uppercase tracking-wider text-white shadow-xs">
+                                <Sparkles className="h-2.5 w-2.5 shrink-0" />
+                                {t("heroSpotlightBadge")}
+                              </span>
+                              {activeHero.jamBadge && (
+                                <Link
+                                  to="/jams"
+                                  className="inline-flex max-w-full truncate items-center gap-1 rounded-full bg-amber-500/95 px-2 py-0.5 font-bold text-black"
+                                >
+                                  <Award className="h-2.5 w-2.5 shrink-0" />
+                                  <span className="truncate">
+                                    {formatJamBadge(
+                                      activeHero.jamBadge,
+                                      locale,
+                                    )}
+                                  </span>
+                                </Link>
+                              )}
+                            </div>
+
+                            <div className="truncate text-[11px] font-medium text-white/80">
+                              {renderModeLabelLocalized(
+                                activeHero.primaryFormat,
+                                locale,
+                                false,
+                              )}
+                              {activeHero.tags.length > 0
+                                ? ` · ${activeHero.tags
+                                    .slice(0, 2)
+                                    .map((tg) => formatGenreTag(tg, locale))
+                                    .join(" · ")}`
+                                : ""}
+                            </div>
+
+                            <Link
+                              to={`/title/${activeHero.slug}`}
+                              className="block"
+                            >
+                              <h1 className="font-display text-2xl font-bold leading-tight tracking-tight text-white line-clamp-2">
+                                {activeHero.title}
+                              </h1>
+                            </Link>
+
+                            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-white/75 pt-0.5">
+                              <Link
+                                to={`/profile/${activeHero.authorUsername}`}
+                                className="truncate max-w-[120px] font-semibold text-white hover:text-[var(--koma-accent-soft)]"
+                              >
+                                {activeHero.authorName}
+                              </Link>
+                              <span className="inline-flex items-center gap-0.5">
+                                <Heart className="h-3 w-3 text-rose-400" />
+                                {activeHero.likesCount}
+                              </span>
+                              <span className="inline-flex items-center gap-0.5">
+                                <Eye className="h-3 w-3 text-white/65" />
+                                {activeHero.viewsCount}
+                              </span>
+                              <span className="inline-flex items-center gap-0.5">
+                                <Clock className="h-3 w-3 text-white/65" />~
+                                {formatReadingDuration(
+                                  activeHero.estimatedMinutes,
+                                  locale,
+                                )}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Full-Width Clamped Synopsis (`line-clamp-2`) */}
+                        <p className="text-xs leading-relaxed text-white/85 line-clamp-2">
+                          {activeHero.synopsis}
+                        </p>
+                      </div>
+
+                      {/* Strict 2-Row Mobile Action Grid (Zero 3rd-Row Orphan QR!) */}
+                      <div className="space-y-2 pt-0.5">
+                        <Link
+                          to={`/read/${activeHero.slug}`}
+                          className="flex h-10 w-full items-center justify-center gap-2 rounded-full bg-[var(--koma-accent)] px-4 text-xs font-bold text-white shadow-lg active:scale-[0.99]"
+                        >
+                          <Play className="h-3.5 w-3.5 fill-current shrink-0" />
+                          <span className="truncate">
+                            {t("heroReadFirstChBtn")}
+                          </span>
+                        </Link>
+
+                        <div className="flex items-center gap-2 w-full">
+                          <button
+                            type="button"
+                            onClick={() => handleQuickAddToLibrary(activeHero)}
+                            className={`inline-flex h-10 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-full border px-2.5 text-xs font-semibold backdrop-blur-sm transition-colors cursor-pointer ${
+                              savedSlugs[activeHero.slug]
+                                ? "border-emerald-400/50 bg-emerald-500/20 text-emerald-200"
+                                : "border-white/25 bg-white/10 text-white hover:bg-white/20"
+                            }`}
+                          >
+                            {savedSlugs[activeHero.slug] ? (
+                              <>
+                                <Check className="h-3.5 w-3.5 shrink-0" />
+                                <span className="truncate">
+                                  {t("heroSavedInLibBtn")}
+                                </span>
+                              </>
+                            ) : (
+                              <>
+                                <Bookmark className="h-3.5 w-3.5 shrink-0" />
+                                <span className="truncate">
+                                  {t("heroAddToLibBtn")}
+                                </span>
+                              </>
+                            )}
+                          </button>
+
+                          <Link
+                            to={`/title/${activeHero.slug}`}
+                            className="inline-flex h-10 min-w-0 flex-1 items-center justify-center gap-1 rounded-full border border-white/20 bg-black/35 px-2.5 text-xs font-semibold text-white/90 hover:bg-white hover:text-[#0a0e14] transition-colors"
+                          >
+                            <span className="truncate">
+                              {t("heroDetailsBtn")}
+                            </span>
+                            <ArrowUpRight className="h-3.5 w-3.5 shrink-0" />
+                          </Link>
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setQrTarget({
+                                slug: activeHero.slug,
+                                title: activeHero.title,
+                              })
+                            }
+                            aria-label={t("heroQrTitle")}
+                            title={t("heroQrTitle")}
+                            className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-white/20 bg-white/10 text-white hover:bg-white hover:text-[#0a0e14] transition-colors cursor-pointer"
+                          >
+                            <QrCode className="h-4 w-4" />
+                          </button>
+                        </div>
+                      </div>
+                    </motion.div>
+
+                    {/* ========================================================
+                        DESKTOP HERO SLIDE CONTENT (`>= md` — UNTOUCHED LAYOUT)
+                        ======================================================== */}
+                    <motion.div
+                      key={activeHero.id}
+                      initial={{ opacity: 0, y: 6 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ duration: 0.3 }}
+                      className="hidden md:grid relative z-10 flex-1 gap-6 p-8 md:grid-cols-12 md:items-center"
+                    >
+                      <div className="md:col-span-8 space-y-4">
+                        <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                          <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--koma-accent)] px-3 py-1 font-bold uppercase tracking-wider text-white shadow-sm">
+                            <Sparkles className="h-3 w-3" />
+                            {t("heroSpotlightBadge")}
+                          </span>
+                          <span className="text-xs font-medium text-white/80">
+                            {renderModeLabelLocalized(
+                              activeHero.primaryFormat,
+                              locale,
+                              true,
+                            )}
+                            {activeHero.tags.length > 0
+                              ? ` · ${activeHero.tags
+                                  .slice(0, 2)
+                                  .map((tg) => formatGenreTag(tg, locale))
+                                  .join(" · ")}`
+                              : ""}
+                          </span>
+                          {activeHero.jamBadge && (
+                            <Link
+                              to="/jams"
+                              className="inline-flex items-center gap-1 rounded-full bg-amber-500/95 px-2.5 py-0.5 font-bold text-black hover:bg-amber-400"
+                            >
+                              <Award className="h-3 w-3" />
+                              {formatJamBadge(activeHero.jamBadge, locale)}
+                            </Link>
+                          )}
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <Link
+                            to={`/title/${activeHero.slug}`}
+                            className="block group"
+                          >
+                            <h1 className="font-display text-3xl font-bold leading-[1.03] tracking-tight text-white sm:text-5xl group-hover:text-[var(--koma-accent-soft)] transition-colors">
+                              {activeHero.title}
+                            </h1>
+                          </Link>
+                          {activeHero.subtitle && (
+                            <p className="text-xs sm:text-sm font-medium text-white/80 max-w-xl">
+                              {activeHero.subtitle}
+                            </p>
+                          )}
+                        </div>
+
+                        <p className="max-w-xl text-xs sm:text-sm leading-relaxed text-white/80 line-clamp-3">
+                          {activeHero.synopsis}
+                        </p>
+
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-white/75">
+                          <Link
+                            to={`/profile/${activeHero.authorUsername}`}
+                            className="font-semibold text-white hover:text-[var(--koma-accent-soft)]"
+                          >
+                            {activeHero.authorName}
+                          </Link>
+                          <span className="inline-flex items-center gap-1">
+                            <Heart className="h-3.5 w-3.5 text-rose-400" />
+                            {activeHero.likesCount}
+                          </span>
+                          <span className="inline-flex items-center gap-1">
+                            <Eye className="h-3.5 w-3.5 text-white/65" />
+                            {activeHero.viewsCount}
+                          </span>
+                          <span className="inline-flex items-center gap-1">
+                            <Clock className="h-3.5 w-3.5 text-white/65" />~
+                            {formatReadingDuration(
+                              activeHero.estimatedMinutes,
+                              locale,
+                            )}
+                          </span>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                          <Link to={`/read/${activeHero.slug}`}>
+                            <button
+                              type="button"
+                              className="inline-flex h-11 items-center gap-2 rounded-full bg-[var(--koma-accent)] px-6 text-xs font-bold text-white shadow-lg transition-transform hover:scale-[1.02] hover:brightness-110 cursor-pointer"
+                            >
+                              <Play className="h-3.5 w-3.5 fill-current" />
+                              {t("heroReadFirstChBtn")}
+                            </button>
+                          </Link>
+
+                          <button
+                            type="button"
+                            onClick={() => handleQuickAddToLibrary(activeHero)}
+                            className={`inline-flex h-11 items-center gap-2 rounded-full border px-4 text-xs font-semibold backdrop-blur-sm transition-colors cursor-pointer ${
+                              savedSlugs[activeHero.slug]
+                                ? "border-emerald-400/50 bg-emerald-500/20 text-emerald-200"
+                                : "border-white/25 bg-white/10 text-white hover:bg-white/20"
+                            }`}
+                          >
+                            {savedSlugs[activeHero.slug] ? (
+                              <>
+                                <Check className="h-3.5 w-3.5" />
+                                {t("heroSavedInLibBtn")}
+                              </>
+                            ) : (
+                              <>
+                                <Bookmark className="h-3.5 w-3.5" />
+                                {t("heroAddToLibBtn")}
+                              </>
+                            )}
+                          </button>
+
+                          <Link to={`/title/${activeHero.slug}`}>
+                            <button
+                              type="button"
+                              className="inline-flex h-11 items-center gap-1.5 rounded-full border border-white/20 bg-black/30 px-4 text-xs font-semibold text-white/90 hover:bg-white hover:text-[#0a0e14] transition-colors cursor-pointer"
+                            >
+                              {t("heroDetailsBtn")}
+                              <ArrowUpRight className="h-3.5 w-3.5" />
+                            </button>
+                          </Link>
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setQrTarget({
+                                slug: activeHero.slug,
+                                title: activeHero.title,
+                              })
+                            }
+                            title={t("heroQrTitle")}
+                            className="inline-flex h-11 w-11 items-center justify-center rounded-full border border-white/20 bg-white/10 text-white hover:bg-white hover:text-[#0a0e14] transition-colors cursor-pointer"
+                          >
+                            <QrCode className="h-4 w-4" />
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="hidden md:flex md:col-span-4 justify-end">
+                        <Link
+                          to={`/title/${activeHero.slug}`}
+                          className="group relative block w-44 lg:w-52 aspect-[3/4] overflow-hidden rounded-xl border border-white/30 bg-[#121c2b] shadow-[0_24px_60px_rgba(0,0,0,0.7)] transition-transform duration-300 hover:-translate-y-1"
+                        >
+                          <CoverThumbnail
+                            url={activeHero.coverUrl}
+                            thumbhash={activeHero.coverThumbhash}
+                            alt={activeHero.title}
+                            className={`h-full w-full transition-transform duration-500 group-hover:scale-105 ${
+                              activeHero.ageRating === "18+" &&
+                              !showAdultThumbnails
+                                ? "blur-xl scale-110 opacity-55"
+                                : ""
+                            }`}
+                          />
+                        </Link>
+                      </div>
+                    </motion.div>
+
+                    {/* ========================================================
+                        SLIDE SWITCHER (`01..04`):
+                        - Mobile (`< md`): Thin 4-segment progress pills + 1-line scroll tabs
+                        - Desktop (`>= md`): 4-column editorial strip
+                        ======================================================== */}
+                    {heroSlides.length > 1 && (
+                      <>
+                        {/* Mobile Compact Single-Line Switcher (`< md`) */}
+                        <div className="relative z-10 border-t border-white/10 bg-black/45 px-4 py-2 space-y-1.5 md:hidden">
+                          <div className="grid grid-cols-4 gap-1.5">
+                            {heroSlides.map((slide, sIdx) => {
+                              const isActive = sIdx === heroIdx;
+                              return (
+                                <button
+                                  key={`seg-${slide.id}`}
+                                  type="button"
+                                  aria-label={`0${sIdx + 1} ${slide.title}`}
+                                  onClick={() => setHeroIdx(sIdx)}
+                                  className="py-1 -my-1 cursor-pointer"
+                                >
+                                  <span
+                                    className={`block h-1 w-full rounded-full transition-colors ${
+                                      isActive
+                                        ? "bg-[var(--koma-accent)]"
+                                        : "bg-white/20"
+                                    }`}
+                                  />
+                                </button>
+                              );
+                            })}
+                          </div>
+
+                          <div className="koma-no-scrollbar flex items-center gap-2 overflow-x-auto whitespace-nowrap text-[11px]">
+                            {heroSlides.map((slide, sIdx) => {
+                              const isActive = sIdx === heroIdx;
+                              return (
+                                <button
+                                  key={`tab-${slide.id}`}
+                                  type="button"
+                                  onClick={() => setHeroIdx(sIdx)}
+                                  className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 transition-colors cursor-pointer ${
+                                    isActive
+                                      ? "bg-white/15 text-white font-semibold"
+                                      : "text-white/50 hover:text-white/80"
+                                  }`}
+                                >
+                                  <span
+                                    className={`font-mono-tech font-bold ${
+                                      isActive
+                                        ? "text-[var(--koma-accent-soft)]"
+                                        : "text-white/40"
+                                    }`}
+                                  >
+                                    0{sIdx + 1}
+                                  </span>
+                                  <span className="max-w-[135px] truncate">
+                                    {slide.title}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        {/* Desktop 4-Column Switcher (`>= md`) */}
+                        <div className="hidden md:grid relative z-10 grid-cols-4 gap-2.5 border-t border-white/10 bg-black/35 px-8 py-3.5">
+                          {heroSlides.map((slide, sIdx) => {
+                            const isActive = sIdx === heroIdx;
+                            return (
+                              <button
+                                key={slide.id}
+                                type="button"
+                                onClick={() => setHeroIdx(sIdx)}
+                                className="group text-left space-y-1.5 cursor-pointer"
+                              >
+                                <div className="h-0.5 w-full overflow-hidden rounded-full bg-white/20">
+                                  <div
+                                    className={`h-full transition-all duration-300 ${
+                                      isActive
+                                        ? "w-full bg-[var(--koma-accent)]"
+                                        : "w-0 group-hover:w-1/2 bg-white/60"
+                                    }`}
+                                  />
+                                </div>
+                                <div className="flex items-center gap-1.5 text-[11px]">
+                                  <span
+                                    className={`font-mono-tech font-bold ${
+                                      isActive
+                                        ? "text-[var(--koma-accent-soft)]"
+                                        : "text-white/45"
+                                    }`}
+                                  >
+                                    0{sIdx + 1}
+                                  </span>
+                                  <span
+                                    className={`truncate font-medium transition-colors ${
+                                      isActive
+                                        ? "text-white"
+                                        : "text-white/55 group-hover:text-white/85"
+                                    }`}
+                                  >
+                                    {slide.title}
+                                  </span>
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* RIGHT 4 COLS: RANDOM PICKER + CONTINUE / START READING */}
+              <div className="lg:col-span-4 flex flex-col gap-4">
+                {/* Top Card: Random Title Discovery */}
+                <div
+                  className="relative overflow-hidden rounded-2xl border border-[var(--koma-border-strong)] bg-[var(--koma-surface)] p-5 shadow-sm"
+                  style={{
+                    backgroundImage:
+                      "radial-gradient(rgba(140, 160, 150, 0.14) 1px, transparent 1px)",
+                    backgroundSize: "14px 14px",
+                  }}
+                >
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="space-y-2.5 min-w-0">
+                      <div className="text-[10px] font-bold uppercase tracking-[0.16em] text-[var(--koma-accent)]">
+                        {t("randomEyebrow")}
+                      </div>
+                      <h2 className="font-display text-2xl font-bold leading-tight">
+                        {t("randomHeading")}
+                      </h2>
+                      <button
+                        type="button"
+                        onClick={handleRandomPick}
+                        className="inline-flex h-9 items-center gap-2 rounded-full bg-[var(--koma-accent)] px-4 text-xs font-bold text-white shadow-sm transition-transform hover:scale-[1.02] hover:brightness-110 cursor-pointer"
+                      >
+                        <span>{t("randomBtn")}</span>
+                        <Dices className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+
+                    <div className="shrink-0">
+                      <FannedCoversCluster
+                        covers={randomFannedCovers}
+                        size="sm"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Bottom Card: Continue Reading OR Starter Picks */}
+                <div className="flex flex-1 flex-col justify-between rounded-2xl border border-[var(--koma-border)] bg-[var(--koma-surface)] p-5 shadow-sm">
+                  <div className="space-y-3">
+                    <div>
+                      <h2 className="font-bold text-sm">
+                        {recentBookmarks.length > 0
+                          ? t("continueReading")
+                          : t("startReadingHeading")}
+                      </h2>
+                      <p className="mt-0.5 text-[11px] leading-snug text-[var(--koma-text-muted)]">
+                        {recentBookmarks.length > 0
+                          ? t("continueReadingHint")
+                          : t("startReadingHint")}
+                      </p>
+                    </div>
+
+                    <div className="space-y-2">
+                      {recentBookmarks.length > 0
+                        ? recentBookmarks.slice(0, 3).map((b) => (
+                            <Link
+                              key={b.slug}
+                              to={`/read/${b.slug}/${b.chapterSlug}`}
+                              className="group flex items-center gap-3 rounded-xl border border-transparent bg-[var(--koma-bg)]/70 p-2 transition-colors hover:border-[var(--koma-border-strong)]"
+                            >
+                              <CoverThumbnail
+                                url={b.coverUrl}
+                                thumbhash={b.coverThumbhash}
+                                alt={b.title}
+                                className="h-12 w-9 shrink-0 rounded-md"
+                              />
+                              <div className="min-w-0 flex-1">
+                                <div className="truncate text-xs font-bold group-hover:text-[var(--koma-accent)]">
+                                  {b.title}
+                                </div>
+                                <div className="truncate text-[11px] text-[var(--koma-text-muted)]">
+                                  {t("stoppedAt")}: {b.nodeTitle}
+                                </div>
+                              </div>
+                              <Play className="mr-1 h-3.5 w-3.5 shrink-0 text-[var(--koma-accent)]" />
+                            </Link>
+                          ))
+                        : starterPicks.map((p) => (
+                            <Link
+                              key={p.id}
+                              to={`/title/${p.slug}`}
+                              className="group flex items-center gap-3 rounded-xl border border-transparent bg-[var(--koma-bg)]/70 p-2 transition-colors hover:border-[var(--koma-border-strong)]"
+                            >
+                              <CoverThumbnail
+                                url={p.coverUrl}
+                                thumbhash={p.coverThumbhash}
+                                alt={p.title}
+                                className="h-12 w-9 shrink-0 rounded-md"
+                              />
+                              <div className="min-w-0 flex-1">
+                                <div className="truncate text-xs font-bold group-hover:text-[var(--koma-accent)]">
+                                  {p.title}
+                                </div>
+                                <div className="truncate text-[11px] text-[var(--koma-text-muted)]">
+                                  {renderModeLabelLocalized(
+                                    p.primaryFormat,
+                                    locale,
+                                    false,
+                                  )}
+                                  {p.tags.length > 0
+                                    ? ` · ${p.tags
+                                        .slice(0, 2)
+                                        .map((tg) => formatGenreTag(tg, locale))
+                                        .join(" · ")}`
+                                    : ""}
+                                </div>
+                              </div>
+                            </Link>
+                          ))}
+                    </div>
+                  </div>
+
+                  <Link
+                    to="/catalog"
+                    className="mt-4 inline-flex h-10 w-full items-center justify-center gap-2 rounded-full bg-[var(--koma-ink-plate)] px-4 text-xs font-bold text-[var(--koma-ink-plate-fg)] transition-opacity hover:opacity-90"
+                  >
+                    <span>{t("openCatalogBtn")}</span>
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </Link>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          {/* 2. TRENDING RANKED ROW (`В тренде 1–5`) */}
+          {trendingProjects.length > 0 && (
+            <section className="mx-auto max-w-[1400px] px-4 pt-10 sm:px-8">
+              <div className="mb-4 flex items-end justify-between gap-3">
+                <div>
+                  <div className="text-[10px] font-bold uppercase tracking-[0.18em] text-[var(--koma-accent)]">
+                    {t("trendingEyebrow")}
+                  </div>
+                  <h2 className="font-display text-3xl font-bold">
+                    {t("trendingHeading")}
+                  </h2>
+                </div>
+                <Link
+                  to="/catalog?sort=popular"
+                  className="inline-flex items-center gap-1 border-b border-[var(--koma-accent)]/50 pb-0.5 text-xs font-semibold text-[var(--koma-text)] hover:text-[var(--koma-accent)]"
+                >
+                  <span>{t("allCatalogLink")}</span>
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </Link>
+              </div>
+
+              <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
+                {trendingProjects.map((proj, idx) => (
+                  <article key={proj.id} className="group flex flex-col">
+                    <CatalogCoverCardMedia
+                      project={proj}
+                      weeklyLabel={t("weeklyChoice")}
+                      readLabel={t("heroReadBtn")}
+                      showAdultThumbnails={showAdultThumbnails}
+                      locale={locale}
+                      rankNumber={idx + 1}
+                    />
+                    <div className="mt-2.5 space-y-0.5">
+                      <Link to={`/title/${proj.slug}`} className="block">
+                        <h3 className="font-bold text-sm leading-snug group-hover:text-[var(--koma-accent)] transition-colors line-clamp-1">
+                          {proj.title}
+                        </h3>
+                      </Link>
+                      <div className="truncate text-[11px] text-[var(--koma-text-muted)]">
+                        {renderModeLabelLocalized(
+                          proj.primaryFormat,
+                          locale,
+                          false,
+                        )}
+                        {proj.tags.length > 0
+                          ? ` · ${proj.tags
+                              .slice(0, 2)
+                              .map((tg) => formatGenreTag(tg, locale))
+                              .join(" · ")}`
+                          : ""}
+                      </div>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {/* 3. FRESH CHAPTER RELEASES (`Свежие главы`) */}
+          {recentChapters.length > 0 && (
+            <section className="mx-auto max-w-[1400px] px-4 pt-11 sm:px-8">
+              <div className="mb-4 flex items-end justify-between gap-3">
+                <div>
+                  <div className="text-[10px] font-bold uppercase tracking-[0.18em] text-[var(--koma-accent)]">
+                    {t("freshEyebrow")}
+                  </div>
+                  <h2 className="font-display text-3xl font-bold">
+                    {t("freshHeading")}
+                  </h2>
+                </div>
+                <Link
+                  to="/catalog?sort=newest"
+                  className="inline-flex items-center gap-1 border-b border-[var(--koma-accent)]/50 pb-0.5 text-xs font-semibold text-[var(--koma-text)] hover:text-[var(--koma-accent)]"
+                >
+                  <span>{t("allUpdatesLink")}</span>
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </Link>
+              </div>
+
+              <div className="grid grid-cols-1 gap-x-6 gap-y-2 md:grid-cols-2 lg:grid-cols-3">
+                {recentChapters.slice(0, 6).map((ch) => {
+                  const blurCover =
+                    ch.ageRating === "18+" && !showAdultThumbnails;
+                  return (
+                    <button
+                      key={`${ch.projectSlug}-${ch.chapterSlug}`}
+                      type="button"
+                      onClick={() => handleRecentChapterClick(ch)}
+                      className="group flex w-full items-center gap-3.5 border-b border-[var(--koma-border)] py-3 text-left transition-colors hover:border-[var(--koma-accent)]/60 cursor-pointer"
+                    >
+                      <div className="relative h-16 w-12 shrink-0 overflow-hidden rounded-lg border border-[var(--koma-border)] bg-[var(--koma-surface)]">
+                        <CoverThumbnail
+                          url={ch.coverUrl}
+                          thumbhash={ch.coverThumbhash}
+                          alt={ch.projectTitle}
+                          className={`h-full w-full transition-transform duration-300 group-hover:scale-105 ${
+                            blurCover ? "blur-md scale-110 opacity-55" : ""
+                          }`}
+                        />
+                        {ch.ageRating === "18+" && (
+                          <span className="absolute right-0.5 top-0.5 rounded bg-rose-600 px-1 text-[8px] font-bold text-white">
+                            18+
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="truncate text-xs sm:text-sm font-bold text-[var(--koma-text)] group-hover:text-[var(--koma-accent)]">
+                          {ch.projectTitle}
+                        </div>
+                        <div className="truncate text-xs font-medium text-[var(--koma-text-muted)]">
+                          {ch.chapterTitle}
+                        </div>
+                        <div className="truncate text-[10px] text-[var(--koma-text-muted)]/80">
+                          {renderModeLabelLocalized(
+                            ch.primaryFormat,
+                            locale,
+                            false,
+                          )}
+                          {ch.tags.length > 0
+                            ? ` · ${ch.tags
+                                .slice(0, 2)
+                                .map((tg) => formatGenreTag(tg, locale))
+                                .join(" · ")}`
+                            : ""}
+                        </div>
+                      </div>
+
+                      <span className="shrink-0 rounded-full border border-[var(--koma-border)] bg-[var(--koma-surface)] px-2.5 py-1 text-[10px] font-semibold text-[var(--koma-text-muted)]">
+                        {formatRelativeShort(ch.updatedAt, locale)}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+
+          {/* 4. INTERIOR ARTIST FRAMES STRIP (`Кадры из глав`) */}
+          {teaserFrames.length > 0 && (
+            <section className="mx-auto max-w-[1400px] px-4 pt-11 sm:px-8">
+              <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+                <div>
+                  <div className="text-[10px] font-bold uppercase tracking-[0.18em] text-[var(--koma-accent)]">
+                    {t("framesEyebrowShort")}
+                  </div>
+                  <h2 className="font-display text-3xl font-bold">
+                    {t("homeFramesTitle")}
+                  </h2>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <div className="hidden sm:flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => scrollCarousel(-1)}
+                      aria-label={locale === "en" ? "Scroll left" : "Листать влево"}
+                      className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--koma-border)] bg-[var(--koma-surface)] hover:border-[var(--koma-accent)] cursor-pointer"
+                    >
+                      <ChevronLeft className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => scrollCarousel(1)}
+                      aria-label={locale === "en" ? "Scroll right" : "Листать вправо"}
+                      className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--koma-border)] bg-[var(--koma-surface)] hover:border-[var(--koma-accent)] cursor-pointer"
+                    >
+                      <ChevronRight className="h-4 w-4" />
+                    </button>
+                  </div>
+
+                  <Link to="/feed">
+                    <Button size="sm" variant="secondary">
+                      <span>{t("homeOpenFeed")}</span>
+                    </Button>
+                  </Link>
+                </div>
+              </div>
+
+              <div
+                ref={carouselRef}
+                className="koma-no-scrollbar flex items-stretch gap-3.5 overflow-x-auto snap-x snap-mandatory pb-1"
+              >
+                {teaserFrames.map((frame) => {
+                  const lockedMature =
+                    frame.ageRating === "18+" && !showAdultThumbnails;
+
+                  return (
+                    <article
+                      key={frame.id}
+                      onClick={() => handleTeaserClick(frame)}
+                      className="group flex w-[220px] sm:w-[248px] shrink-0 snap-start flex-col overflow-hidden rounded-xl border border-[var(--koma-border)] bg-[var(--koma-surface)] shadow-md transition-all hover:-translate-y-0.5 hover:border-[var(--koma-accent)] cursor-pointer"
+                    >
+                      <div className="relative aspect-[4/4] w-full overflow-hidden bg-[#0b111b]">
+                        <CoverThumbnail
+                          url={frame.imageUrl}
+                          thumbhash={frame.thumbhash}
+                          alt={frame.projectTitle}
+                          className={`h-full w-full transition-transform duration-500 group-hover:scale-105 ${
+                            lockedMature ? "blur-xl scale-110 opacity-50" : ""
+                          }`}
+                        />
+
+                        {lockedMature && (
+                          <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-1 bg-black/45 p-3 text-center text-white">
+                            <span className="rounded-md bg-rose-600 px-2 py-0.5 text-xs font-bold">
+                              18+
+                            </span>
+                            <span className="text-[10px] font-medium text-white/90">
+                              {locale === "en"
+                                ? "Mature content"
+                                : "Контент для взрослых"}
+                            </span>
+                          </div>
+                        )}
+
+                        <div className="absolute inset-x-0 top-0 flex items-center justify-between p-2.5 text-[10px] text-white">
+                          <span className="rounded-md bg-black/80 px-2 py-0.5 font-semibold backdrop-blur-xs">
+                            {renderModeLabelLocalized(
+                              frame.primaryFormat,
+                              locale,
+                              false,
+                            )}
+                          </span>
+                          {!lockedMature && frame.ageRating === "18+" && (
+                            <span className="rounded-md bg-rose-600 px-1.5 py-0.5 font-bold">
+                              18+
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex flex-1 flex-col justify-between gap-2 border-t border-[var(--koma-border)] bg-[var(--koma-surface)] p-3">
+                        <div className="space-y-1">
+                          <div className="truncate font-display text-lg font-bold leading-tight text-[var(--koma-text)] group-hover:text-[var(--koma-accent)]">
+                            {frame.projectTitle}
+                          </div>
+                          {!lockedMature && frame.hookText && (
+                            <p className="line-clamp-2 text-[11px] leading-snug text-[var(--koma-text-muted)]">
+                              «{frame.hookText}»
+                            </p>
+                          )}
+                        </div>
+                        <div className="flex items-center justify-between pt-1 text-[10px] text-[var(--koma-text-muted)]">
+                          <span className="truncate">{frame.authorName}</span>
+                          <span className="inline-flex shrink-0 items-center gap-1 font-semibold text-[var(--koma-accent)]">
+                            <Play className="h-2.5 w-2.5 fill-current" />
+                            {locale === "en" ? "Ch. 1" : "1 глава"}
+                          </span>
+                        </div>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+
+          {/* 5. COMMUNITY READER SHOWCASES (`Витрины и полки читателей`) */}
+          {communityShelves.length > 0 && (
+            <section className="mx-auto max-w-[1400px] px-4 pt-11 sm:px-8">
+              <div className="mb-4 flex items-end justify-between gap-3">
+                <div>
+                  <div className="text-[10px] font-bold uppercase tracking-[0.18em] text-[var(--koma-accent)]">
+                    {t("shelvesEyebrow")}
+                  </div>
+                  <h2 className="font-display text-3xl font-bold">
+                    {t("shelvesHeading")}
+                  </h2>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                {communityShelves.slice(0, 4).map((shelf) => (
+                  <Link
+                    key={shelf.username}
+                    to={`/profile/${shelf.username}`}
+                    className="group flex flex-col justify-between overflow-hidden rounded-2xl border border-[var(--koma-border)] bg-[var(--koma-surface)] p-4 transition-all hover:-translate-y-0.5 hover:border-[var(--koma-accent)] shadow-sm"
+                  >
+                    <div className="relative mb-3.5 flex h-34 items-center justify-center overflow-hidden rounded-xl border border-[var(--koma-border)] bg-gradient-to-br from-[#1d2724] via-[#151b1f] to-[#231e24]">
+                      <FannedCoversCluster
+                        covers={shelf.covers.map((coverUrl, cIdx) => ({
+                          url: coverUrl,
+                          title:
+                            shelf.sampleTitles[cIdx] ?? shelf.displayName,
+                        }))}
+                      />
+                      <span className="absolute right-2.5 top-2.5 rounded-full bg-black/70 px-2 py-0.5 text-[10px] font-bold text-white backdrop-blur-xs">
+                        ★ {shelf.titlesCount}
+                      </span>
+                    </div>
+
+                    <div className="space-y-2">
+                      {shelf.topNote ? (
+                        <p className="line-clamp-2 text-xs italic leading-snug text-[var(--koma-text)]">
+                          «{shelf.topNote}»
+                        </p>
+                      ) : shelf.sampleTitles.length > 0 ? (
+                        <p className="line-clamp-2 text-xs leading-snug text-[var(--koma-text-muted)]">
+                          {shelf.sampleTitles.slice(0, 2).join(" · ")}
+                        </p>
+                      ) : null}
+
+                      <div className="flex items-center justify-between gap-2 pt-1 border-t border-[var(--koma-border)]/60">
+                        <div className="flex items-center gap-2 min-w-0">
+                          {shelf.avatarUrl ? (
+                            <img
+                              src={shelf.avatarUrl}
+                              alt={shelf.displayName}
+                              className="h-6 w-6 shrink-0 rounded-full object-cover"
+                            />
+                          ) : (
+                            <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--koma-accent)]/20 text-[10px] font-bold text-[var(--koma-accent)]">
+                              {shelf.displayName.slice(0, 1)}
+                            </div>
+                          )}
+                          <div className="min-w-0">
+                            <div className="truncate text-xs font-bold group-hover:text-[var(--koma-accent)]">
+                              {shelf.displayName}
+                            </div>
+                            <div className="truncate text-[10px] text-[var(--koma-text-muted)]">
+                              @{shelf.username} ·{" "}
+                              {formatReaderRank(shelf.rankTitle, locale)}
+                            </div>
+                          </div>
+                        </div>
+                        <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-[var(--koma-text-muted)] group-hover:text-[var(--koma-accent)]" />
+                      </div>
+                    </div>
+                  </Link>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {/* 6. CURATED MOOD & GENRE COLLECTIONS (`Коллекции`) */}
+          <section className="mx-auto max-w-[1400px] px-4 pt-11 pb-12 sm:px-8">
+            <div className="mb-4 flex items-end justify-between gap-3">
+              <div>
+                <div className="text-[10px] font-bold uppercase tracking-[0.18em] text-[var(--koma-accent)]">
+                  {t("collectionsEyebrow")}
+                </div>
+                <h2 className="font-display text-3xl font-bold">
+                  {t("collectionsHeading")}
+                </h2>
+              </div>
+              <Link
+                to="/catalog"
+                className="inline-flex items-center gap-1 border-b border-[var(--koma-accent)]/50 pb-0.5 text-xs font-semibold text-[var(--koma-text)] hover:text-[var(--koma-accent)]"
+              >
+                <span>{t("goToCatalogLink")}</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              {editorialCollections.map((col) => (
+                <Link
+                  key={col.id}
+                  to={col.to}
+                  className={`group relative flex h-44 flex-col justify-between overflow-hidden rounded-2xl border p-4 shadow-sm transition-transform duration-200 hover:-translate-y-0.5 hover:shadow-lg ${col.bg}`}
+                >
+                  <div className="flex justify-end">
+                    <div className="transition-transform duration-300 group-hover:scale-105">
+                      <FannedCoversCluster covers={col.covers} size="sm" />
+                    </div>
+                  </div>
+
+                  <div className="relative z-10 pr-2">
+                    <h3 className="font-display text-xl font-bold leading-tight">
+                      {col.title}
+                    </h3>
+                    <p className={`mt-0.5 text-[11px] line-clamp-1 ${col.accentText}`}>
+                      {col.subtitle}
+                    </p>
+                  </div>
+                </Link>
+              ))}
+            </div>
+          </section>
+        </>
+      )}
+
+      {/* ======================================================================
+          DEDICATED CATALOG PAGE (`/catalog`) — CLEAN SEARCH, FILTERS & GRID/LIST
+          ====================================================================== */}
+      {catalogOnly && (
+        <section className="mx-auto max-w-[1400px] px-4 pt-6 pb-12 sm:px-8 sm:pt-8">
+          {/* Header Row */}
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+            <div>
+              <h1 className="font-display text-3xl font-bold sm:text-4xl">
+                {locale === "en" ? "Catalog of Works" : "Каталог произведений"}
+              </h1>
+              <p className="mt-1 text-xs sm:text-sm text-[var(--koma-text-muted)]">
+                {locale === "en"
+                  ? "Original indie manga, webtoons, and interactive visual novels · Hover or tap covers to preview frames"
+                  : "Авторская манга, вебтуны и интерактивные новеллы независимых создателей · Наведите на обложку для предпросмотра кадров"}
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <Link
+                to="/collabs"
+                className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[var(--koma-border-strong)] bg-[var(--koma-surface)] px-3.5 text-xs font-semibold text-[var(--koma-text)] hover:border-[var(--koma-accent)]"
+              >
+                <Users className="h-3.5 w-3.5 text-[var(--koma-accent)]" />
+                <span>
+                  {locale === "en" ? "Teams & Collabs" : "Команды и коллабы"}
+                </span>
+              </Link>
+              <Link
+                to="/jams"
+                className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[var(--koma-border-strong)] bg-[var(--koma-surface)] px-3.5 text-xs font-semibold text-[var(--koma-text)] hover:border-[var(--koma-accent)]"
+              >
+                <Award className="h-3.5 w-3.5 text-amber-400" />
+                <span>{locale === "en" ? "Comic Jams" : "Комикс-джемы"}</span>
+              </Link>
+            </div>
+          </div>
+
+          {/* Search + Find + Filters + View Mode Row */}
+          <form
+            onSubmit={applyCatalogSearch}
+            className="mt-5 flex flex-wrap items-center gap-2.5"
+          >
+            <div className="relative min-w-[220px] flex-1">
+              <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--koma-text-muted)]" />
+              <input
+                type="search"
+                value={searchDraft}
+                onChange={(e) => {
+                  setSearchDraft(e.target.value);
+                  setQuery(e.target.value);
+                }}
+                placeholder={t("searchPlaceholder")}
+                className="h-11 w-full rounded-full border border-[var(--koma-border-strong)] bg-[var(--koma-surface)] pl-10 pr-9 text-xs sm:text-sm focus:outline-none focus:border-[var(--koma-accent)]"
+              />
+              {searchDraft && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchDraft("");
+                    setQuery("");
+                    const nextParams = new URLSearchParams(searchParams);
+                    nextParams.delete("q");
+                    setSearchParams(nextParams, { replace: true });
+                  }}
+                  aria-label={locale === "en" ? "Clear search" : "Очистить поиск"}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--koma-text-muted)] hover:text-[var(--koma-text)] cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              )}
+            </div>
+
+            <button
+              type="submit"
+              className="inline-flex h-11 shrink-0 items-center justify-center rounded-full bg-[var(--koma-accent)] px-6 text-xs font-bold text-white shadow-sm hover:brightness-110 cursor-pointer"
+            >
+              {locale === "en" ? "Search" : "Найти"}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setFiltersOpen((v) => !v)}
+              className={`inline-flex h-11 shrink-0 items-center gap-2 rounded-full border px-4 text-xs font-semibold transition-colors cursor-pointer ${
+                filtersOpen || activeFilterCount > 0
+                  ? "border-[var(--koma-accent)] bg-[var(--koma-accent)]/15 text-[var(--koma-text)]"
+                  : "border-[var(--koma-border-strong)] bg-[var(--koma-surface)] text-[var(--koma-text)] hover:border-[var(--koma-accent)]"
+              }`}
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              <span>{t("filterFiltersBtn")}</span>
+              {activeFilterCount > 0 && (
+                <span className="rounded-full bg-[var(--koma-accent)] px-1.5 py-0.2 text-[10px] font-bold text-white">
+                  {activeFilterCount}
+                </span>
+              )}
+            </button>
+
+            <div
+              className="inline-flex h-11 shrink-0 items-center rounded-full border border-[var(--koma-border)] bg-[var(--koma-surface)] p-1"
+              role="group"
+              aria-label={locale === "en" ? "Catalog view" : "Вид каталога"}
+            >
+              <button
+                type="button"
+                onClick={() => handleChangeViewMode("grid")}
+                title={t("viewGrid")}
+                className={`inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-xs font-semibold transition-colors cursor-pointer ${
+                  viewMode === "grid"
+                    ? "bg-[var(--koma-ink-plate)] text-[var(--koma-ink-plate-fg)]"
+                    : "text-[var(--koma-text-muted)] hover:text-[var(--koma-text)]"
+                }`}
+              >
+                <LayoutGrid className="h-3.5 w-3.5" />
+                <span className="hidden md:inline">{t("viewGrid")}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleChangeViewMode("list")}
+                title={t("viewList")}
+                className={`inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-xs font-semibold transition-colors cursor-pointer ${
+                  viewMode === "list"
+                    ? "bg-[var(--koma-ink-plate)] text-[var(--koma-ink-plate-fg)]"
+                    : "text-[var(--koma-text-muted)] hover:text-[var(--koma-text)]"
+                }`}
+              >
+                <LayoutList className="h-3.5 w-3.5" />
+                <span className="hidden md:inline">{t("viewList")}</span>
+              </button>
+            </div>
+          </form>
+
+          {/* Format & Sort Strip */}
+          <div className="mt-4 flex flex-col gap-3 rounded-2xl border border-[var(--koma-border)] bg-[var(--koma-surface)] p-3 lg:flex-row lg:items-center lg:justify-between">
+            <div className="flex items-center gap-1 overflow-x-auto pb-0.5 lg:pb-0">
+              {(
+                [
+                  ["all", t("filterAll")],
+                  ["mangaPagedRtl", t("filterManga")],
+                  ["comicPagedLtr", t("filterComic")],
+                  ["manhwaScroll", t("filterManhwa")],
+                  ["visualNovel", t("filterNovel")],
+                  ["hybridComic", t("filterHybrid")],
+                ] as [FormatFilter, string][]
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => handleSelectFormat(id)}
+                  className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                    format === id
+                      ? "bg-[var(--koma-ink-plate)] text-[var(--koma-ink-plate-fg)] shadow-sm"
+                      : "text-[var(--koma-text-muted)] hover:bg-[var(--koma-bg)] hover:text-[var(--koma-text)]"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex items-center gap-1 overflow-x-auto">
+              {(
+                [
+                  ["featured", t("filterSortFeatured")],
+                  ["popular", t("filterSortPopular")],
+                  ["newest", t("filterSortNewest")],
+                  ["duration", locale === "en" ? "Short" : "Короткие"],
+                ] as const
+              ).map(([sortKey, sortLabel]) => (
+                <button
+                  key={sortKey}
+                  type="button"
+                  onClick={() => setSort(sortKey)}
+                  className={`shrink-0 rounded-full px-3 py-1 text-xs font-medium transition-colors cursor-pointer ${
+                    sort === sortKey
+                      ? "bg-[var(--koma-accent)]/15 text-[var(--koma-accent)] font-semibold border border-[var(--koma-accent)]/40"
+                      : "text-[var(--koma-text-muted)] hover:text-[var(--koma-text)]"
+                  }`}
+                >
+                  {sortLabel}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Expandable Advanced Filter Panel */}
+          {filtersOpen && (
+            <div className="mt-3 rounded-2xl border border-[var(--koma-border-strong)] bg-[var(--koma-surface)] p-4 sm:p-5 space-y-4 text-xs shadow-lg">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                <div>
+                  <label className="block font-semibold mb-1.5 text-[var(--koma-text-muted)]">
+                    {locale === "en" ? "Release Status" : "Статус выпуска"}
+                  </label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(
+                      [
+                        ["all", locale === "en" ? "All" : "Все"],
+                        ["ongoing", locale === "en" ? "Ongoing" : "Выходит"],
+                        [
+                          "completed",
+                          locale === "en" ? "Completed" : "Завершён",
+                        ],
+                        ["oneshot", locale === "en" ? "Oneshot" : "Ваншот"],
+                      ] as const
+                    ).map(([val, lbl]) => (
+                      <button
+                        key={val}
+                        type="button"
+                        onClick={() => setStatus(val)}
+                        className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium cursor-pointer ${
+                          status === val
+                            ? "border-[var(--koma-accent)] bg-[var(--koma-accent)] text-white"
+                            : "border-[var(--koma-border)] bg-[var(--koma-bg)] text-[var(--koma-text-muted)] hover:text-[var(--koma-text)]"
+                        }`}
+                      >
+                        {lbl}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block font-semibold mb-1.5 text-[var(--koma-text-muted)]">
+                    {locale === "en"
+                      ? "Reading Duration"
+                      : "Длительность чтения"}
+                  </label>
+                  <select
+                    value={duration}
+                    onChange={(e) => setDuration(e.target.value)}
+                    className="h-9 w-full rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)] px-3 text-xs"
+                  >
+                    <option value="all">{t("filterDurationAll")}</option>
+                    <option value="short">{t("filterDurationShort")}</option>
+                    <option value="medium">{t("filterDurationMedium")}</option>
+                    <option value="long">{t("filterDurationLong")}</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block font-semibold mb-1.5 text-[var(--koma-text-muted)]">
+                    {locale === "en" ? "Age Rating" : "Возрастной рейтинг"}
+                  </label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(
+                      [
+                        ["all", locale === "en" ? "Any" : "Любой"],
+                        ["safe", locale === "en" ? "Hide 18+" : "Без 18+"],
+                        ["adult", locale === "en" ? "18+ Only" : "Только 18+"],
+                      ] as [AgeFilterMode, string][]
+                    ).map(([val, lbl]) => (
+                      <button
+                        key={val}
+                        type="button"
+                        onClick={() => setAgeMode(val)}
+                        className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium cursor-pointer ${
+                          ageMode === val
+                            ? val === "adult"
+                              ? "border-rose-500 bg-rose-600 text-white"
+                              : "border-[var(--koma-accent)] bg-[var(--koma-accent)] text-white"
+                            : "border-[var(--koma-border)] bg-[var(--koma-bg)] text-[var(--koma-text-muted)] hover:text-[var(--koma-text)]"
+                        }`}
+                      >
+                        {lbl}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-2.5 border-t border-[var(--koma-border)] pt-4">
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                  <span className="text-[11px] text-[var(--koma-text-muted)]">
+                    {t("tagsIncludeHint")}
+                  </span>
+                  <input
+                    type="search"
+                    value={tagSearch}
+                    onChange={(e) => setTagSearch(e.target.value)}
+                    placeholder={
+                      locale === "en"
+                        ? "Filter genre tags..."
+                        : "Фильтр по списку жанров..."
+                    }
+                    className="h-8 w-full sm:w-56 rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)] px-2.5 text-xs focus:outline-none focus:border-[var(--koma-accent)]"
+                  />
+                </div>
+
+                <div className="flex flex-wrap gap-1.5">
+                  {availableTags.map((tag) => {
+                    const st = tagStates[tag];
+                    const label = formatGenreTag(tag, locale);
+                    return (
+                      <button
+                        key={tag}
+                        type="button"
+                        onClick={() => cycleTag(tag)}
+                        className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
+                          st === "include"
+                            ? "border-emerald-500/60 bg-emerald-500/20 text-emerald-300"
+                            : st === "exclude"
+                              ? "border-rose-500/60 bg-rose-500/20 text-rose-300 line-through"
+                              : "border-[var(--koma-border)] bg-[var(--koma-bg)] text-[var(--koma-text-muted)] hover:text-[var(--koma-text)]"
+                        }`}
+                      >
+                        {st === "include"
+                          ? `+ ${label}`
+                          : st === "exclude"
+                            ? `− ${label}`
+                            : label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Count + Active Filter Chips */}
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="text-[var(--koma-text-muted)]">
+              {locale === "en" ? "Found: " : "Найдено: "}
+              <strong className="text-[var(--koma-text)]">
+                {visibleProjects.length}
+              </strong>{" "}
+              {locale === "en" ? "titles" : "тайтлов"}
+            </span>
+
+            {hasAnyActiveFilter && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {format !== "all" && (
+                  <button
+                    type="button"
+                    onClick={() => handleSelectFormat("all")}
+                    className="inline-flex items-center gap-1 rounded-full border border-[var(--koma-border-strong)] bg-[var(--koma-surface)] px-2.5 py-0.5 text-[11px] font-medium hover:border-[var(--koma-accent)] cursor-pointer"
+                  >
+                    {renderModeLabelLocalized(format, locale, false)}
+                    <X className="h-3 w-3" />
+                  </button>
+                )}
+                {status !== "all" && (
+                  <button
+                    type="button"
+                    onClick={() => setStatus("all")}
+                    className="inline-flex items-center gap-1 rounded-full border border-[var(--koma-border-strong)] bg-[var(--koma-surface)] px-2.5 py-0.5 text-[11px] font-medium hover:border-[var(--koma-accent)] cursor-pointer"
+                  >
+                    {formatReleaseStatus(status, locale)}
+                    <X className="h-3 w-3" />
+                  </button>
+                )}
+                {duration !== "all" && (
+                  <button
+                    type="button"
+                    onClick={() => setDuration("all")}
+                    className="inline-flex items-center gap-1 rounded-full border border-[var(--koma-border-strong)] bg-[var(--koma-surface)] px-2.5 py-0.5 text-[11px] font-medium hover:border-[var(--koma-accent)] cursor-pointer"
+                  >
+                    {locale === "en" ? "Short" : "Короткие"}
+                    <X className="h-3 w-3" />
+                  </button>
+                )}
+                {ageMode !== "all" && (
+                  <button
+                    type="button"
+                    onClick={() => setAgeMode("all")}
+                    className="inline-flex items-center gap-1 rounded-full border border-rose-500/40 bg-rose-500/10 px-2.5 py-0.5 text-[11px] font-medium text-rose-300 cursor-pointer"
+                  >
+                    {ageMode === "safe"
+                      ? locale === "en"
+                        ? "Hide 18+"
+                        : "Без 18+"
+                      : locale === "en"
+                        ? "18+ Only"
+                        : "Только 18+"}
+                    <X className="h-3 w-3" />
+                  </button>
+                )}
+                {includeTags.map((tg) => (
+                  <button
+                    key={`inc-${tg}`}
+                    type="button"
+                    onClick={() => removeTagFilter(tg)}
+                    className="inline-flex items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-medium text-emerald-300 cursor-pointer"
+                  >
+                    + {formatGenreTag(tg, locale)}
+                    <X className="h-3 w-3" />
+                  </button>
+                ))}
+                {excludeTags.map((tg) => (
+                  <button
+                    key={`exc-${tg}`}
+                    type="button"
+                    onClick={() => removeTagFilter(tg)}
+                    className="inline-flex items-center gap-1 rounded-full border border-rose-500/40 bg-rose-500/15 px-2.5 py-0.5 text-[11px] font-medium text-rose-300 cursor-pointer"
+                  >
+                    − {formatGenreTag(tg, locale)}
+                    <X className="h-3 w-3" />
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={resetAllFilters}
+                  className="ml-1 text-[11px] font-semibold text-[var(--koma-accent)] hover:underline cursor-pointer"
+                >
+                  {t("resetFilters")}
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Catalog Results */}
+          {loading ? (
+            <div className="mt-5 grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
+              {[0, 1, 2, 3, 4].map((idx) => (
+                <div
+                  key={idx}
+                  className="aspect-[3/4] rounded-xl koma-skeleton border border-[var(--koma-border)]"
+                />
+              ))}
+            </div>
+          ) : visibleProjects.length === 0 ? (
+            <div className="mt-8 rounded-2xl border border-[var(--koma-border)] bg-[var(--koma-surface)] p-10 text-center space-y-3">
+              <p className="text-sm text-[var(--koma-text-muted)]">
+                {t("emptyCatalog")}
+              </p>
+              <Button variant="plate" size="sm" onClick={resetAllFilters}>
+                {t("resetFilters")}
+              </Button>
+            </div>
+          ) : viewMode === "grid" ? (
+            <div className="mt-5 grid grid-cols-2 gap-x-4 gap-y-7 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
+              {visibleProjects.map((proj, idx) => (
+                <motion.article
+                  key={proj.id}
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.2, delay: idx * 0.025 }}
+                  className="group flex flex-col"
+                >
+                  <CatalogCoverCardMedia
+                    project={proj}
+                    weeklyLabel={t("weeklyChoice")}
+                    readLabel={t("heroReadBtn")}
+                    showAdultThumbnails={showAdultThumbnails}
+                    locale={locale}
+                    showStatusPill={true}
+                  />
+
+                  <div className="mt-2.5 space-y-1">
+                    <Link to={`/title/${proj.slug}`} className="block">
+                      <h3 className="font-bold text-sm sm:text-base leading-snug group-hover:text-[var(--koma-accent)] transition-colors line-clamp-1">
+                        {proj.title}
+                      </h3>
+                    </Link>
+
+                    <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--koma-text-muted)]">
+                      <Link
+                        to={`/profile/${proj.authorUsername}`}
+                        className="truncate hover:text-[var(--koma-accent)]"
+                      >
+                        {proj.authorName}
+                      </Link>
+                      <span className="inline-flex items-center gap-0.5 shrink-0">
+                        <Heart className="h-3 w-3 text-rose-400/80" />
+                        {proj.likesCount}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                      <span className="rounded-md border border-[var(--koma-border)] bg-[var(--koma-surface)] px-1.5 py-0.2 text-[10px] text-[var(--koma-text-muted)]">
+                        {renderModeLabelLocalized(
+                          proj.primaryFormat,
+                          locale,
+                          false,
+                        )}
+                      </span>
+                      {proj.tags.slice(0, 2).map((tg) => (
+                        <button
+                          key={tg}
+                          type="button"
+                          onClick={() => quickIncludeTag(tg)}
+                          className="rounded-md bg-[var(--koma-surface)] px-1.5 py-0.2 text-[10px] text-[var(--koma-text-muted)] hover:text-[var(--koma-text)] cursor-pointer"
+                        >
+                          {formatGenreTag(tg, locale)}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </motion.article>
+              ))}
+            </div>
+          ) : (
+            <div className="mt-5 grid grid-cols-1 gap-4 lg:grid-cols-2">
+              {visibleProjects.map((proj) => (
+                <article
+                  key={proj.id}
+                  className="group flex gap-4 rounded-2xl border border-[var(--koma-border)] bg-[var(--koma-surface)] p-3.5 sm:p-4 transition-colors hover:border-[var(--koma-border-strong)]"
+                >
+                  <Link
+                    to={`/title/${proj.slug}`}
+                    className="relative w-24 sm:w-32 aspect-[3/4] shrink-0 overflow-hidden rounded-xl border border-[var(--koma-border)] bg-[var(--koma-bg)]"
+                  >
+                    <CoverThumbnail
+                      url={proj.coverUrl}
+                      thumbhash={proj.coverThumbhash}
+                      alt={proj.title}
+                      className={`h-full w-full transition-transform duration-300 group-hover:scale-105 ${
+                        proj.ageRating === "18+" && !showAdultThumbnails
+                          ? "blur-xl scale-110 opacity-55"
+                          : ""
+                      }`}
+                    />
+                    <span
+                      className={`absolute right-1.5 top-1.5 rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                        proj.ageRating === "18+"
+                          ? "bg-rose-600 text-white"
+                          : "bg-black/75 text-white"
+                      }`}
+                    >
+                      {proj.ageRating}
+                    </span>
+                  </Link>
+
+                  <div className="flex min-w-0 flex-1 flex-col justify-between gap-2">
+                    <div className="space-y-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                        <span className="rounded bg-[var(--koma-bg)] px-2 py-0.5 font-semibold text-[var(--koma-text)]">
+                          {renderModeLabelLocalized(
+                            proj.primaryFormat,
+                            locale,
+                            false,
+                          )}
+                        </span>
+                        {proj.jamBadge && (
+                          <span className="rounded bg-amber-500/20 px-2 py-0.5 font-semibold text-amber-300">
+                            🏆 {formatJamBadge(proj.jamBadge, locale)}
+                          </span>
+                        )}
+                        <span className="text-[var(--koma-text-muted)]">
+                          {formatReleaseStatus(proj.releaseStatus, locale)}
+                        </span>
+                        <span className="text-[var(--koma-text-muted)]">•</span>
+                        <Link
+                          to={`/profile/${proj.authorUsername}`}
+                          className="text-[var(--koma-text-muted)] hover:text-[var(--koma-accent)] truncate"
+                        >
+                          {proj.authorName}
+                        </Link>
+                      </div>
+
+                      <Link to={`/title/${proj.slug}`} className="block">
+                        <h3 className="font-display text-xl sm:text-2xl font-bold leading-tight group-hover:text-[var(--koma-accent)] transition-colors line-clamp-1">
+                          {proj.title}
+                        </h3>
+                      </Link>
+
+                      <p className="text-xs leading-relaxed text-[var(--koma-text-muted)] line-clamp-2 sm:line-clamp-3">
+                        {proj.synopsis || proj.subtitle}
+                      </p>
+
+                      <div className="flex flex-wrap gap-1 pt-0.5">
+                        {proj.tags.slice(0, 5).map((tg) => (
+                          <button
+                            key={tg}
+                            type="button"
+                            onClick={() => quickIncludeTag(tg)}
+                            className="rounded border border-[var(--koma-border)] bg-[var(--koma-bg)] px-2 py-0.5 text-[10px] text-[var(--koma-text-muted)] hover:text-[var(--koma-text)] cursor-pointer"
+                          >
+                            {formatGenreTag(tg, locale)}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[var(--koma-border)]/60">
+                      <div className="flex items-center gap-3 text-[11px] text-[var(--koma-text-muted)]">
+                        <span className="inline-flex items-center gap-1">
+                          <Heart className="h-3 w-3 text-rose-400" />
+                          {proj.likesCount}
+                        </span>
+                        <span className="inline-flex items-center gap-1">
+                          <Eye className="h-3 w-3" />
+                          {proj.viewsCount}
+                        </span>
+                        <span className="inline-flex items-center gap-1">
+                          <Clock className="h-3 w-3" />~
+                          {formatReadingDuration(proj.estimatedMinutes, locale)}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <Link to={`/title/${proj.slug}`}>
+                          <Button size="sm" variant="ghost">
+                            {t("heroDetailsBtn")}
+                          </Button>
+                        </Link>
+                        <Link to={`/read/${proj.slug}`}>
+                          <Button size="sm" variant="plate">
+                            <BookOpen className="h-3.5 w-3.5" />
+                            {t("heroReadBtn")}
+                          </Button>
+                        </Link>
+                      </div>
+                    </div>
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
+      {qrTarget && (
+        <QrShareModal
+          open={true}
+          onOpenChange={(v) => {
+            if (!v) setQrTarget(null);
+          }}
+          slug={qrTarget.slug}
+          title={qrTarget.title}
+        />
+      )}
+
+      {pendingMatureJump && (
+        <AgeWarningModal
+          open={true}
+          title={pendingMatureJump.projectTitle}
+          ageRating={pendingMatureJump.ageRating}
+          warnings={pendingMatureJump.warnings}
+          onConfirm={(dontAsk) => {
+            recordMatureConfirmation(pendingMatureJump.projectSlug, dontAsk);
+            const target = pendingMatureJump.targetUrl;
+            setPendingMatureJump(null);
+            navigate(target);
+          }}
+          onCancel={() => setPendingMatureJump(null)}
+        />
+      )}
+    </AppShell>
+  );
+}
