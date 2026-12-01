@@ -925,8 +925,26 @@ export function ReaderPage() {
     snapshot?.effectiveRenderMode ??
     chapter?.storyGraph.renderMode ??
     detail?.project.primaryFormat;
+  const hasChapterAudio = useMemo(
+    () =>
+      Boolean(
+        chapter?.storyGraph.nodes.some((n) =>
+          n.layers.some((l) => l.content.type === "audio"),
+        ),
+      ),
+    [chapter?.storyGraph.nodes],
+  );
   const allowAudio =
-    effectiveFormat === "visualNovel" || effectiveFormat === "hybridComic";
+    effectiveFormat === "visualNovel" ||
+    effectiveFormat === "hybridComic" ||
+    effectiveFormat === "lightNovel" ||
+    hasChapterAudio;
+  const isInteractiveHud =
+    effectiveFormat === "visualNovel" ||
+    effectiveFormat === "hybridComic" ||
+    Boolean(
+      chapter?.storyGraph.edges.some((e) => e.trigger.type === "choice"),
+    );
 
   const sortedChapters = useMemo(
     () =>
@@ -1112,19 +1130,21 @@ export function ReaderPage() {
             {/* Right: Clean Reader Action Icons */}
             <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
               {allowAudio && (
+                <button
+                  type="button"
+                  onClick={settings.toggleMute}
+                  title={isEn ? "Audio Mute" : "Звук"}
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-white/75 hover:bg-white/10 hover:text-white cursor-pointer"
+                >
+                  {settings.isMuted ? (
+                    <VolumeX className="h-4 w-4 text-rose-400" />
+                  ) : (
+                    <Volume2 className="h-4 w-4" />
+                  )}
+                </button>
+              )}
+              {isInteractiveHud && (
                 <>
-                  <button
-                    type="button"
-                    onClick={settings.toggleMute}
-                    title={isEn ? "Audio Mute" : "Звук"}
-                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-white/75 hover:bg-white/10 hover:text-white cursor-pointer"
-                  >
-                    {settings.isMuted ? (
-                      <VolumeX className="h-4 w-4 text-rose-400" />
-                    ) : (
-                      <Volume2 className="h-4 w-4" />
-                    )}
-                  </button>
                   {snapshot?.canAdvanceNext &&
                     snapshot.availableChoices.length === 0 && (
                       <button
@@ -1281,7 +1301,7 @@ export function ReaderPage() {
                       className="fixed inset-0 z-40"
                     />
                     <div className="absolute right-0 top-10 z-50 w-52 rounded-xl border border-white/15 bg-[#161922] p-1.5 text-xs text-white shadow-2xl space-y-0.5">
-                      {allowAudio && (
+                      {isInteractiveHud && (
                         <>
                           {snapshot?.canAdvanceNext &&
                             snapshot.availableChoices.length === 0 && (
@@ -1470,6 +1490,10 @@ export function ReaderPage() {
             <ReaderViewport
               snapshot={snapshot}
               chapterGraph={chapter?.storyGraph}
+              chapterTitle={chapter?.title}
+              authorName={detail?.project.authorName}
+              authorUsername={detail?.project.authorUsername}
+              allowAudio={allowAudio}
               studioUrl={
                 detail?.viewer.canManage
                   ? `/studio/${detail.project.slug}?chapter=${chapter?.slug ?? "ch-1"}`
@@ -2031,6 +2055,7 @@ export function ReaderPage() {
         open={settingsOpen}
         onOpenChange={setSettingsOpen}
         allowAudio={allowAudio}
+        effectiveFormat={effectiveFormat}
       />
 
       <ReportIssueModal

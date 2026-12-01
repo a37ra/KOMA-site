@@ -5,6 +5,9 @@ export type DirectionOverride = "auto" | "rtl" | "ltr" | "scroll";
 export type PageFitMode = "width" | "height";
 export type ReaderThemeMode = "site" | "dark" | "light" | "oled";
 export type TapZoneScope = "image" | "screen";
+export type VnTextSpeedPreset = "instant" | "fast" | "normal" | "slow";
+export type LnFontFamily = "serif" | "sans" | "mono";
+export type LnPaperTheme = "dark" | "paper" | "sepia" | "oled";
 
 interface ReaderSettingsState {
   directionOverride: DirectionOverride;
@@ -23,6 +26,17 @@ interface ReaderSettingsState {
   sfxVolume: number;
   showAdultThumbnails: boolean;
 
+  // Visual Novel dedicated preferences
+  vnTextSpeed: VnTextSpeedPreset;
+  vnAutoPlay: boolean;
+  vnAutoDelaySec: number;
+  vnBoxOpacity: number;
+
+  // Light Novel / Ranobe dedicated preferences
+  lnFontFamily: LnFontFamily;
+  lnLineHeight: number;
+  lnPaperTheme: LnPaperTheme;
+
   setDirectionOverride: (v: DirectionOverride) => void;
   setPageFit: (v: PageFitMode) => void;
   setReaderTheme: (v: ReaderThemeMode) => void;
@@ -38,6 +52,15 @@ interface ReaderSettingsState {
   setAmbientVolume: (v: number) => void;
   setSfxVolume: (v: number) => void;
   setShowAdultThumbnails: (v: boolean) => void;
+
+  setVnTextSpeed: (v: VnTextSpeedPreset) => void;
+  setVnAutoPlay: (v: boolean) => void;
+  setVnAutoDelaySec: (sec: number) => void;
+  setVnBoxOpacity: (pct: number) => void;
+
+  setLnFontFamily: (v: LnFontFamily) => void;
+  setLnLineHeight: (v: number) => void;
+  setLnPaperTheme: (v: LnPaperTheme) => void;
 }
 
 export const useReaderSettingsStore = create<ReaderSettingsState>()(
@@ -58,6 +81,15 @@ export const useReaderSettingsStore = create<ReaderSettingsState>()(
       ambientVolume: 0.65,
       sfxVolume: 0.75,
       showAdultThumbnails: false,
+
+      vnTextSpeed: "normal",
+      vnAutoPlay: false,
+      vnAutoDelaySec: 2.5,
+      vnBoxOpacity: 92,
+
+      lnFontFamily: "serif",
+      lnLineHeight: 1.8,
+      lnPaperTheme: "dark",
 
       setDirectionOverride: (directionOverride) => set({ directionOverride }),
       setPageFit: (pageFit) => set({ pageFit }),
@@ -91,6 +123,17 @@ export const useReaderSettingsStore = create<ReaderSettingsState>()(
       setAmbientVolume: (ambientVolume) => set({ ambientVolume }),
       setSfxVolume: (sfxVolume) => set({ sfxVolume }),
       setShowAdultThumbnails: (showAdultThumbnails) => set({ showAdultThumbnails }),
+
+      setVnTextSpeed: (vnTextSpeed) => set({ vnTextSpeed }),
+      setVnAutoPlay: (vnAutoPlay) => set({ vnAutoPlay }),
+      setVnAutoDelaySec: (sec) =>
+        set({ vnAutoDelaySec: Math.max(1, Math.min(8, Number(sec.toFixed(1)))) }),
+      setVnBoxOpacity: (pct) =>
+        set({ vnBoxOpacity: Math.max(35, Math.min(100, Math.round(pct))) }),
+
+      setLnFontFamily: (lnFontFamily) => set({ lnFontFamily }),
+      setLnLineHeight: (lnLineHeight) => set({ lnLineHeight }),
+      setLnPaperTheme: (lnPaperTheme) => set({ lnPaperTheme }),
     }),
     {
       name: "koma-reader-settings-v6",

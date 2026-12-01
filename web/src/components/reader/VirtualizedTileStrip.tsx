@@ -143,17 +143,20 @@ export function VirtualizedTileStrip({
   }, [minIdx, maxIdx, tiles, totalWidth, totalHeight, onStatsChange]);
 
   return (
-    <div ref={rootRef} className="w-full flex flex-col">
+    <div ref={rootRef} className="w-full flex flex-col leading-none text-[0px] select-none">
       {layout.map(({ tile, displayHeight }, idx) => {
         const isActive = idx >= minIdx && idx <= maxIdx;
+        const seamGuardStyle =
+          idx < layout.length - 1 ? { marginBottom: "-0.5px" } : undefined;
         if (isActive) {
           return (
-            <TiledArtwork
-              key={tile.index}
-              tile={tile}
-              priority={idx <= 1}
-              alt={isEn ? `Tile ${tile.index + 1}` : `Тайл ${tile.index + 1}`}
-            />
+            <div key={tile.index} style={seamGuardStyle} className="w-full block [transform:translateZ(0)]">
+              <TiledArtwork
+                tile={tile}
+                priority={idx <= 1}
+                alt={isEn ? `Tile ${tile.index + 1}` : `Тайл ${tile.index + 1}`}
+              />
+            </div>
           );
         }
 
@@ -167,8 +170,9 @@ export function VirtualizedTileStrip({
               backgroundImage: thumbUrl ? `url(${thumbUrl})` : undefined,
               backgroundSize: "cover",
               backgroundPosition: "center",
+              ...seamGuardStyle,
             }}
-            className="w-full"
+            className="w-full block"
           />
         );
       })}

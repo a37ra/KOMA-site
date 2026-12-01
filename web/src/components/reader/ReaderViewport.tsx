@@ -10,11 +10,14 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Eye,
+  EyeOff,
   GitBranch,
   HelpCircle,
   Maximize2,
   Minimize2,
   MousePointerClick,
+  Play,
   Puzzle,
   RotateCcw,
   Search,
@@ -60,6 +63,9 @@ gsap.registerPlugin(ScrollTrigger);
 interface ReaderViewportProps {
   snapshot: RuntimeSnapshot;
   chapterGraph?: StoryGraph;
+  chapterTitle?: string;
+  authorName?: string;
+  authorUsername?: string;
   studioUrl?: string;
   totalEndingsCount?: number;
   discoveredEndingsCount?: number;
@@ -197,6 +203,9 @@ function computeGuidedCameraTransform(gf: GuidedFrameRect | undefined): string {
 export function ReaderViewport({
   snapshot,
   chapterGraph,
+  chapterTitle,
+  authorName,
+  authorUsername,
   studioUrl,
   totalEndingsCount = 1,
   discoveredEndingsCount = 0,
@@ -218,11 +227,22 @@ export function ReaderViewport({
   const settings = useReaderSettingsStore();
   const isEn = useLocaleStore((s) => s.locale) === "en";
   const audioEnabled = allowAudio ?? !embedded;
+  const isArtworkProtected = Boolean(
+    snapshot.protectArtwork ?? chapterGraph?.protectArtwork,
+  );
+  const afterwordTitle = snapshot.afterwordTitle ?? chapterGraph?.afterwordTitle;
+  const afterwordText = snapshot.afterwordText ?? chapterGraph?.afterwordText;
+  const afterwordImageUrl =
+    snapshot.afterwordImageUrl ?? chapterGraph?.afterwordImageUrl;
+  const hasAfterword = Boolean(
+    afterwordTitle?.trim() || afterwordText?.trim() || afterwordImageUrl?.trim(),
+  );
 
   // ALL HOOKS STRICTLY ABOVE ANY CONDITIONAL EARLY RETURN
   const effectiveMode: RenderMode = useMemo(() => {
     if (embedded) return snapshot.effectiveRenderMode;
     if (snapshot.effectiveRenderMode === "visualNovel") return "visualNovel";
+    if (snapshot.effectiveRenderMode === "lightNovel") return "lightNovel";
     if (settings.directionOverride === "scroll") return "manhwaScroll";
     return snapshot.effectiveRenderMode;
   }, [embedded, settings.directionOverride, snapshot.effectiveRenderMode]);
@@ -250,6 +270,7 @@ export function ReaderViewport({
   const embeddedScrollRef = useRef<HTMLDivElement | null>(null);
   const carouselRef = useRef<HTMLDivElement | null>(null);
   const firedLocalRef = useRef<Set<string>>(new Set());
+  const firedStripAudioRef = useRef<Set<string>>(new Set());
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
 
   const [gpuTransforms, setGpuTransforms] = useState<GpuTransformMap>({});
@@ -259,9 +280,11 @@ export function ReaderViewport({
   const [activeScrollBg, setActiveScrollBg] = useState<string | undefined>(
     snapshot.stripBgColor,
   );
+  const [shakenStripId, setShakenStripId] = useState<string | null>(null);
   const [revealedPanelsCount, setRevealedPanelsCount] = useState(1);
   const [foundClueIds, setFoundClueIds] = useState<string[]>([]);
   const [novelLineIdx, setNovelLineIdx] = useState(0);
+  const [vnBoxHidden, setVnBoxHidden] = useState(false);
   const [animTime, setAnimTime] = useState(0);
   const [landscapeFullscreen, setLandscapeFullscreen] = useState(false);
   const [isPortraitWindow, setIsPortraitWindow] = useState(() =>
@@ -275,13 +298,29 @@ export function ReaderViewport({
     const syncViewportRatio = () => {
       setIsPortraitWindow(window.innerHeight > window.innerWidth);
     };
+    const syncNativeFullscreen = () => {
+      if (embedded) return;
+      if (document.fullscreenElement) {
+        if (
+          effectiveMode === "visualNovel" ||
+          effectiveMode === "hybridComic" ||
+          effectiveMode === "comicPagedLtr"
+        ) {
+          setLandscapeFullscreen(true);
+        }
+      } else {
+        setLandscapeFullscreen(false);
+      }
+    };
     window.addEventListener("resize", syncViewportRatio);
     window.addEventListener("orientationchange", syncViewportRatio);
+    document.addEventListener("fullscreenchange", syncNativeFullscreen);
     return () => {
       window.removeEventListener("resize", syncViewportRatio);
       window.removeEventListener("orientationchange", syncViewportRatio);
+      document.removeEventListener("fullscreenchange", syncNativeFullscreen);
     };
-  }, []);
+  }, [embedded, effectiveMode]);
 
   const enterLandscapeFullscreen = useCallback(() => {
     setLandscapeFullscreen(true);
@@ -369,6 +408,7 @@ export function ReaderViewport({
     setRevealedPanelsCount(1);
     setFoundClueIds([]);
     setNovelLineIdx(0);
+    setVnBoxHidden(false);
     setAnimTime(0);
     if (snapshot.stripBgColor) {
       setActiveScrollBg(snapshot.stripBgColor);
@@ -495,8 +535,7 @@ export function ReaderViewport({
     if (
       !audioEnabled ||
       effectiveMode === "mangaPagedRtl" ||
-      effectiveMode === "comicPagedLtr" ||
-      effectiveMode === "manhwaScroll"
+      effectiveMode === "comicPagedLtr"
     ) {
       readerAudio.stopAmbient();
       return;
@@ -529,20 +568,56 @@ export function ReaderViewport({
     };
   }, []);
 
-  // IntersectionObserver for smooth Webtoon strip background crossfade on scroll
+  // IntersectionObserver for smooth Webtoon strip background crossfade + per-strip audio & micro-shake
   useEffect(() => {
     if (effectiveMode !== "manhwaScroll" || !manhwaRef.current) return;
     const targets = manhwaRef.current.querySelectorAll<HTMLElement>(
-      "[data-strip-bg]",
+      "[data-strip-node-id]",
     );
     if (targets.length === 0) return;
+
+    const nodeById = new Map((chapterGraph?.nodes ?? []).map((n) => [n.id, n]));
 
     const obs = new IntersectionObserver(
       (entries) => {
         for (const entry of entries) {
           if (entry.isIntersecting) {
-            const bg = (entry.target as HTMLElement).dataset.stripBg;
+            const el = entry.target as HTMLElement;
+            const bg = el.dataset.stripBg;
             setActiveScrollBg(bg || undefined);
+
+            const nid = el.dataset.stripNodeId;
+            if (nid) {
+              const pNode = nodeById.get(nid);
+              if (pNode && !firedStripAudioRef.current.has(nid)) {
+                firedStripAudioRef.current.add(nid);
+                if (audioEnabled) {
+                  for (const ly of pNode.layers) {
+                    if (ly.content.type === "audio") {
+                      readerAudio.playTrack(
+                        ly.content.url,
+                        ly.content.channel,
+                        ly.content.volume,
+                        ly.content.loopTrack,
+                        ly.content.crossfadeMs,
+                        ly.content.action,
+                        ly.content.startSec,
+                        ly.content.endSec,
+                      );
+                    }
+                  }
+                }
+                if (
+                  pNode.sceneEffect === "screenShake" &&
+                  !settings.reducedMotion
+                ) {
+                  setShakenStripId(nid);
+                  window.setTimeout(() => {
+                    setShakenStripId((curr) => (curr === nid ? null : curr));
+                  }, 520);
+                }
+              }
+            }
           }
         }
       },
@@ -550,7 +625,13 @@ export function ReaderViewport({
     );
     targets.forEach((el) => obs.observe(el));
     return () => obs.disconnect();
-  }, [effectiveMode, snapshot.currentNodeId, chapterGraph]);
+  }, [
+    effectiveMode,
+    snapshot.currentNodeId,
+    chapterGraph,
+    audioEnabled,
+    settings.reducedMotion,
+  ]);
 
   const tiledLayers = useMemo(
     () =>
@@ -601,8 +682,22 @@ export function ReaderViewport({
       ),
     [snapshot.characters, primaryNovel?.content.speaker],
   );
-  const typingCps =
+  const rawTypingCps =
     primaryNovel?.content.typingSpeedCps ?? snapshot.typingSpeedCps ?? 52;
+  const speedMultiplier =
+    effectiveMode === "visualNovel"
+      ? settings.vnTextSpeed === "instant"
+        ? 0
+        : settings.vnTextSpeed === "fast"
+          ? 1.75
+          : settings.vnTextSpeed === "slow"
+            ? 0.55
+            : 1
+      : 1;
+  const typingCps =
+    rawTypingCps === 0 || speedMultiplier === 0
+      ? 0
+      : Math.max(8, Math.round(rawTypingCps * speedMultiplier));
   const voicePitch =
     primaryNovel?.content.voicePitch ?? speakerDefForNovel?.voicePitch;
   const voiceBlipUrl =
@@ -690,11 +785,17 @@ export function ReaderViewport({
     onGoNextChapter,
   ]);
 
-  // Automatic Cutscene Timer (`autoAdvanceMs` — advances without player input!)
-  const autoAdvanceMs = snapshot.autoAdvanceMs ?? 0;
+  // Automatic Cutscene Timer (`autoAdvanceMs`) OR Player VN Auto-Play (`settings.vnAutoPlay`)
+  const autoAdvanceMs =
+    (snapshot.autoAdvanceMs ?? 0) > 0
+      ? snapshot.autoAdvanceMs!
+      : effectiveMode === "visualNovel" && settings.vnAutoPlay
+        ? Math.round(settings.vnAutoDelaySec * 1000)
+        : 0;
   const canAutoCutsceneAdvance =
     autoAdvanceMs > 0 &&
     !isTyping &&
+    !vnBoxHidden &&
     (hasMoreNovelLines ||
       ((snapshot.canAdvanceNext || Boolean(onGoNextChapter)) &&
         snapshot.availableChoices.length === 0 &&
@@ -738,11 +839,23 @@ export function ReaderViewport({
 
       if (e.key.toLowerCase() === "f" && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
-        if (document.fullscreenElement) {
-          document.exitFullscreen().catch(() => {});
+        if (document.fullscreenElement || landscapeFullscreen) {
+          exitLandscapeFullscreen();
         } else {
-          document.documentElement.requestFullscreen().catch(() => {});
+          enterLandscapeFullscreen();
         }
+        return;
+      }
+
+      if (
+        e.key.toLowerCase() === "h" &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        effectiveMode === "visualNovel"
+      ) {
+        e.preventDefault();
+        setVnBoxHidden((v) => !v);
         return;
       }
 
@@ -805,6 +918,9 @@ export function ReaderViewport({
     handleSceneStepBack,
     onChoose,
     onGoNextChapter,
+    landscapeFullscreen,
+    enterLandscapeFullscreen,
+    exitLandscapeFullscreen,
   ]);
 
   useEffect(() => {
@@ -901,7 +1017,7 @@ export function ReaderViewport({
         : "w-full";
 
   // ============================================================================
-  // MODE 1: MANHWA / WEBTOON VERTICAL SCROLL (WITH AMBIENT COLOR CROSSFADE)
+  // MODE 1: MANHWA / WEBTOON VERTICAL SCROLL (SMART SEAMS + SPACERS + SCROLL AUDIO)
   // ============================================================================
   if (effectiveMode === "manhwaScroll") {
     const rawRun = !embedded
@@ -911,15 +1027,22 @@ export function ReaderViewport({
       ? rawRun
       : rawRun.filter(
           (n) =>
-            n.layers.some((l) => l.content.type === "tiledImage") &&
+            (n.layers.some((l) => l.content.type === "tiledImage") ||
+              (n.spacerHeightPx ?? 0) > 0 ||
+              Boolean(n.animatedLoopUrl)) &&
             n.viewportTriggers.length === 0,
         );
     const primaryStrip = tiledLayers[0];
     const lastRunNode = linearRun[linearRun.length - 1];
+    const singleSpacerPx = snapshot.spacerHeightPx ?? 0;
+    const singleAnimUrl = snapshot.animatedLoopUrl;
 
     return (
       <div
         ref={embedded ? embeddedScrollRef : undefined}
+        onContextMenu={(e) => {
+          if (isArtworkProtected) e.preventDefault();
+        }}
         style={
           activeScrollBg ? { backgroundColor: activeScrollBg } : undefined
         }
@@ -960,11 +1083,13 @@ export function ReaderViewport({
               onToggleHud();
             }
           }}
-          className="relative mx-auto w-full bg-[var(--koma-bg)] shadow-2xl"
+          className={`relative mx-auto w-full bg-[var(--koma-bg)] shadow-2xl ${
+            isArtworkProtected ? "select-none" : ""
+          }`}
         >
           {linearRun.length > 1 ? (
-            <div className={isPagedSource ? "space-y-2" : "space-y-0"}>
-              {linearRun.map((pageNode) => {
+            <div className={isPagedSource ? "space-y-2" : "space-y-0 leading-none"}>
+              {linearRun.map((pageNode, runIdx) => {
                 const imgLayer = pageNode.layers.find(
                   (
                     l,
@@ -972,33 +1097,111 @@ export function ReaderViewport({
                     content: Extract<Layer["content"], { type: "tiledImage" }>;
                   } => l.content.type === "tiledImage",
                 );
-                if (!imgLayer) return null;
+                const spacerH = pageNode.spacerHeightPx ?? 0;
+                const animUrl = pageNode.animatedLoopUrl;
+                const isShaking = shakenStripId === pageNode.id;
+
+                if (!imgLayer && spacerH <= 0 && !animUrl) return null;
+
                 return (
-                  <div
+                  <motion.div
                     key={pageNode.id}
+                    data-strip-node-id={pageNode.id}
                     data-strip-bg={pageNode.stripBgColor ?? ""}
-                    className="relative"
+                    animate={
+                      isShaking
+                        ? { x: [0, -10, 10, -7, 7, -3, 3, 0] }
+                        : { x: 0 }
+                    }
+                    transition={{ duration: 0.44 }}
+                    style={{
+                      backgroundColor: pageNode.stripBgColor || undefined,
+                      marginBottom:
+                        !isPagedSource && runIdx < linearRun.length - 1
+                          ? "-0.5px"
+                          : undefined,
+                    }}
+                    className="relative block"
                   >
-                    <VirtualizedTileStrip
-                      tiles={imgLayer.content.tiles}
-                      totalWidth={imgLayer.content.totalWidth}
-                      totalHeight={imgLayer.content.totalHeight}
-                    />
-                  </div>
+                    {spacerH > 0 && !imgLayer && !animUrl ? (
+                      <div
+                        aria-hidden="true"
+                        style={{
+                          height: `${spacerH}px`,
+                          background: pageNode.spacerBgEnd
+                            ? `linear-gradient(180deg, ${
+                                pageNode.stripBgColor || "#0c0f15"
+                              } 0%, ${pageNode.spacerBgEnd} 100%)`
+                            : pageNode.stripBgColor || "transparent",
+                        }}
+                        className="w-full block"
+                      />
+                    ) : null}
+
+                    {animUrl && (
+                      <AnimatedStripLoop url={animUrl} alt={pageNode.title} />
+                    )}
+
+                    {imgLayer && (
+                      <VirtualizedTileStrip
+                        tiles={imgLayer.content.tiles}
+                        totalWidth={imgLayer.content.totalWidth}
+                        totalHeight={imgLayer.content.totalHeight}
+                      />
+                    )}
+
+                    {spacerH > 0 && (imgLayer || animUrl) ? (
+                      <div
+                        aria-hidden="true"
+                        style={{
+                          height: `${spacerH}px`,
+                          background: pageNode.spacerBgEnd
+                            ? `linear-gradient(180deg, ${
+                                pageNode.stripBgColor || "#0c0f15"
+                              } 0%, ${pageNode.spacerBgEnd} 100%)`
+                            : pageNode.stripBgColor || "transparent",
+                        }}
+                        className="w-full block"
+                      />
+                    ) : null}
+                  </motion.div>
                 );
               })}
             </div>
-          ) : primaryStrip ? (
+          ) : primaryStrip || singleSpacerPx > 0 || singleAnimUrl ? (
             <div
+              data-strip-node-id={snapshot.currentNodeId}
               data-strip-bg={snapshot.stripBgColor ?? ""}
+              style={{ backgroundColor: snapshot.stripBgColor || undefined }}
               className="relative"
             >
-              <VirtualizedTileStrip
-                tiles={primaryStrip.content.tiles}
-                totalWidth={primaryStrip.content.totalWidth}
-                totalHeight={primaryStrip.content.totalHeight}
-                scrollContainerRef={embedded ? embeddedScrollRef : undefined}
-              />
+              {singleAnimUrl && (
+                <AnimatedStripLoop url={singleAnimUrl} alt={snapshot.title} />
+              )}
+
+              {primaryStrip && (
+                <VirtualizedTileStrip
+                  tiles={primaryStrip.content.tiles}
+                  totalWidth={primaryStrip.content.totalWidth}
+                  totalHeight={primaryStrip.content.totalHeight}
+                  scrollContainerRef={embedded ? embeddedScrollRef : undefined}
+                />
+              )}
+
+              {singleSpacerPx > 0 && (
+                <div
+                  aria-hidden="true"
+                  style={{
+                    height: `${singleSpacerPx}px`,
+                    background: snapshot.spacerBgEnd
+                      ? `linear-gradient(180deg, ${
+                          snapshot.stripBgColor || "#0c0f15"
+                        } 0%, ${snapshot.spacerBgEnd} 100%)`
+                      : snapshot.stripBgColor || "transparent",
+                  }}
+                  className="w-full block"
+                />
+              )}
 
               {dialogueLayers.map((layer) => {
                 const tr = gpuTransforms[layer.id];
@@ -1033,6 +1236,18 @@ export function ReaderViewport({
             </div>
           ) : (
             <EmptyDraftPageCard studioUrl={studioUrl} title={snapshot.title} />
+          )}
+
+          {!embedded && hasAfterword && (
+            <div className="border-t border-[var(--koma-border)] bg-[var(--koma-bg)] p-5 sm:p-6">
+              <AuthorAfterwordCard
+                title={afterwordTitle}
+                text={afterwordText}
+                imageUrl={afterwordImageUrl}
+                authorName={authorName}
+                authorUsername={authorUsername}
+              />
+            </div>
           )}
 
           <div className="border-t border-[var(--koma-border)] bg-[var(--koma-surface)] p-6 space-y-4">
@@ -1737,6 +1952,301 @@ export function ReaderViewport({
   }
 
   // ============================================================================
+  // MODE 2C: LIGHT NOVEL / RANOBE BOOK READER (PROSE + INLINE ILLUSTRATIONS + BRANCHING)
+  // ============================================================================
+  if (effectiveMode === "lightNovel") {
+    const proseRun = !embedded
+      ? collectLinearPageRun(chapterGraph, snapshot.currentNodeId)
+      : [];
+    const episodesToRender: Array<{
+      id: string;
+      title: string;
+      layers: Layer[];
+    }> =
+      proseRun.length > 1
+        ? proseRun.map((nd) => ({
+            id: nd.id,
+            title: nd.title,
+            layers: nd.layers,
+          }))
+        : [
+            {
+              id: snapshot.currentNodeId,
+              title: snapshot.title,
+              layers: snapshot.visibleLayers,
+            },
+          ];
+    const lastProseNode = proseRun[proseRun.length - 1];
+
+    const paperStyles: Record<
+      string,
+      { bg: string; text: string; muted: string; border: string }
+    > = {
+      paper: {
+        bg: "#fbfaf6",
+        text: "#1c1b18",
+        muted: "#6e6a61",
+        border: "rgba(28,27,24,0.12)",
+      },
+      sepia: {
+        bg: "#f4ecd8",
+        text: "#2c2216",
+        muted: "#75634b",
+        border: "rgba(44,34,22,0.14)",
+      },
+      oled: {
+        bg: "#000000",
+        text: "#eceef4",
+        muted: "#8c93a4",
+        border: "rgba(255,255,255,0.12)",
+      },
+      dark: {
+        bg: "#12151e",
+        text: "#e9ecf5",
+        muted: "#9199ad",
+        border: "rgba(255,255,255,0.1)",
+      },
+    };
+    const pTheme =
+      paperStyles[settings.lnPaperTheme] ?? paperStyles.dark;
+
+    const fontStack =
+      settings.lnFontFamily === "sans"
+        ? "var(--font-sans, ui-sans-serif, system-ui, sans-serif)"
+        : settings.lnFontFamily === "mono"
+          ? "var(--font-mono, ui-monospace, monospace)"
+          : "'Georgia', 'Cambria', 'Times New Roman', serif";
+
+    const totalWords = episodesToRender.reduce((acc, ep) => {
+      for (const ly of ep.layers) {
+        if (ly.content.type === "dialogue") {
+          const w = ly.content.text.trim().split(/\s+/).filter(Boolean).length;
+          acc += w;
+        }
+      }
+      return acc;
+    }, 0);
+    const estMinutes = Math.max(1, Math.round(totalWords / 200));
+
+    return (
+      <div
+        onContextMenu={(e) => {
+          if (isArtworkProtected) e.preventDefault();
+        }}
+        style={{
+          maxWidth: embedded
+            ? undefined
+            : `${Math.min(980, Math.max(560, settings.maxStripWidth))}px`,
+          filter:
+            !embedded && settings.brightness < 100
+              ? `brightness(${settings.brightness}%)`
+              : undefined,
+        }}
+        className={`mx-auto w-full space-y-5 ${
+          isArtworkProtected ? "select-none" : ""
+        }`}
+      >
+        <article
+          style={{
+            backgroundColor: pTheme.bg,
+            color: pTheme.text,
+            borderColor: pTheme.border,
+          }}
+          className="rounded-2xl border px-5 py-7 sm:px-10 sm:py-11 shadow-2xl transition-colors"
+        >
+          {/* Literary Chapter Header */}
+          <header
+            style={{ borderColor: pTheme.border }}
+            className="mb-8 border-b pb-5 space-y-2"
+          >
+            <div
+              style={{ color: pTheme.muted }}
+              className="flex flex-wrap items-center justify-between gap-2 font-mono-tech text-[11px] uppercase tracking-wider"
+            >
+              <span>{isEn ? "Light Novel · Prose" : "Ранобэ · Текстовая глава"}</span>
+              <span>
+                {totalWords > 0
+                  ? isEn
+                    ? `${totalWords.toLocaleString()} words · ~${estMinutes} min`
+                    : `${totalWords.toLocaleString("ru-RU")} слов · ~${estMinutes} мин`
+                  : ""}
+              </span>
+            </div>
+            <h1 className="font-display text-2xl sm:text-4xl font-bold leading-tight">
+              {chapterTitle || snapshot.title}
+            </h1>
+          </header>
+
+          {/* Prose & Inline Illustrations */}
+          <div
+            style={{
+              fontFamily: fontStack,
+              fontSize: `${Math.max(14, settings.fontSize)}px`,
+              lineHeight: settings.lnLineHeight,
+            }}
+            className="space-y-7"
+          >
+            {episodesToRender.map((ep, epIdx) => {
+              const sortedLayers = [...ep.layers].sort(
+                (a, b) => a.zIndex - b.zIndex,
+              );
+              const hasRenderable = sortedLayers.some(
+                (l) =>
+                  l.content.type === "dialogue" ||
+                  l.content.type === "tiledImage",
+              );
+              return (
+                <section key={ep.id} className="space-y-5">
+                  {episodesToRender.length > 1 && epIdx > 0 && (
+                    <div
+                      style={{ color: pTheme.muted }}
+                      className="py-3 text-center tracking-[0.45em] text-xs select-none"
+                    >
+                      * * *
+                    </div>
+                  )}
+
+                  {!hasRenderable && epIdx === 0 ? (
+                    <EmptyDraftPageCard
+                      studioUrl={studioUrl}
+                      title={ep.title}
+                    />
+                  ) : (
+                    sortedLayers.map((ly) => {
+                      if (ly.content.type === "tiledImage") {
+                        const tile = ly.content.tiles[0];
+                        if (!tile) return null;
+                        return (
+                          <figure
+                            key={ly.id}
+                            style={{ borderColor: pTheme.border }}
+                            className="my-6 overflow-hidden rounded-xl border bg-black/5 shadow-md"
+                          >
+                            <TiledArtwork
+                              tile={tile}
+                              sizes="(max-width: 768px) 96vw, 820px"
+                              alt={ep.title}
+                            />
+                          </figure>
+                        );
+                      }
+                      if (ly.content.type === "dialogue") {
+                        const spk = ly.content.speaker?.trim();
+                        const paragraphs = ly.content.text
+                          .split(/\n{2,}/)
+                          .map((p) => p.trim())
+                          .filter(Boolean);
+                        if (paragraphs.length === 0) return null;
+                        return (
+                          <div key={ly.id} className="space-y-4">
+                            {spk ? (
+                              <div className="pl-3 sm:pl-4 border-l-2 border-[var(--koma-accent)]/65 space-y-1.5">
+                                <div className="font-sans text-xs font-bold uppercase tracking-wider text-[var(--koma-accent)]">
+                                  {spk}
+                                </div>
+                                {paragraphs.map((para, pIdx) => (
+                                  <p
+                                    key={pIdx}
+                                    className="whitespace-pre-line"
+                                  >
+                                    {para}
+                                  </p>
+                                ))}
+                              </div>
+                            ) : (
+                              paragraphs.map((para, pIdx) => (
+                                <p
+                                  key={pIdx}
+                                  className="whitespace-pre-line indent-6 sm:indent-8"
+                                >
+                                  {para}
+                                </p>
+                              ))
+                            )}
+                          </div>
+                        );
+                      }
+                      return null;
+                    })
+                  )}
+                </section>
+              );
+            })}
+          </div>
+
+          {!embedded && hasAfterword && (
+            <div
+              style={{ borderColor: pTheme.border }}
+              className="mt-10 border-t pt-7"
+            >
+              <AuthorAfterwordCard
+                title={afterwordTitle}
+                text={afterwordText}
+                imageUrl={afterwordImageUrl}
+                authorName={authorName}
+                authorUsername={authorUsername}
+              />
+            </div>
+          )}
+        </article>
+
+        {/* Bottom Interactive Branching or Next Chapter Bar */}
+        <div className="rounded-2xl border border-[var(--koma-border)] bg-[var(--koma-surface)] p-5 space-y-4">
+          {proseRun.length > 1 &&
+          lastProseNode &&
+          lastProseNode.id !== snapshot.currentNodeId &&
+          lastProseNode.kind !== "ending" &&
+          onJumpToNode ? (
+            <div className="flex justify-end">
+              <Button
+                variant="plate"
+                size="sm"
+                onClick={() => onJumpToNode(lastProseNode.id)}
+              >
+                {isEn ? "Proceed to Choice" : "Перейти к развилке"}
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Button>
+            </div>
+          ) : (
+            <ChoiceAndNavBar
+              snapshot={snapshot}
+              totalEndingsCount={totalEndingsCount}
+              discoveredEndingsCount={discoveredEndingsCount}
+              nextChapterTitle={nextChapterTitle}
+              onGoNextChapter={onGoNextChapter}
+              onAdvanceNext={onAdvanceNext}
+              onChoose={onChoose}
+              onStepBack={onStepBack}
+              onRestart={onRestart}
+            />
+          )}
+
+          {!embedded &&
+            onGoNextChapter &&
+            snapshot.availableChoices.length === 0 && (
+              <button
+                type="button"
+                onClick={onGoNextChapter}
+                className="group flex w-full items-center justify-between gap-3 rounded-xl border border-[var(--koma-accent)]/50 bg-[var(--koma-accent)]/12 px-5 py-4 text-left transition-all hover:bg-[var(--koma-accent)] hover:text-white cursor-pointer"
+              >
+                <div className="min-w-0">
+                  <div className="font-mono-tech text-[10px] font-bold uppercase tracking-widest text-[var(--koma-accent)] group-hover:text-white/85">
+                    {isEn ? "NEXT CHAPTER" : "СЛЕДУЮЩАЯ ГЛАВА РАНОБЭ"}
+                  </div>
+                  <div className="truncate font-display text-xl font-bold">
+                    {nextChapterTitle ??
+                      (isEn ? "Next Chapter" : "Следующая глава")}
+                  </div>
+                </div>
+                <ArrowRight className="h-5 w-5 shrink-0 transition-transform group-hover:translate-x-1" />
+              </button>
+            )}
+        </div>
+      </div>
+    );
+  }
+
+  // ============================================================================
   // MODE 3 & 4: VISUAL NOVEL (3-LAYER SPRITES + WEATHER) & INTERACTIVE COMIC (HOTSPOTS + REVEAL)
   // ============================================================================
   const backdropTile = tiledLayers[0]?.content.tiles[0];
@@ -1792,6 +2302,41 @@ export function ReaderViewport({
       ? { ...snapshot, canStepBack: true }
       : snapshot;
 
+  const effectiveDialogueTheme =
+    effectiveMode === "visualNovel"
+      ? {
+          bgType: snapshot.dialogueTheme?.bgType ?? "solid",
+          bgColor: snapshot.dialogueTheme?.bgColor ?? "#0b111c",
+          bgColorEnd: snapshot.dialogueTheme?.bgColorEnd,
+          bgOpacity: Math.round(
+            ((snapshot.dialogueTheme?.bgOpacity ?? 92) *
+              settings.vnBoxOpacity) /
+              100,
+          ),
+          frameImageUrl: snapshot.dialogueTheme?.frameImageUrl,
+          borderColor:
+            snapshot.dialogueTheme?.borderColor ?? "rgba(255,255,255,0.16)",
+          borderWidth: snapshot.dialogueTheme?.borderWidth ?? 1,
+          borderRadius: snapshot.dialogueTheme?.borderRadius ?? 8,
+          fontFamily: snapshot.dialogueTheme?.fontFamily ?? "sans",
+          customFontUrl: snapshot.dialogueTheme?.customFontUrl,
+          customFontName: snapshot.dialogueTheme?.customFontName,
+          fontSize: snapshot.dialogueTheme?.fontSize,
+          textColor: snapshot.dialogueTheme?.textColor ?? "#f3f5fa",
+          nameplatePos: snapshot.dialogueTheme?.nameplatePos ?? "left",
+          nameplateBg: snapshot.dialogueTheme?.nameplateBg ?? "#e2e8f0",
+          nameplateText: snapshot.dialogueTheme?.nameplateText ?? "#0f172a",
+          bottomOffset: snapshot.dialogueTheme?.bottomOffset ?? 14,
+        }
+      : snapshot.dialogueTheme;
+
+  const aspectRatioNum =
+    snapshot.stageAspect === "16:10"
+      ? 1.6
+      : snapshot.stageAspect === "4:3"
+        ? 1.3333
+        : 1.7778;
+
   const landscapeOverlayStyle = landscapeFullscreen
     ? isPortraitWindow
       ? {
@@ -1806,36 +2351,70 @@ export function ReaderViewport({
 
   const landscapeOverlayClass = landscapeFullscreen
     ? isPortraitWindow
-      ? "fixed top-1/2 left-1/2 z-[95] flex flex-col justify-center gap-2 overflow-y-auto bg-[#05070c] p-2.5 sm:p-4 shadow-2xl"
-      : "fixed inset-0 z-[95] flex flex-col justify-center gap-2.5 overflow-y-auto bg-[#05070c] p-3 sm:p-6"
+      ? "fixed top-1/2 left-1/2 z-[95] flex items-center justify-center overflow-hidden bg-black shadow-2xl"
+      : "fixed inset-0 z-[95] flex items-center justify-center overflow-hidden bg-black"
     : "mx-auto flex w-full flex-col gap-3.5";
 
   return (
     <div
       style={landscapeOverlayStyle}
+      onContextMenu={(e) => {
+        if (isArtworkProtected) e.preventDefault();
+      }}
       onTouchStart={handleTouchStart}
       onTouchEnd={handleTouchEnd}
       className={landscapeOverlayClass}
     >
-      {/* Top Bar: Mobile Landscape Fullscreen Toggle (`16:9`) */}
-      {!embedded && (
+      {/* Top Bar in Windowed Mode (`!landscapeFullscreen`) */}
+      {!embedded && !landscapeFullscreen && (
         <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
           <span className="truncate font-mono-tech uppercase tracking-wider text-[var(--koma-text-muted)]">
             {snapshot.title}
           </span>
 
-          {landscapeFullscreen ? (
-            <button
-              type="button"
-              onClick={exitLandscapeFullscreen}
-              className="inline-flex items-center gap-1.5 rounded-md border border-white/25 bg-black/80 px-3 py-1 font-semibold text-white hover:bg-rose-500/80 cursor-pointer"
-            >
-              <Minimize2 className="h-3.5 w-3.5" />
-              <span>
-                {isEn ? "Exit Fullscreen" : "Выйти из полного экрана"}
-              </span>
-            </button>
-          ) : (
+          <div className="flex items-center gap-1.5">
+            {effectiveMode === "visualNovel" && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => settings.setVnAutoPlay(!settings.vnAutoPlay)}
+                  className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 font-semibold cursor-pointer ${
+                    settings.vnAutoPlay
+                      ? "border-amber-400/70 bg-amber-500/20 text-amber-200"
+                      : "border-[var(--koma-border)] bg-[var(--koma-surface)] text-[var(--koma-text-muted)] hover:text-[var(--koma-text)]"
+                  }`}
+                >
+                  <Play className="h-3 w-3" />
+                  <span>{isEn ? "Auto" : "Авто"}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setVnBoxHidden((v) => !v)}
+                  title={isEn ? "Hide dialogue box (H)" : "Скрыть окно диалога (H)"}
+                  className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 font-semibold cursor-pointer ${
+                    vnBoxHidden
+                      ? "border-sky-400/70 bg-sky-500/20 text-sky-200"
+                      : "border-[var(--koma-border)] bg-[var(--koma-surface)] text-[var(--koma-text-muted)] hover:text-[var(--koma-text)]"
+                  }`}
+                >
+                  {vnBoxHidden ? (
+                    <Eye className="h-3 w-3" />
+                  ) : (
+                    <EyeOff className="h-3 w-3" />
+                  )}
+                  <span className="hidden sm:inline">
+                    {vnBoxHidden
+                      ? isEn
+                        ? "Show Box"
+                        : "Показать окно"
+                      : isEn
+                        ? "Hide UI (H)"
+                        : "Скрыть окно (H)"}
+                  </span>
+                </button>
+              </>
+            )}
+
             <button
               type="button"
               onClick={enterLandscapeFullscreen}
@@ -1844,13 +2423,13 @@ export function ReaderViewport({
               <Smartphone className="h-3.5 w-3.5 rotate-90 text-[var(--koma-accent)] sm:hidden" />
               <Maximize2 className="hidden h-3.5 w-3.5 text-[var(--koma-accent)] sm:inline" />
               <span className="sm:hidden">
-                {isEn ? "Landscape 16:9" : "Горизонтальный экран 16:9"}
+                {isEn ? "Landscape 16:9" : "На весь экран 16:9"}
               </span>
               <span className="hidden sm:inline">
                 {isEn ? "Fullscreen 16:9" : "Полный экран 16:9"}
               </span>
             </button>
-          )}
+          </div>
         </div>
       )}
 
@@ -1861,8 +2440,10 @@ export function ReaderViewport({
           animate={sceneMotion.animate}
           exit={sceneMotion.exit}
           transition={sceneMotion.transition}
-          className={`koma-gpu-layer relative mx-auto w-full overflow-hidden rounded-lg border border-[var(--koma-border-strong)] bg-[#070b12] shadow-2xl ${
-            landscapeFullscreen ? "max-w-5xl" : ""
+          className={`koma-gpu-layer relative mx-auto w-full overflow-hidden bg-[#070b12] shadow-2xl ${
+            landscapeFullscreen
+              ? "rounded-none border-0"
+              : "rounded-lg border border-[var(--koma-border-strong)]"
           }`}
           style={
             effectiveMode === "visualNovel"
@@ -1874,21 +2455,93 @@ export function ReaderViewport({
                         ? "4 / 3"
                         : "16 / 9",
                   maxWidth: landscapeFullscreen
-                    ? undefined
-                    : snapshot.stageAspect === "4:3"
-                      ? "min(100%, calc(78dvh * 1.3333))"
-                      : snapshot.stageAspect === "16:10"
-                        ? "min(100%, calc(78dvh * 1.6))"
-                        : "min(100%, calc(78dvh * 1.7778))",
+                    ? isPortraitWindow
+                      ? `min(100dvh, calc(100dvw * ${aspectRatioNum}))`
+                      : `min(100vw, calc(100dvh * ${aspectRatioNum}))`
+                    : `min(100%, calc(78dvh * ${aspectRatioNum}))`,
+                  maxHeight: landscapeFullscreen
+                    ? isPortraitWindow
+                      ? "100dvw"
+                      : "100dvh"
+                    : undefined,
                   ...(settings.brightness < 100
                     ? { filter: `brightness(${settings.brightness}%)` }
                     : {}),
                 }
-              : settings.brightness < 100
-                ? { filter: `brightness(${settings.brightness}%)` }
-                : undefined
+              : landscapeFullscreen
+                ? {
+                    maxHeight: isPortraitWindow ? "100dvw" : "100dvh",
+                    ...(settings.brightness < 100
+                      ? { filter: `brightness(${settings.brightness}%)` }
+                      : {}),
+                  }
+                : settings.brightness < 100
+                  ? { filter: `brightness(${settings.brightness}%)` }
+                  : undefined
           }
         >
+          {/* Floating In-Stage HUD Controls when in Fullscreen Mode */}
+          {landscapeFullscreen && !embedded && (
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="absolute right-3 top-3 z-40 flex items-center gap-1.5 rounded-full border border-white/15 bg-black/65 px-2.5 py-1 text-[11px] font-semibold text-white/90 shadow-xl backdrop-blur-md transition-opacity opacity-70 hover:opacity-100"
+            >
+              {(hasPrevNovelLines || snapshot.canStepBack) && (
+                <button
+                  type="button"
+                  onClick={handleSceneStepBack}
+                  className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 hover:bg-white/15 cursor-pointer"
+                >
+                  <ArrowLeft className="h-3 w-3" />
+                  <span className="hidden sm:inline">
+                    {isEn ? "Back" : "Назад"}
+                  </span>
+                </button>
+              )}
+              {effectiveMode === "visualNovel" && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => settings.setVnAutoPlay(!settings.vnAutoPlay)}
+                    className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 cursor-pointer ${
+                      settings.vnAutoPlay
+                        ? "bg-amber-500/30 text-amber-200"
+                        : "hover:bg-white/15"
+                    }`}
+                  >
+                    <Play className="h-3 w-3" />
+                    <span>{isEn ? "Auto" : "Авто"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setVnBoxHidden((v) => !v)}
+                    className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 cursor-pointer ${
+                      vnBoxHidden
+                        ? "bg-sky-500/30 text-sky-200"
+                        : "hover:bg-white/15"
+                    }`}
+                  >
+                    {vnBoxHidden ? (
+                      <Eye className="h-3 w-3" />
+                    ) : (
+                      <EyeOff className="h-3 w-3" />
+                    )}
+                    <span className="hidden sm:inline">
+                      {vnBoxHidden ? (isEn ? "UI" : "Окно") : "H"}
+                    </span>
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                onClick={exitLandscapeFullscreen}
+                className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2.5 py-0.5 text-white hover:bg-rose-500/80 cursor-pointer"
+              >
+                <Minimize2 className="h-3 w-3" />
+                <span>{isEn ? "Exit" : "Выход"}</span>
+              </button>
+            </div>
+          )}
           {/* Subtle Cutscene Auto-Advance Progress Indicator */}
           {canAutoCutsceneAdvance && (
             <div className="pointer-events-none absolute inset-x-0 top-0 z-35 h-1 bg-black/40 overflow-hidden">
@@ -1935,6 +2588,10 @@ export function ReaderViewport({
             {/* Layer 1: Background Artwork (+ Ken Burns / ZoomIn + Fixed-Stage Smart Fit) */}
             <div
               onClick={() => {
+                if (vnBoxHidden) {
+                  setVnBoxHidden(false);
+                  return;
+                }
                 if (progressiveActive && !allPanelsRevealed) {
                   setRevealedPanelsCount((c) => c + 1);
                   return;
@@ -2174,17 +2831,102 @@ export function ReaderViewport({
             );
           })}
 
-          {overlayDialogues.map((layer) => (
-            <DialogueOverlay
-              key={layer.id}
-              layer={layer}
-              characters={snapshot.characters}
-              customFontUrl={snapshot.dialogueTheme?.customFontUrl}
-              fontSize={settings.fontSize}
-            />
-          ))}
+          {!vnBoxHidden &&
+            overlayDialogues.map((layer) => (
+              <DialogueOverlay
+                key={layer.id}
+                layer={layer}
+                characters={snapshot.characters}
+                customFontUrl={snapshot.dialogueTheme?.customFontUrl}
+                fontSize={settings.fontSize}
+              />
+            ))}
 
-          {primaryNovel && (
+          {/* In-Stage Centered Choices & Puzzle Overlay when in Fullscreen Mode */}
+          {landscapeFullscreen && !vnBoxHidden && (
+            <>
+              {snapshot.kind === "puzzle" &&
+                snapshot.puzzle &&
+                !hasMoreNovelLines && (
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    className="absolute inset-x-4 top-14 z-35 mx-auto max-w-lg rounded-xl bg-[#090d16]/94 p-4 shadow-2xl backdrop-blur-md"
+                  >
+                    <PuzzleSolverCard
+                      key={`puz-fs-${snapshot.currentNodeId}`}
+                      puzzle={snapshot.puzzle}
+                      foundClueIds={foundClueIds}
+                      hasFailureEdge={Boolean(snapshot.hasPuzzleFailureEdge)}
+                      onResolve={(passed) => onResolvePuzzle?.(passed)}
+                    />
+                  </div>
+                )}
+
+              {navBarSnapshot.availableChoices.length > 0 &&
+                hotspotChoices.length === 0 && (
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    className="absolute inset-x-4 top-1/2 z-35 mx-auto flex max-w-xl -translate-y-1/2 flex-col gap-2.5"
+                  >
+                    {navBarSnapshot.availableChoices.map((choice, idx) => (
+                      <motion.button
+                        key={choice.edgeId}
+                        type="button"
+                        initial={{ opacity: 0, y: 8 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{ duration: 0.18, delay: idx * 0.04 }}
+                        onClick={() => onChoose(choice.edgeId)}
+                        className="group flex items-center gap-3 rounded-xl border border-white/20 bg-[#0b101b]/90 px-4 py-3 text-left text-white shadow-2xl backdrop-blur-md transition-all hover:border-[var(--koma-accent)] hover:bg-[var(--koma-accent)] cursor-pointer"
+                      >
+                        <span className="rounded bg-white/15 px-2 py-0.5 font-mono-tech text-xs font-bold group-hover:bg-white group-hover:text-black">
+                          {idx + 1}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="text-sm font-semibold leading-snug">
+                            {choice.label}
+                          </div>
+                          {choice.hint && (
+                            <div className="mt-0.5 text-xs text-white/70">
+                              {choice.hint}
+                            </div>
+                          )}
+                        </div>
+                      </motion.button>
+                    ))}
+                  </div>
+                )}
+
+              {!hasMoreNovelLines &&
+                !snapshot.canAdvanceNext &&
+                navBarSnapshot.availableChoices.length === 0 && (
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    className="absolute left-1/2 top-14 z-35 flex -translate-x-1/2 items-center gap-2 rounded-full border border-white/20 bg-[#0b101b]/90 px-4 py-2 text-xs text-white shadow-2xl backdrop-blur-md"
+                  >
+                    {onGoNextChapter ? (
+                      <Button
+                        variant="plate"
+                        size="sm"
+                        onClick={onGoNextChapter}
+                      >
+                        {nextChapterTitle ??
+                          (isEn ? "Next Chapter" : "Следующая глава")}
+                        <ArrowRight className="h-3.5 w-3.5" />
+                      </Button>
+                    ) : (
+                      <EndingBanner
+                        isEnding={snapshot.isEnding}
+                        totalEndingsCount={totalEndingsCount}
+                        discoveredEndingsCount={discoveredEndingsCount}
+                        onRestart={onRestart}
+                      />
+                    )}
+                  </div>
+                )}
+            </>
+          )}
+
+          {primaryNovel && !vnBoxHidden && (
             <motion.div
               key={`novel-line-${snapshot.currentNodeId}-${safeNovelIdx}`}
               initial={settings.reducedMotion ? false : { opacity: 0, y: 8 }}
@@ -2206,7 +2948,7 @@ export function ReaderViewport({
                     ? `${safeNovelIdx + 1} / ${novelDialogues.length}`
                     : undefined
                 }
-                theme={snapshot.dialogueTheme}
+                theme={effectiveDialogueTheme}
                 speakerColorOverride={activeSpeakerChar?.color}
                 baseFontSize={settings.fontSize}
                 onClick={handleSceneAdvance}
@@ -2216,31 +2958,49 @@ export function ReaderViewport({
         </motion.div>
       </AnimatePresence>
 
-      <div className="border border-[var(--koma-border)] bg-[var(--koma-surface)] p-4 sm:p-5 space-y-4">
-        {snapshot.kind === "puzzle" &&
-          snapshot.puzzle &&
-          !hasMoreNovelLines && (
-            <PuzzleSolverCard
-              key={`puz-${snapshot.currentNodeId}`}
-              puzzle={snapshot.puzzle}
-              foundClueIds={foundClueIds}
-              hasFailureEdge={Boolean(snapshot.hasPuzzleFailureEdge)}
-              onResolve={(passed) => onResolvePuzzle?.(passed)}
-            />
-          )}
+      {!landscapeFullscreen && (
+        <>
+          <div className="border border-[var(--koma-border)] bg-[var(--koma-surface)] p-4 sm:p-5 space-y-4">
+            {snapshot.kind === "puzzle" &&
+              snapshot.puzzle &&
+              !hasMoreNovelLines && (
+                <PuzzleSolverCard
+                  key={`puz-${snapshot.currentNodeId}`}
+                  puzzle={snapshot.puzzle}
+                  foundClueIds={foundClueIds}
+                  hasFailureEdge={Boolean(snapshot.hasPuzzleFailureEdge)}
+                  onResolve={(passed) => onResolvePuzzle?.(passed)}
+                />
+              )}
 
-        <ChoiceAndNavBar
-          snapshot={navBarSnapshot}
-          totalEndingsCount={totalEndingsCount}
-          discoveredEndingsCount={discoveredEndingsCount}
-          nextChapterTitle={nextChapterTitle}
-          onGoNextChapter={onGoNextChapter}
-          onAdvanceNext={handleSceneAdvance}
-          onChoose={onChoose}
-          onStepBack={handleSceneStepBack}
-          onRestart={onRestart}
-        />
-      </div>
+            <ChoiceAndNavBar
+              snapshot={navBarSnapshot}
+              totalEndingsCount={totalEndingsCount}
+              discoveredEndingsCount={discoveredEndingsCount}
+              nextChapterTitle={nextChapterTitle}
+              onGoNextChapter={onGoNextChapter}
+              onAdvanceNext={handleSceneAdvance}
+              onChoose={onChoose}
+              onStepBack={handleSceneStepBack}
+              onRestart={onRestart}
+            />
+          </div>
+
+          {!embedded &&
+            hasAfterword &&
+            !hasMoreNovelLines &&
+            !snapshot.canAdvanceNext &&
+            snapshot.availableChoices.length === 0 && (
+              <AuthorAfterwordCard
+                title={afterwordTitle}
+                text={afterwordText}
+                imageUrl={afterwordImageUrl}
+                authorName={authorName}
+                authorUsername={authorUsername}
+              />
+            )}
+        </>
+      )}
     </div>
   );
 }
@@ -2901,6 +3661,88 @@ function ChoiceAndNavBar({
             )}
           </div>
         </div>
+      )}
+    </div>
+  );
+}
+
+function AnimatedStripLoop({ url, alt }: { url: string; alt: string }) {
+  const clean = url.split("?")[0].toLowerCase();
+  const isVideo = clean.endsWith(".mp4") || clean.endsWith(".webm");
+  if (isVideo) {
+    return (
+      <video
+        src={url}
+        autoPlay
+        loop
+        muted
+        playsInline
+        draggable={false}
+        className="block w-full select-none"
+      />
+    );
+  }
+  return (
+    <img
+      src={url}
+      alt={alt}
+      draggable={false}
+      className="block w-full select-none"
+    />
+  );
+}
+
+function AuthorAfterwordCard({
+  title,
+  text,
+  imageUrl,
+  authorName,
+  authorUsername,
+}: {
+  title?: string;
+  text?: string;
+  imageUrl?: string;
+  authorName?: string;
+  authorUsername?: string;
+}) {
+  const isEn = useLocaleStore((s) => s.locale) === "en";
+  return (
+    <div className="rounded-2xl border border-[var(--koma-accent)]/35 bg-[var(--koma-surface)] p-4 sm:p-5 space-y-3 shadow-lg">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <div className="font-mono-tech text-[10px] font-bold uppercase tracking-widest text-[var(--koma-accent)]">
+            {isEn ? "CREATOR AFTERWORD" : "ПОСЛЕСЛОВИЕ АВТОРА"}
+          </div>
+          <h3 className="font-display text-lg sm:text-xl font-bold text-[var(--koma-text)]">
+            {title?.trim() ||
+              (isEn ? "Thanks for reading!" : "Спасибо за чтение главы!")}
+          </h3>
+        </div>
+        {authorUsername && (
+          <Link
+            to={`/profile/${authorUsername}`}
+            className="rounded-lg border border-[var(--koma-border-strong)] bg-[var(--koma-bg)] px-3 py-1.5 text-xs font-semibold text-[var(--koma-text)] hover:border-[var(--koma-accent)] hover:text-[var(--koma-accent)]"
+          >
+            {authorName ? `${authorName} (@${authorUsername})` : `@${authorUsername}`}
+          </Link>
+        )}
+      </div>
+
+      {imageUrl && (
+        <div className="overflow-hidden rounded-xl border border-[var(--koma-border)] bg-black/20">
+          <img
+            src={imageUrl}
+            alt={title || "Afterword"}
+            draggable={false}
+            className="max-h-[420px] w-full object-contain select-none"
+          />
+        </div>
+      )}
+
+      {text?.trim() && (
+        <p className="whitespace-pre-line text-xs sm:text-sm leading-relaxed text-[var(--koma-text)]/90">
+          {text}
+        </p>
       )}
     </div>
   );

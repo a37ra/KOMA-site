@@ -28,13 +28,17 @@ import { useStudioLocale } from "@/lib/studioI18n";
 import {
   useReaderSettingsStore,
   type DirectionOverride,
+  type LnFontFamily,
+  type LnPaperTheme,
   type PageFitMode,
   type ReaderThemeMode,
   type TapZoneScope,
+  type VnTextSpeedPreset,
 } from "@/store/readerSettingsStore";
 import type {
   BranchMapSnapshot,
   DialogueLogEntry,
+  RenderMode,
   SaveSlotDto,
 } from "@/types/koma";
 
@@ -370,14 +374,20 @@ export function ReaderSettingsModal({
   open,
   onOpenChange,
   allowAudio = true,
+  effectiveFormat,
 }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
   allowAudio?: boolean;
+  effectiveFormat?: RenderMode;
 }) {
   const { tr } = useStudioLocale();
   const settings = useReaderSettingsStore();
   const [hotkeysOpen, setHotkeysOpen] = useState(false);
+
+  const isVisualNovel = effectiveFormat === "visualNovel";
+  const isLightNovel = effectiveFormat === "lightNovel";
+  const isComicOrManga = !isVisualNovel && !isLightNovel;
 
   useEffect(() => {
     if (!open) return;
@@ -394,7 +404,7 @@ export function ReaderSettingsModal({
     <AnimatePresence>
       {open && (
         <div className="fixed inset-0 z-50 flex justify-end">
-          {/* Subtle click-away backdrop keeping manga page clearly visible on the left */}
+          {/* Subtle click-away backdrop keeping content clearly visible on the left */}
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
@@ -413,9 +423,24 @@ export function ReaderSettingsModal({
           >
             {/* Drawer Header */}
             <div className="flex items-center justify-between border-b border-white/10 px-4 py-3.5">
-              <div className="flex items-center gap-2 font-bold text-sm">
-                <Sliders className="h-4 w-4 text-[var(--koma-accent)]" />
-                <span>{tr("Настройки читалки", "Reader Settings")}</span>
+              <div>
+                <div className="flex items-center gap-2 font-bold text-sm">
+                  <Sliders className="h-4 w-4 text-[var(--koma-accent)]" />
+                  <span>
+                    {isVisualNovel
+                      ? tr("Настройки новеллы", "Visual Novel Settings")
+                      : isLightNovel
+                        ? tr("Настройки ранобэ", "Light Novel Settings")
+                        : tr("Настройки читалки", "Reader Settings")}
+                  </span>
+                </div>
+                <div className="mt-0.5 text-[10px] text-white/50">
+                  {isVisualNovel
+                    ? tr("Текст, авточтение, прозрачность окна и звук", "Text speed, auto-play, dialogue box, and audio")
+                    : isLightNovel
+                      ? tr("Книжная вёрстка, шрифт, интервал и бумага", "Book typography, font, spacing, and paper")
+                      : tr("Режим листания, масштаб страниц и яркость", "Page direction, fit mode, and brightness")}
+                </div>
               </div>
               <button
                 type="button"
@@ -429,264 +454,640 @@ export function ReaderSettingsModal({
 
             {/* Scrollable Controls Body */}
             <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4 text-xs">
-              {/* 1. Reading Mode */}
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <span className="font-semibold text-white/85">
-                    {tr("Режим чтения", "Reading Mode")}
-                  </span>
-                  {settings.directionOverride !== "auto" && (
-                    <button
-                      type="button"
-                      onClick={() => settings.setDirectionOverride("auto")}
-                      className="text-[11px] font-semibold text-[var(--koma-accent-soft)] hover:underline cursor-pointer"
-                    >
-                      {tr("Сбросить (Авто)", "Reset (Auto)")}
-                    </button>
-                  )}
-                </div>
-                <div className="grid grid-cols-3 gap-1 rounded-xl bg-[#20232d] p-1">
-                  {(
-                    [
-                      ["ltr", tr("Горизонт.", "Horizontal")],
-                      ["rtl", tr("Манга RTL", "Manga RTL")],
-                      ["scroll", tr("Полоса", "Webtoon")],
-                    ] as [DirectionOverride, string][]
-                  ).map(([modeId, lbl]) => {
-                    const active = settings.directionOverride === modeId;
-                    return (
-                      <button
-                        key={modeId}
-                        type="button"
-                        onClick={() => settings.setDirectionOverride(modeId)}
-                        className={`rounded-lg py-2 px-1.5 text-[11px] font-semibold transition-colors cursor-pointer ${
-                          active
-                            ? "bg-[#353a4a] text-white shadow-xs"
-                            : "text-white/65 hover:text-white"
-                        }`}
-                      >
-                        {lbl}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* 2. Reader Theme */}
-              <div className="space-y-1.5">
-                <span className="block font-semibold text-white/85">
-                  {tr("Тема чтения", "Reader Theme")}
-                </span>
-                <div className="grid grid-cols-4 gap-1 rounded-xl bg-[#20232d] p-1">
-                  {(
-                    [
-                      ["dark", tr("Тёмная", "Dark")],
-                      ["light", tr("Светлая", "Light")],
-                      ["oled", "OLED"],
-                      ["site", tr("Тема сайта", "Site")],
-                    ] as [ReaderThemeMode, string][]
-                  ).map(([thId, lbl]) => {
-                    const active = settings.readerTheme === thId;
-                    return (
-                      <button
-                        key={thId}
-                        type="button"
-                        onClick={() => settings.setReaderTheme(thId)}
-                        className={`rounded-lg py-2 px-1 text-[11px] font-semibold transition-colors cursor-pointer ${
-                          active
-                            ? "bg-[#353a4a] text-white shadow-xs"
-                            : "text-white/65 hover:text-white"
-                        }`}
-                      >
-                        {lbl}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* 3. Page Switch Tap Area */}
-              <div className="space-y-1.5">
-                <span className="block font-semibold text-white/85">
-                  {tr("Область переключения страниц", "Page Tap Area")}
-                </span>
-                <div className="grid grid-cols-2 gap-1 rounded-xl bg-[#20232d] p-1">
-                  {(
-                    [
-                      ["image", tr("Изображение", "Image")],
-                      ["screen", tr("Весь экран", "Full Screen")],
-                    ] as [TapZoneScope, string][]
-                  ).map(([scopeId, lbl]) => {
-                    const active = settings.tapZoneScope === scopeId;
-                    return (
-                      <button
-                        key={scopeId}
-                        type="button"
-                        onClick={() => settings.setTapZoneScope(scopeId)}
-                        className={`rounded-lg py-2 text-[11px] font-semibold transition-colors cursor-pointer ${
-                          active
-                            ? "bg-[#353a4a] text-white shadow-xs"
-                            : "text-white/65 hover:text-white"
-                        }`}
-                      >
-                        {lbl}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* 4. Fit Images */}
-              <div className="space-y-1.5">
-                <span className="block font-semibold text-white/85">
-                  {tr("Вместить изображения", "Image Fit")}
-                </span>
-                <div className="grid grid-cols-2 gap-1 rounded-xl bg-[#20232d] p-1">
-                  {(
-                    [
-                      ["width", tr("По ширине", "Fit Width")],
-                      ["height", tr("По высоте экрана", "Fit Screen Height")],
-                    ] as [PageFitMode, string][]
-                  ).map(([fitId, lbl]) => {
-                    const active = settings.pageFit === fitId;
-                    return (
-                      <button
-                        key={fitId}
-                        type="button"
-                        onClick={() => settings.setPageFit(fitId)}
-                        className={`rounded-lg py-2 text-[11px] font-semibold transition-colors cursor-pointer ${
-                          active
-                            ? "bg-[#353a4a] text-white shadow-xs"
-                            : "text-white/65 hover:text-white"
-                        }`}
-                      >
-                        {lbl}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* 5. Upscale Small Images */}
-              <div className="space-y-1.5">
-                <span className="block font-semibold text-white/85">
-                  {tr("Увеличение изображений", "Upscale Images")}
-                </span>
-                <div className="grid grid-cols-2 gap-1 rounded-xl bg-[#20232d] p-1">
-                  {(
-                    [
-                      [false, tr("Не увеличивать", "Original")],
-                      [true, tr("Растягивать", "Upscale")],
-                    ] as [boolean, string][]
-                  ).map(([val, lbl]) => {
-                    const active = settings.upscaleImages === val;
-                    return (
-                      <button
-                        key={String(val)}
-                        type="button"
-                        onClick={() => settings.setUpscaleImages(val)}
-                        className={`rounded-lg py-2 text-[11px] font-semibold transition-colors cursor-pointer ${
-                          active
-                            ? "bg-[#353a4a] text-white shadow-xs"
-                            : "text-white/65 hover:text-white"
-                        }`}
-                      >
-                        {lbl}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* 6. Brightness Slider */}
-              <div className="rounded-xl bg-[#20232d] p-3 space-y-2">
-                <div className="flex items-center justify-between font-semibold">
-                  <span>
-                    {tr(`Яркость ${settings.brightness}%`, `Brightness ${settings.brightness}%`)}
-                  </span>
-                  {settings.brightness !== 100 && (
-                    <button
-                      type="button"
-                      onClick={() => settings.setBrightness(100)}
-                      className="text-[10px] text-amber-400 hover:underline cursor-pointer"
-                    >
-                      100%
-                    </button>
-                  )}
-                </div>
-                <input
-                  type="range"
-                  min={35}
-                  max={100}
-                  value={settings.brightness}
-                  onChange={(e) => settings.setBrightness(Number(e.target.value))}
-                  className="w-full accent-amber-500 cursor-pointer"
-                />
-              </div>
-
-              {/* 7. Container Width Slider */}
-              <div className="rounded-xl bg-[#20232d] p-3 space-y-2">
-                <div className="flex items-center justify-between font-semibold">
-                  <span>
-                    {tr(
-                      `Ширина контейнера ${widthPct}% (${settings.maxStripWidth}px)`,
-                      `Container Width ${widthPct}% (${settings.maxStripWidth}px)`,
-                    )}
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={520}
-                  max={1440}
-                  step={20}
-                  value={settings.maxStripWidth}
-                  onChange={(e) => settings.setMaxStripWidth(Number(e.target.value))}
-                  className="w-full accent-amber-500 cursor-pointer"
-                />
-              </div>
-
-              {/* 8. Hide Page Numbers Switch */}
-              <label className="flex items-center justify-between rounded-xl bg-[#20232d] px-3.5 py-3 font-semibold cursor-pointer">
-                <span>{tr("Скрыть номер страниц", "Hide Page Counter")}</span>
-                <input
-                  type="checkbox"
-                  checked={settings.hidePageNumbers}
-                  onChange={(e) => settings.setHidePageNumbers(e.target.checked)}
-                  className="h-4 w-4 accent-amber-500 cursor-pointer"
-                />
-              </label>
-
-              {/* 9. Dialogue Font Size & Audio (for VN / Hybrid) */}
-              {allowAudio && (
-                <div className="rounded-xl bg-[#20232d] p-3 space-y-3">
-                  <div>
-                    <div className="font-semibold mb-1.5">
-                      {tr(
-                        `Размер текста реплик (${settings.fontSize}px)`,
-                        `Dialogue Font Size (${settings.fontSize}px)`,
-                      )}
-                    </div>
-                    <div className="grid grid-cols-4 gap-1">
-                      {[14, 16, 19, 22].map((sz) => (
-                        <button
-                          key={sz}
-                          type="button"
-                          onClick={() => settings.setFontSize(sz)}
-                          className={`rounded-lg py-1.5 font-semibold cursor-pointer ${
-                            settings.fontSize === sz
-                              ? "bg-[var(--koma-accent)] text-white"
-                              : "bg-[#16181f] text-white/70"
-                          }`}
-                        >
-                          {sz}px
-                        </button>
-                      ))}
+              {/* ============================================================
+                  A. VISUAL NOVEL DEDICATED SETTINGS
+                  ============================================================ */}
+              {isVisualNovel && (
+                <>
+                  {/* VN 1. Text Typing Speed */}
+                  <div className="space-y-1.5">
+                    <span className="block font-semibold text-white/85">
+                      {tr("Скорость вывода текста", "Text Typing Speed")}
+                    </span>
+                    <div className="grid grid-cols-4 gap-1 rounded-xl bg-[#20232d] p-1">
+                      {(
+                        [
+                          ["instant", tr("Мгнов.", "Instant")],
+                          ["fast", tr("Быстро", "Fast")],
+                          ["normal", tr("Обычная", "Normal")],
+                          ["slow", tr("Плавно", "Slow")],
+                        ] as [VnTextSpeedPreset, string][]
+                      ).map(([spId, lbl]) => {
+                        const active = settings.vnTextSpeed === spId;
+                        return (
+                          <button
+                            key={spId}
+                            type="button"
+                            onClick={() => settings.setVnTextSpeed(spId)}
+                            className={`rounded-lg py-2 px-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+                              active
+                                ? "bg-[#353a4a] text-white shadow-xs"
+                                : "text-white/65 hover:text-white"
+                            }`}
+                          >
+                            {lbl}
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-between border-t border-white/10 pt-2.5">
+                  {/* VN 2. Auto-Read Mode + Delay */}
+                  <div className="rounded-xl bg-[#20232d] p-3 space-y-2.5">
+                    <label className="flex items-center justify-between font-semibold cursor-pointer">
+                      <span>{tr("Авточтение реплик", "Auto-Advance Dialogue")}</span>
+                      <input
+                        type="checkbox"
+                        checked={settings.vnAutoPlay}
+                        onChange={(e) => settings.setVnAutoPlay(e.target.checked)}
+                        className="h-4 w-4 accent-amber-500 cursor-pointer"
+                      />
+                    </label>
+                    <div className="space-y-1 border-t border-white/10 pt-2">
+                      <div className="flex items-center justify-between text-[11px] text-white/70">
+                        <span>{tr("Пауза после реплики", "Auto-advance delay")}</span>
+                        <span className="font-mono-tech text-white">
+                          {settings.vnAutoDelaySec.toFixed(1)}{tr(" сек", "s")}
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={1}
+                        max={8}
+                        step={0.5}
+                        value={settings.vnAutoDelaySec}
+                        onChange={(e) =>
+                          settings.setVnAutoDelaySec(Number(e.target.value))
+                        }
+                        className="w-full accent-amber-500 cursor-pointer"
+                      />
+                    </div>
+                  </div>
+
+                  {/* VN 3. Dialogue Font Size & Box Opacity */}
+                  <div className="rounded-xl bg-[#20232d] p-3 space-y-3">
+                    <div>
+                      <div className="font-semibold mb-1.5">
+                        {tr(
+                          `Размер текста реплик (${settings.fontSize}px)`,
+                          `Dialogue Font Size (${settings.fontSize}px)`,
+                        )}
+                      </div>
+                      <div className="grid grid-cols-4 gap-1">
+                        {[14, 16, 19, 22].map((sz) => (
+                          <button
+                            key={sz}
+                            type="button"
+                            onClick={() => settings.setFontSize(sz)}
+                            className={`rounded-lg py-1.5 font-semibold cursor-pointer ${
+                              settings.fontSize === sz
+                                ? "bg-[var(--koma-accent)] text-white"
+                                : "bg-[#16181f] text-white/70"
+                            }`}
+                          >
+                            {sz}px
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="border-t border-white/10 pt-2.5 space-y-1">
+                      <div className="flex items-center justify-between text-[11px] text-white/75">
+                        <span>
+                          {tr("Плотность плашки диалога", "Dialogue Box Opacity")}
+                        </span>
+                        <span className="font-mono-tech text-white">
+                          {settings.vnBoxOpacity}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={35}
+                        max={100}
+                        value={settings.vnBoxOpacity}
+                        onChange={(e) =>
+                          settings.setVnBoxOpacity(Number(e.target.value))
+                        }
+                        className="w-full accent-amber-500 cursor-pointer"
+                      />
+                    </div>
+                  </div>
+
+                  {/* VN 4. Backdrop Theme & Brightness */}
+                  <div className="space-y-1.5">
+                    <span className="block font-semibold text-white/85">
+                      {tr("Фон вокруг окна сцены", "Backdrop Theme")}
+                    </span>
+                    <div className="grid grid-cols-3 gap-1 rounded-xl bg-[#20232d] p-1">
+                      {(
+                        [
+                          ["dark", tr("Тёмная", "Dark")],
+                          ["oled", "OLED"],
+                          ["site", tr("Тема сайта", "Site")],
+                        ] as [ReaderThemeMode, string][]
+                      ).map(([thId, lbl]) => {
+                        const active = settings.readerTheme === thId;
+                        return (
+                          <button
+                            key={thId}
+                            type="button"
+                            onClick={() => settings.setReaderTheme(thId)}
+                            className={`rounded-lg py-2 px-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+                              active
+                                ? "bg-[#353a4a] text-white shadow-xs"
+                                : "text-white/65 hover:text-white"
+                            }`}
+                          >
+                            {lbl}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl bg-[#20232d] p-3 space-y-2">
+                    <div className="flex items-center justify-between font-semibold">
+                      <span>
+                        {tr(
+                          `Яркость сцены ${settings.brightness}%`,
+                          `Stage Brightness ${settings.brightness}%`,
+                        )}
+                      </span>
+                      {settings.brightness !== 100 && (
+                        <button
+                          type="button"
+                          onClick={() => settings.setBrightness(100)}
+                          className="text-[10px] text-amber-400 hover:underline cursor-pointer"
+                        >
+                          100%
+                        </button>
+                      )}
+                    </div>
+                    <input
+                      type="range"
+                      min={35}
+                      max={100}
+                      value={settings.brightness}
+                      onChange={(e) =>
+                        settings.setBrightness(Number(e.target.value))
+                      }
+                      className="w-full accent-amber-500 cursor-pointer"
+                    />
+                  </div>
+
+                  <label className="flex items-center justify-between rounded-xl bg-[#20232d] px-3.5 py-3 font-semibold cursor-pointer">
+                    <span>
+                      {tr("Упростить анимации и погоду", "Reduce Motion & Weather")}
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={settings.reducedMotion}
+                      onChange={(e) => settings.setReducedMotion(e.target.checked)}
+                      className="h-4 w-4 accent-amber-500 cursor-pointer"
+                    />
+                  </label>
+                </>
+              )}
+
+              {/* ============================================================
+                  B. LIGHT NOVEL / RANOBE DEDICATED SETTINGS
+                  ============================================================ */}
+              {isLightNovel && (
+                <>
+                  {/* LN 1. Paper Theme */}
+                  <div className="space-y-1.5">
+                    <span className="block font-semibold text-white/85">
+                      {tr("Цвет книжного листа", "Page Paper Theme")}
+                    </span>
+                    <div className="grid grid-cols-4 gap-1 rounded-xl bg-[#20232d] p-1">
+                      {(
+                        [
+                          ["dark", tr("Ночь", "Dark")],
+                          ["paper", tr("Бумага", "Paper")],
+                          ["sepia", tr("Сепия", "Sepia")],
+                          ["oled", "OLED"],
+                        ] as [LnPaperTheme, string][]
+                      ).map(([pId, lbl]) => {
+                        const active = settings.lnPaperTheme === pId;
+                        return (
+                          <button
+                            key={pId}
+                            type="button"
+                            onClick={() => settings.setLnPaperTheme(pId)}
+                            className={`rounded-lg py-2 px-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+                              active
+                                ? "bg-[#353a4a] text-white shadow-xs"
+                                : "text-white/65 hover:text-white"
+                            }`}
+                          >
+                            {lbl}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* LN 2. Book Font Family */}
+                  <div className="space-y-1.5">
+                    <span className="block font-semibold text-white/85">
+                      {tr("Шрифт текста", "Book Font Family")}
+                    </span>
+                    <div className="grid grid-cols-3 gap-1 rounded-xl bg-[#20232d] p-1">
+                      {(
+                        [
+                          ["serif", tr("Антиква", "Serif")],
+                          ["sans", tr("Гротеск", "Sans")],
+                          ["mono", tr("Моно", "Mono")],
+                        ] as [LnFontFamily, string][]
+                      ).map(([fId, lbl]) => {
+                        const active = settings.lnFontFamily === fId;
+                        return (
+                          <button
+                            key={fId}
+                            type="button"
+                            onClick={() => settings.setLnFontFamily(fId)}
+                            className={`rounded-lg py-2 px-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+                              active
+                                ? "bg-[#353a4a] text-white shadow-xs"
+                                : "text-white/65 hover:text-white"
+                            }`}
+                          >
+                            {lbl}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* LN 3. Font Size & Line Height */}
+                  <div className="rounded-xl bg-[#20232d] p-3 space-y-3">
+                    <div>
+                      <div className="font-semibold mb-1.5">
+                        {tr(
+                          `Размер шрифта (${settings.fontSize}px)`,
+                          `Font Size (${settings.fontSize}px)`,
+                        )}
+                      </div>
+                      <div className="grid grid-cols-5 gap-1">
+                        {[15, 17, 19, 22, 25].map((sz) => (
+                          <button
+                            key={sz}
+                            type="button"
+                            onClick={() => settings.setFontSize(sz)}
+                            className={`rounded-lg py-1.5 font-semibold cursor-pointer ${
+                              settings.fontSize === sz
+                                ? "bg-[var(--koma-accent)] text-white"
+                                : "bg-[#16181f] text-white/70"
+                            }`}
+                          >
+                            {sz}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="border-t border-white/10 pt-2.5">
+                      <div className="font-semibold mb-1.5">
+                        {tr("Межстрочный интервал", "Line Spacing")}
+                      </div>
+                      <div className="grid grid-cols-3 gap-1">
+                        {(
+                          [
+                            [1.55, tr("Плотно", "Compact")],
+                            [1.8, tr("Комфорт", "Comfort")],
+                            [2.05, tr("Воздух", "Airy")],
+                          ] as [number, string][]
+                        ).map(([lh, lbl]) => (
+                          <button
+                            key={lh}
+                            type="button"
+                            onClick={() => settings.setLnLineHeight(lh)}
+                            className={`rounded-lg py-1.5 font-semibold cursor-pointer ${
+                              Math.abs(settings.lnLineHeight - lh) < 0.05
+                                ? "bg-[#353a4a] text-white"
+                                : "bg-[#16181f] text-white/70"
+                            }`}
+                          >
+                            {lbl}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* LN 4. Column Width & Brightness */}
+                  <div className="rounded-xl bg-[#20232d] p-3 space-y-2">
+                    <div className="flex items-center justify-between font-semibold">
+                      <span>
+                        {tr(
+                          `Ширина колонки (${Math.min(980, Math.max(560, settings.maxStripWidth))}px)`,
+                          `Column Width (${Math.min(980, Math.max(560, settings.maxStripWidth))}px)`,
+                        )}
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={560}
+                      max={980}
+                      step={20}
+                      value={Math.min(980, Math.max(560, settings.maxStripWidth))}
+                      onChange={(e) =>
+                        settings.setMaxStripWidth(Number(e.target.value))
+                      }
+                      className="w-full accent-amber-500 cursor-pointer"
+                    />
+                  </div>
+
+                  <div className="rounded-xl bg-[#20232d] p-3 space-y-2">
+                    <div className="flex items-center justify-between font-semibold">
+                      <span>
+                        {tr(
+                          `Яркость ${settings.brightness}%`,
+                          `Brightness ${settings.brightness}%`,
+                        )}
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={35}
+                      max={100}
+                      value={settings.brightness}
+                      onChange={(e) =>
+                        settings.setBrightness(Number(e.target.value))
+                      }
+                      className="w-full accent-amber-500 cursor-pointer"
+                    />
+                  </div>
+                </>
+              )}
+
+              {/* ============================================================
+                  C. MANGA / COMIC / WEBTOON / HYBRID SETTINGS
+                  ============================================================ */}
+              {isComicOrManga && (
+                <>
+                  {/* 1. Reading Mode */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold text-white/85">
+                        {tr("Режим чтения", "Reading Mode")}
+                      </span>
+                      {settings.directionOverride !== "auto" && (
+                        <button
+                          type="button"
+                          onClick={() => settings.setDirectionOverride("auto")}
+                          className="text-[11px] font-semibold text-[var(--koma-accent-soft)] hover:underline cursor-pointer"
+                        >
+                          {tr("Сбросить (Авто)", "Reset (Auto)")}
+                        </button>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-3 gap-1 rounded-xl bg-[#20232d] p-1">
+                      {(
+                        [
+                          ["ltr", tr("Горизонт.", "Horizontal")],
+                          ["rtl", tr("Манга RTL", "Manga RTL")],
+                          ["scroll", tr("Полоса", "Webtoon")],
+                        ] as [DirectionOverride, string][]
+                      ).map(([modeId, lbl]) => {
+                        const active = settings.directionOverride === modeId;
+                        return (
+                          <button
+                            key={modeId}
+                            type="button"
+                            onClick={() => settings.setDirectionOverride(modeId)}
+                            className={`rounded-lg py-2 px-1.5 text-[11px] font-semibold transition-colors cursor-pointer ${
+                              active
+                                ? "bg-[#353a4a] text-white shadow-xs"
+                                : "text-white/65 hover:text-white"
+                            }`}
+                          >
+                            {lbl}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* 2. Reader Theme */}
+                  <div className="space-y-1.5">
+                    <span className="block font-semibold text-white/85">
+                      {tr("Тема чтения", "Reader Theme")}
+                    </span>
+                    <div className="grid grid-cols-4 gap-1 rounded-xl bg-[#20232d] p-1">
+                      {(
+                        [
+                          ["dark", tr("Тёмная", "Dark")],
+                          ["light", tr("Светлая", "Light")],
+                          ["oled", "OLED"],
+                          ["site", tr("Тема сайта", "Site")],
+                        ] as [ReaderThemeMode, string][]
+                      ).map(([thId, lbl]) => {
+                        const active = settings.readerTheme === thId;
+                        return (
+                          <button
+                            key={thId}
+                            type="button"
+                            onClick={() => settings.setReaderTheme(thId)}
+                            className={`rounded-lg py-2 px-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+                              active
+                                ? "bg-[#353a4a] text-white shadow-xs"
+                                : "text-white/65 hover:text-white"
+                            }`}
+                          >
+                            {lbl}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* 3. Page Switch Tap Area */}
+                  <div className="space-y-1.5">
+                    <span className="block font-semibold text-white/85">
+                      {tr("Область переключения страниц", "Page Tap Area")}
+                    </span>
+                    <div className="grid grid-cols-2 gap-1 rounded-xl bg-[#20232d] p-1">
+                      {(
+                        [
+                          ["image", tr("Изображение", "Image")],
+                          ["screen", tr("Весь экран", "Full Screen")],
+                        ] as [TapZoneScope, string][]
+                      ).map(([scopeId, lbl]) => {
+                        const active = settings.tapZoneScope === scopeId;
+                        return (
+                          <button
+                            key={scopeId}
+                            type="button"
+                            onClick={() => settings.setTapZoneScope(scopeId)}
+                            className={`rounded-lg py-2 text-[11px] font-semibold transition-colors cursor-pointer ${
+                              active
+                                ? "bg-[#353a4a] text-white shadow-xs"
+                                : "text-white/65 hover:text-white"
+                            }`}
+                          >
+                            {lbl}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* 4. Fit Images */}
+                  <div className="space-y-1.5">
+                    <span className="block font-semibold text-white/85">
+                      {tr("Вместить изображения", "Image Fit")}
+                    </span>
+                    <div className="grid grid-cols-2 gap-1 rounded-xl bg-[#20232d] p-1">
+                      {(
+                        [
+                          ["width", tr("По ширине", "Fit Width")],
+                          ["height", tr("По высоте экрана", "Fit Screen Height")],
+                        ] as [PageFitMode, string][]
+                      ).map(([fitId, lbl]) => {
+                        const active = settings.pageFit === fitId;
+                        return (
+                          <button
+                            key={fitId}
+                            type="button"
+                            onClick={() => settings.setPageFit(fitId)}
+                            className={`rounded-lg py-2 text-[11px] font-semibold transition-colors cursor-pointer ${
+                              active
+                                ? "bg-[#353a4a] text-white shadow-xs"
+                                : "text-white/65 hover:text-white"
+                            }`}
+                          >
+                            {lbl}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* 5. Upscale Small Images */}
+                  <div className="space-y-1.5">
+                    <span className="block font-semibold text-white/85">
+                      {tr("Увеличение изображений", "Upscale Images")}
+                    </span>
+                    <div className="grid grid-cols-2 gap-1 rounded-xl bg-[#20232d] p-1">
+                      {(
+                        [
+                          [false, tr("Не увеличивать", "Original")],
+                          [true, tr("Растягивать", "Upscale")],
+                        ] as [boolean, string][]
+                      ).map(([val, lbl]) => {
+                        const active = settings.upscaleImages === val;
+                        return (
+                          <button
+                            key={String(val)}
+                            type="button"
+                            onClick={() => settings.setUpscaleImages(val)}
+                            className={`rounded-lg py-2 text-[11px] font-semibold transition-colors cursor-pointer ${
+                              active
+                                ? "bg-[#353a4a] text-white shadow-xs"
+                                : "text-white/65 hover:text-white"
+                            }`}
+                          >
+                            {lbl}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* 6. Brightness Slider */}
+                  <div className="rounded-xl bg-[#20232d] p-3 space-y-2">
+                    <div className="flex items-center justify-between font-semibold">
+                      <span>
+                        {tr(`Яркость ${settings.brightness}%`, `Brightness ${settings.brightness}%`)}
+                      </span>
+                      {settings.brightness !== 100 && (
+                        <button
+                          type="button"
+                          onClick={() => settings.setBrightness(100)}
+                          className="text-[10px] text-amber-400 hover:underline cursor-pointer"
+                        >
+                          100%
+                        </button>
+                      )}
+                    </div>
+                    <input
+                      type="range"
+                      min={35}
+                      max={100}
+                      value={settings.brightness}
+                      onChange={(e) => settings.setBrightness(Number(e.target.value))}
+                      className="w-full accent-amber-500 cursor-pointer"
+                    />
+                  </div>
+
+                  {/* 7. Container Width Slider */}
+                  <div className="rounded-xl bg-[#20232d] p-3 space-y-2">
+                    <div className="flex items-center justify-between font-semibold">
+                      <span>
+                        {tr(
+                          `Ширина контейнера ${widthPct}% (${settings.maxStripWidth}px)`,
+                          `Container Width ${widthPct}% (${settings.maxStripWidth}px)`,
+                        )}
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={520}
+                      max={1440}
+                      step={20}
+                      value={settings.maxStripWidth}
+                      onChange={(e) => settings.setMaxStripWidth(Number(e.target.value))}
+                      className="w-full accent-amber-500 cursor-pointer"
+                    />
+                  </div>
+
+                  {/* 8. Hide Page Numbers Switch */}
+                  <label className="flex items-center justify-between rounded-xl bg-[#20232d] px-3.5 py-3 font-semibold cursor-pointer">
+                    <span>{tr("Скрыть номер страниц", "Hide Page Counter")}</span>
+                    <input
+                      type="checkbox"
+                      checked={settings.hidePageNumbers}
+                      onChange={(e) => settings.setHidePageNumbers(e.target.checked)}
+                      className="h-4 w-4 accent-amber-500 cursor-pointer"
+                    />
+                  </label>
+                </>
+              )}
+
+              {/* Shared Audio Block (VN, Light Novel, Hybrid, or Webtoon with BGM) */}
+              {allowAudio && (
+                <div className="rounded-xl bg-[#20232d] p-3 space-y-3">
+                  {effectiveFormat === "hybridComic" && (
+                    <div>
+                      <div className="font-semibold mb-1.5">
+                        {tr(
+                          `Размер текста реплик (${settings.fontSize}px)`,
+                          `Dialogue Font Size (${settings.fontSize}px)`,
+                        )}
+                      </div>
+                      <div className="grid grid-cols-4 gap-1">
+                        {[14, 16, 19, 22].map((sz) => (
+                          <button
+                            key={sz}
+                            type="button"
+                            onClick={() => settings.setFontSize(sz)}
+                            className={`rounded-lg py-1.5 font-semibold cursor-pointer ${
+                              settings.fontSize === sz
+                                ? "bg-[var(--koma-accent)] text-white"
+                                : "bg-[#16181f] text-white/70"
+                            }`}
+                          >
+                            {sz}px
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-between">
                     <span className="font-semibold">
-                      {tr("Звук сцен", "Scene Audio")}
+                      {tr("Звук и атмосфера", "Scene Audio")}
                     </span>
                     <Button
                       size="sm"
@@ -707,7 +1108,7 @@ export function ReaderSettingsModal({
                     </Button>
                   </div>
 
-                  <div className="space-y-2">
+                  <div className="space-y-2 border-t border-white/10 pt-2.5">
                     <label className="block space-y-1">
                       <span className="text-[11px] text-white/65">
                         {tr(
@@ -729,8 +1130,8 @@ export function ReaderSettingsModal({
                     <label className="block space-y-1">
                       <span className="text-[11px] text-white/65">
                         {tr(
-                          `Эффекты (SFX): ${Math.round(settings.sfxVolume * 100)}%`,
-                          `SFX: ${Math.round(settings.sfxVolume * 100)}%`,
+                          `Эффекты и звук печати: ${Math.round(settings.sfxVolume * 100)}%`,
+                          `SFX & Typing Blips: ${Math.round(settings.sfxVolume * 100)}%`,
                         )}
                       </span>
                       <input
@@ -748,7 +1149,7 @@ export function ReaderSettingsModal({
                 </div>
               )}
 
-              {/* 10. Hotkeys Reference Accordion */}
+              {/* Hotkeys Reference Accordion (Format-Specific!) */}
               <div className="rounded-xl bg-[#20232d] overflow-hidden">
                 <button
                   type="button"
@@ -767,18 +1168,60 @@ export function ReaderSettingsModal({
                 </button>
                 {hotkeysOpen && (
                   <div className="border-t border-white/10 px-3.5 py-2.5 space-y-1.5 text-[11px] text-white/75">
-                    <div className="flex justify-between">
-                      <span>{tr("Листание / след. глава", "Turn page / next ch.")}</span>
-                      <kbd className="font-mono-tech text-white">← / → / Space</kbd>
-                    </div>
-                    <div className="flex justify-between">
-                      <span>{tr("Выбор реплики в новелле", "Pick VN choice")}</span>
-                      <kbd className="font-mono-tech text-white">1 - 4</kbd>
-                    </div>
-                    <div className="flex justify-between">
-                      <span>{tr("Полноэкранный режим", "Fullscreen")}</span>
-                      <kbd className="font-mono-tech text-white">F</kbd>
-                    </div>
+                    {isVisualNovel ? (
+                      <>
+                        <div className="flex justify-between">
+                          <span>{tr("След. реплика / сцена", "Next line / scene")}</span>
+                          <kbd className="font-mono-tech text-white">Space / Enter / →</kbd>
+                        </div>
+                        <div className="flex justify-between">
+                          <span>{tr("Предыдущая реплика", "Previous line")}</span>
+                          <kbd className="font-mono-tech text-white">←</kbd>
+                        </div>
+                        <div className="flex justify-between">
+                          <span>{tr("Скрыть окно диалога (CG)", "Hide dialogue box")}</span>
+                          <kbd className="font-mono-tech text-white">H</kbd>
+                        </div>
+                        <div className="flex justify-between">
+                          <span>{tr("Выбор варианта", "Pick choice")}</span>
+                          <kbd className="font-mono-tech text-white">1 - 4</kbd>
+                        </div>
+                        <div className="flex justify-between">
+                          <span>{tr("Полный экран 16:9", "Fullscreen 16:9")}</span>
+                          <kbd className="font-mono-tech text-white">F</kbd>
+                        </div>
+                      </>
+                    ) : isLightNovel ? (
+                      <>
+                        <div className="flex justify-between">
+                          <span>{tr("След. эпизод / глава", "Next episode / ch.")}</span>
+                          <kbd className="font-mono-tech text-white">→</kbd>
+                        </div>
+                        <div className="flex justify-between">
+                          <span>{tr("Назад", "Back")}</span>
+                          <kbd className="font-mono-tech text-white">←</kbd>
+                        </div>
+                        <div className="flex justify-between">
+                          <span>{tr("Выбор ветки", "Pick choice")}</span>
+                          <kbd className="font-mono-tech text-white">1 - 4</kbd>
+                        </div>
+                        <div className="flex justify-between">
+                          <span>{tr("Полноэкранный режим", "Fullscreen")}</span>
+                          <kbd className="font-mono-tech text-white">F</kbd>
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <div className="flex justify-between">
+                          <span>{tr("Листание / след. глава", "Turn page / next ch.")}</span>
+                          <kbd className="font-mono-tech text-white">← / → / Space</kbd>
+                        </div>
+                        <div className="flex justify-between">
+                          <span>{tr("Полноэкранный режим", "Fullscreen")}</span>
+                          <kbd className="font-mono-tech text-white">F</kbd>
+                        </div>
+                      </>
+                    )}
                   </div>
                 )}
               </div>
