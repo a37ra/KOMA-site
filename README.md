@@ -23,7 +23,7 @@ KOMA - это независимая площадка для авторской 
 
 1. Собрать WASM-модуль ядра:
 ```bash
-wasm-pack build crates/koma-core --target web --out-dir ../../web/src/wasm
+wasm-pack build crates/koma-core --target web --out-dir ../../web/src/wasm/koma-core
 ```
 
 2. Установить зависимости и собрать фронтенд:

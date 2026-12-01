@@ -17,8 +17,8 @@ COPY crates/koma-server/Cargo.toml ./crates/koma-server/Cargo.toml
 RUN mkdir -p crates/koma-media/src crates/koma-server/src \
     && echo "pub fn _stub() {}" > crates/koma-media/src/lib.rs \
     && echo "fn main() {}" > crates/koma-server/src/main.rs \
-    && mkdir -p web/src/wasm \
-    && wasm-pack build crates/koma-core --release --target web --out-dir ../../web/src/wasm
+    && mkdir -p web/src/wasm/koma-core \
+    && wasm-pack build crates/koma-core --release --target web --out-dir ../../web/src/wasm/koma-core
 
 # ==============================================================================
 # Stage 2: Build React + TypeScript + Vite frontend bundle
@@ -31,7 +31,7 @@ COPY web/package.json web/package-lock.json ./
 RUN npm ci
 
 COPY web ./
-COPY --from=wasm-builder /app/web/src/wasm ./src/wasm
+COPY --from=wasm-builder /app/web/src/wasm/koma-core ./src/wasm/koma-core
 
 RUN npm run build
 
