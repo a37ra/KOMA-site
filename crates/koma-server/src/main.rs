@@ -3,6 +3,7 @@ mod config;
 mod db_admin;
 mod db_auth;
 mod db_community;
+mod db_feed;
 mod db_incubator;
 mod db_reader;
 mod error;
@@ -181,6 +182,27 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route(
             "/api/v1/feed/frames",
             get(routes::incubator::get_feed_frames),
+        )
+        .route(
+            "/api/v1/feed/posts",
+            get(routes::incubator::list_feed_posts).post(routes::incubator::create_feed_post),
+        )
+        .route(
+            "/api/v1/feed/posts/{post_id}",
+            delete(routes::incubator::delete_feed_post),
+        )
+        .route(
+            "/api/v1/feed/posts/{post_id}/like",
+            post(routes::incubator::toggle_feed_post_like),
+        )
+        .route(
+            "/api/v1/feed/posts/{post_id}/click",
+            post(routes::incubator::track_feed_post_click),
+        )
+        .route(
+            "/api/v1/feed/posts/{post_id}/comments",
+            get(routes::incubator::list_feed_post_comments)
+                .post(routes::incubator::create_feed_post_comment),
         )
         .route(
             "/api/v1/jams",

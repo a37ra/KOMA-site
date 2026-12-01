@@ -650,6 +650,7 @@ pub async fn seed_demo_projects_if_empty(
         avif_quality: 72.0,
         avif_speed: 10,
         encode_avif: false,
+        ..PipelineConfig::default()
     };
 
     let p1 = seed_azure_dome(&*repo, &*storage, &aira, fast_cfg.clone()).await?;
@@ -2916,6 +2917,7 @@ async fn ensure_comic_strip_showcase(
         avif_quality: 72.0,
         avif_speed: 10,
         encode_avif: false,
+        ..PipelineConfig::default()
     };
 
     repo.create_project(CreateProjectParams {

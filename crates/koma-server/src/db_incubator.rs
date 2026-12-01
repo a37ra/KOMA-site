@@ -438,6 +438,98 @@ fn extract_project_frames(
         }
     }
 
+    // For Light Novels without illustrations on a chapter, still emit a crisp prose excerpt card
+    // (using teaser_caption or the first dialogue / chat / prose paragraph <= 400 chars).
+    if proj.primary_format == RenderMode::LightNovel && pinned.is_empty() && automatic.is_empty() {
+        for ch in chapters {
+            if let Some(node) = ch.graph.nodes.first() {
+                let mut excerpt: Option<String> = node
+                    .teaser_caption
+                    .clone()
+                    .filter(|s| !s.trim().is_empty())
+                    .map(|s| s.trim().chars().take(420).collect());
+
+                if excerpt.is_none() {
+                    for l in &node.layers {
+                        match &l.content {
+                            LayerContent::PortraitQuote { speaker, text, .. }
+                                if !text.trim().is_empty() =>
+                            {
+                                let s = if speaker.trim().is_empty() {
+                                    text.trim().to_string()
+                                } else {
+                                    format!("{}: «{}»", speaker.trim(), text.trim())
+                                };
+                                excerpt = Some(s.chars().take(400).collect());
+                                break;
+                            }
+                            LayerContent::ChatThread { messages, .. } => {
+                                let lines: Vec<String> = messages
+                                    .iter()
+                                    .filter(|m| !m.text.trim().is_empty())
+                                    .take(3)
+                                    .map(|m| {
+                                        if m.side == "system" {
+                                            format!("[{}] {}", "СИСТЕМА", m.text.trim())
+                                        } else {
+                                            format!("{}: {}", m.sender.trim(), m.text.trim())
+                                        }
+                                    })
+                                    .collect();
+                                if !lines.is_empty() {
+                                    excerpt = Some(lines.join("\n").chars().take(400).collect());
+                                    break;
+                                }
+                            }
+                            LayerContent::Dialogue { text, .. } if !text.trim().is_empty() => {
+                                let cleaned = text.trim();
+                                if cleaned != "Начните писать текст главы..."
+                                    && cleaned != "Start writing chapter text..."
+                                {
+                                    excerpt = Some(cleaned.chars().take(400).collect());
+                                    break;
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+
+                if let Some(hook) = excerpt {
+                    automatic.push(FeedFrameDto {
+                        id: format!("{}-{}-{}-prose", proj.slug, ch.slug, node.id),
+                        project_id: proj.id,
+                        project_slug: proj.slug.clone(),
+                        project_title: proj.title.clone(),
+                        author_username: proj.author_username.clone(),
+                        author_name: proj.author_name.clone(),
+                        primary_format: proj.primary_format,
+                        age_rating: proj.age_rating.clone(),
+                        content_warnings: proj.content_warnings.clone(),
+                        tags: proj.tags.clone(),
+                        first_chapter_slug: first_chapter_slug.clone(),
+                        chapter_slug: ch.slug.clone(),
+                        chapter_title: ch.title.clone(),
+                        node_id: node.id.clone(),
+                        node_title: node.title.clone(),
+                        image_url: proj.cover_url.clone().unwrap_or_default(),
+                        thumbhash: proj.cover_thumbhash.clone(),
+                        width: 600,
+                        height: 800,
+                        hook_text: Some(hook),
+                        speaker: None,
+                        choice_preview: None,
+                        is_pinned_teaser: node.is_teaser,
+                        likes_count: proj.likes_count,
+                        views_count: proj.views_count,
+                        jam_badge: jam_badge.cloned(),
+                    });
+                    break;
+                }
+            }
+        }
+    }
+
     // Put non-cover interior frames before the cover image in automatic list so catalog hover immediately reveals NEW art!
     if let Some(ref cover) = proj.cover_url {
         automatic.sort_by_key(|f| if &f.image_url == cover { 1 } else { 0 });

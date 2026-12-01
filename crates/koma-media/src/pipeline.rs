@@ -76,6 +76,10 @@ pub struct PipelineConfig {
     pub avif_quality: f32,
     pub avif_speed: u8,
     pub encode_avif: bool,
+    #[serde(default)]
+    pub auto_trim: bool,
+    #[serde(default)]
+    pub auto_levels: bool,
 }
 
 impl Default for PipelineConfig {
@@ -87,6 +91,8 @@ impl Default for PipelineConfig {
             avif_quality: 78.0,
             avif_speed: 8,
             encode_avif: true,
+            auto_trim: false,
+            auto_levels: false,
         }
     }
 }
@@ -141,7 +147,12 @@ impl MediaPipeline {
         limits.max_image_height = Some(MAX_SOURCE_HEIGHT);
         limits.max_alloc = Some(MAX_SOURCE_PIXELS * 4);
         reader.limits(limits);
-        let img = reader.decode()?;
+        let decoded = reader.decode()?;
+        let img = if config.auto_trim || config.auto_levels {
+            preprocess_scan_image(decoded, config.auto_trim, config.auto_levels)
+        } else {
+            decoded
+        };
         let total_width = img.width();
         let total_height = img.height();
         if total_width == 0 || total_height == 0 {
@@ -210,6 +221,139 @@ impl MediaPipeline {
             tiles,
         })
     }
+}
+
+pub fn preprocess_scan_image(
+    img: DynamicImage,
+    auto_trim: bool,
+    auto_levels: bool,
+) -> DynamicImage {
+    let mut rgba = img.to_rgba8();
+    let (w, h) = rgba.dimensions();
+
+    // 1. Auto-Levels (whiten gray scanned paper & deepen ink blacks while preserving alpha)
+    if auto_levels && w > 0 && h > 0 {
+        let mut hist = [0u64; 256];
+        let mut opaque_count = 0u64;
+        for px in rgba.pixels() {
+            if px[3] < 16 {
+                continue;
+            }
+            let lum = ((px[0] as u32 * 77 + px[1] as u32 * 150 + px[2] as u32 * 29) >> 8) as usize;
+            hist[lum.min(255)] += 1;
+            opaque_count += 1;
+        }
+        if opaque_count > 64 {
+            let low_target = opaque_count / 100; // ~1st percentile
+            let high_target = (opaque_count * 985) / 1000; // ~98.5th percentile
+            let mut acc = 0u64;
+            let mut black_pt = 16u8;
+            let mut white_pt = 232u8;
+            for (i, &c) in hist.iter().enumerate() {
+                acc += c;
+                if acc >= low_target {
+                    black_pt = (i as u8).clamp(8, 42);
+                    break;
+                }
+            }
+            acc = 0;
+            for (i, &c) in hist.iter().enumerate() {
+                acc += c;
+                if acc >= high_target {
+                    white_pt = (i as u8).clamp(205, 245);
+                    break;
+                }
+            }
+            if white_pt > black_pt.saturating_add(30) {
+                let mut lut = [0u8; 256];
+                let span = (white_pt - black_pt) as f32;
+                for v in 0..=255usize {
+                    let vu = v as u8;
+                    lut[v] = if vu <= black_pt {
+                        0
+                    } else if vu >= white_pt {
+                        255
+                    } else {
+                        (((vu - black_pt) as f32 / span) * 255.0)
+                            .round()
+                            .clamp(0.0, 255.0) as u8
+                    };
+                }
+                for px in rgba.pixels_mut() {
+                    if px[3] >= 16 {
+                        px[0] = lut[px[0] as usize];
+                        px[1] = lut[px[1] as usize];
+                        px[2] = lut[px[2] as usize];
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. Auto-Trim uniform near-white / transparent margins (with 4px safety padding)
+    if auto_trim && w > 64 && h > 64 {
+        let is_margin_px = |p: &image::Rgba<u8>| -> bool {
+            p[3] < 12 || (p[0] >= 242 && p[1] >= 242 && p[2] >= 242)
+        };
+        let row_is_margin = |y: u32| -> bool {
+            let mut non_margin = 0u32;
+            let limit = (w / 120).max(1);
+            for x in 0..w {
+                if !is_margin_px(rgba.get_pixel(x, y)) {
+                    non_margin += 1;
+                    if non_margin > limit {
+                        return false;
+                    }
+                }
+            }
+            true
+        };
+        let col_is_margin = |x: u32, top: u32, bottom: u32| -> bool {
+            let mut non_margin = 0u32;
+            let limit = ((bottom - top) / 120).max(1);
+            for y in top..=bottom {
+                if !is_margin_px(rgba.get_pixel(x, y)) {
+                    non_margin += 1;
+                    if non_margin > limit {
+                        return false;
+                    }
+                }
+            }
+            true
+        };
+
+        let mut top = 0u32;
+        while top + 32 < h && row_is_margin(top) {
+            top += 1;
+        }
+        let mut bottom = h - 1;
+        while bottom > top + 32 && row_is_margin(bottom) {
+            bottom -= 1;
+        }
+        let mut left = 0u32;
+        while left + 32 < w && col_is_margin(left, top, bottom) {
+            left += 1;
+        }
+        let mut right = w - 1;
+        while right > left + 32 && col_is_margin(right, top, bottom) {
+            right -= 1;
+        }
+
+        // Apply 4px safety margin so frame ink is never clipped
+        let crop_x = left.saturating_sub(4);
+        let crop_y = top.saturating_sub(4);
+        let crop_r = (right + 4).min(w - 1);
+        let crop_b = (bottom + 4).min(h - 1);
+        let crop_w = crop_r.saturating_sub(crop_x) + 1;
+        let crop_h = crop_b.saturating_sub(crop_y) + 1;
+
+        if crop_w >= 32 && crop_h >= 32 && (crop_w < w || crop_h < h) {
+            let cropped = image::imageops::crop_imm(&rgba, crop_x, crop_y, crop_w, crop_h).to_image();
+            return DynamicImage::ImageRgba8(cropped);
+        }
+    }
+
+    DynamicImage::ImageRgba8(rgba)
 }
 
 pub fn compute_target_widths(src_width: u32, configured: &[u32]) -> Vec<u32> {

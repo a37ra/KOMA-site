@@ -596,3 +596,223 @@ pub async fn global_search(
         .map_err(|e| ApiError::Database(e.to_string()))?;
     Ok(Json(dto))
 }
+
+// ============================================================================
+// 6. Author-Curated Feed Posts (/api/v1/feed/posts)
+//    - Author intro quote <= 200 chars + excerpt / illustration / frame
+//    - Anti-spam: max 2 posts per project per 24 hours
+//    - Likes, comments, impressions & click-through conversion metrics
+// ============================================================================
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FeedPostsResponse {
+    pub posts: Vec<crate::db_feed::FeedPostDto>,
+}
+
+pub async fn list_feed_posts(
+    State(state): State<AppState>,
+    OptionalAuthUser(viewer): OptionalAuthUser,
+    Query(query): Query<FeedQuery>,
+) -> Result<Json<FeedPostsResponse>, ApiError> {
+    let pool = state.repo.db_pool();
+    let posts = crate::db_feed::list_feed_posts(
+        &pool,
+        query.format,
+        viewer.as_ref().map(|u| u.id),
+        viewer.as_ref().map(|u| u.is_admin).unwrap_or(false),
+    )
+    .await
+    .map_err(|e| ApiError::Database(e.to_string()))?;
+    Ok(Json(FeedPostsResponse { posts }))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateFeedPostRequest {
+    pub project_slug: String,
+    pub chapter_slug: String,
+    #[serde(default)]
+    pub chapter_title: String,
+    #[serde(default)]
+    pub node_id: String,
+    #[serde(default)]
+    pub author_quote: String,
+    #[serde(default)]
+    pub excerpt_text: String,
+    pub preview_image_url: Option<String>,
+    #[serde(default)]
+    pub is_adult: bool,
+}
+
+pub async fn create_feed_post(
+    State(state): State<AppState>,
+    AuthUser(user): AuthUser,
+    Json(req): Json<CreateFeedPostRequest>,
+) -> Result<(StatusCode, Json<FeedPostsResponse>), ApiError> {
+    state.rate_limiter.check(user.id, "feed_post_create", 2000)?;
+    let project = state
+        .repo
+        .get_project_by_slug(req.project_slug.trim())
+        .await
+        .map_err(|e| ApiError::Database(e.to_string()))?
+        .ok_or_else(|| ApiError::NotFound("Произведение не найдено.".to_string()))?;
+
+    if !user.is_admin && project.author_id != Some(user.id) {
+        return Err(ApiError::Forbidden(
+            "Публиковать отрывки в ленту можно только из своих произведений.".to_string(),
+        ));
+    }
+    if !project.is_published {
+        return Err(ApiError::BadRequest(
+            "Сначала опубликуйте хотя бы одну главу произведения, чтобы отправлять отрывки в ленту."
+                .to_string(),
+        ));
+    }
+
+    let quote_trimmed = req.author_quote.trim();
+    if quote_trimmed.chars().count() > 200 {
+        return Err(ApiError::BadRequest(
+            "Подводка автора не должна превышать 200 символов.".to_string(),
+        ));
+    }
+    let excerpt_trimmed: String = req.excerpt_text.trim().chars().take(420).collect();
+    let clean_preview = crate::security::sanitize_media_or_https_url(
+        req.preview_image_url,
+        "Изображение отрывка",
+        false,
+    )?;
+
+    if excerpt_trimmed.is_empty() && clean_preview.is_none() {
+        return Err(ApiError::BadRequest(
+            "Добавьте текстовый отрывок или кадр/иллюстрацию для публикации в ленту.".to_string(),
+        ));
+    }
+
+    let pool = state.repo.db_pool();
+    // Anti-spam guard: max 2 posts per project per 24 hours
+    let recent = crate::db_feed::count_recent_project_posts(&pool, project.id)
+        .await
+        .map_err(|e| ApiError::Database(e.to_string()))?;
+    if !user.is_admin && recent >= 2 {
+        return Err(ApiError::Conflict(
+            "Лимит антиспама: не более 2 отрывков от одного тайтла в сутки. Попробуйте завтра!"
+                .to_string(),
+        ));
+    }
+
+    let is_adult = req.is_adult || project.age_rating == "18+";
+    let _ = crate::db_feed::create_feed_post(
+        &pool,
+        crate::db_feed::CreateFeedPostInput {
+            project_id: project.id,
+            author_id: user.id,
+            chapter_slug: req.chapter_slug.trim().to_string(),
+            chapter_title: req.chapter_title.trim().chars().take(160).collect(),
+            node_id: req.node_id.trim().chars().take(80).collect(),
+            author_quote: quote_trimmed.to_string(),
+            excerpt_text: excerpt_trimmed,
+            preview_image_url: clean_preview,
+            is_adult,
+        },
+    )
+    .await
+    .map_err(|e| ApiError::Database(e.to_string()))?;
+
+    let posts = crate::db_feed::list_feed_posts(&pool, None, Some(user.id), user.is_admin)
+        .await
+        .map_err(|e| ApiError::Database(e.to_string()))?;
+    Ok((StatusCode::CREATED, Json(FeedPostsResponse { posts })))
+}
+
+pub async fn delete_feed_post(
+    State(state): State<AppState>,
+    Path(post_id): Path<Uuid>,
+    AuthUser(user): AuthUser,
+) -> Result<StatusCode, ApiError> {
+    let pool = state.repo.db_pool();
+    let deleted = crate::db_feed::delete_feed_post(&pool, post_id, user.id, user.is_admin)
+        .await
+        .map_err(|e| ApiError::Database(e.to_string()))?;
+    if !deleted {
+        return Err(ApiError::Forbidden(
+            "Нет прав на удаление этого отрывка или запись не найдена.".to_string(),
+        ));
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FeedPostLikeResponse {
+    pub liked: bool,
+    pub likes_count: i64,
+}
+
+pub async fn toggle_feed_post_like(
+    State(state): State<AppState>,
+    Path(post_id): Path<Uuid>,
+    AuthUser(user): AuthUser,
+) -> Result<Json<FeedPostLikeResponse>, ApiError> {
+    state.rate_limiter.check(user.id, "feed_post_like", 200)?;
+    let pool = state.repo.db_pool();
+    let (liked, likes_count) = crate::db_feed::toggle_feed_post_like(&pool, post_id, user.id)
+        .await
+        .map_err(|e| ApiError::Database(e.to_string()))?;
+    Ok(Json(FeedPostLikeResponse { liked, likes_count }))
+}
+
+pub async fn track_feed_post_click(
+    State(state): State<AppState>,
+    Path(post_id): Path<Uuid>,
+) -> Result<StatusCode, ApiError> {
+    let pool = state.repo.db_pool();
+    let _ = crate::db_feed::increment_feed_post_click(&pool, post_id).await;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FeedPostCommentsResponse {
+    pub comments: Vec<crate::db_feed::FeedPostCommentDto>,
+}
+
+pub async fn list_feed_post_comments(
+    State(state): State<AppState>,
+    Path(post_id): Path<Uuid>,
+) -> Result<Json<FeedPostCommentsResponse>, ApiError> {
+    let pool = state.repo.db_pool();
+    let comments = crate::db_feed::list_feed_post_comments(&pool, post_id)
+        .await
+        .map_err(|e| ApiError::Database(e.to_string()))?;
+    Ok(Json(FeedPostCommentsResponse { comments }))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateFeedCommentRequest {
+    pub body: String,
+}
+
+pub async fn create_feed_post_comment(
+    State(state): State<AppState>,
+    Path(post_id): Path<Uuid>,
+    AuthUser(user): AuthUser,
+    Json(req): Json<CreateFeedCommentRequest>,
+) -> Result<(StatusCode, Json<FeedPostCommentsResponse>), ApiError> {
+    state.rate_limiter.check(user.id, "feed_post_comment", 600)?;
+    let clean = req.body.trim();
+    if clean.is_empty() || clean.chars().count() > 600 {
+        return Err(ApiError::BadRequest(
+            "Комментарий должен содержать от 1 до 600 символов.".to_string(),
+        ));
+    }
+    let pool = state.repo.db_pool();
+    let _ = crate::db_feed::insert_feed_post_comment(&pool, post_id, user.id, clean)
+        .await
+        .map_err(|e| ApiError::Database(e.to_string()))?;
+    let comments = crate::db_feed::list_feed_post_comments(&pool, post_id)
+        .await
+        .map_err(|e| ApiError::Database(e.to_string()))?;
+    Ok((StatusCode::CREATED, Json(FeedPostCommentsResponse { comments })))
+}

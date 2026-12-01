@@ -733,6 +733,8 @@ pub struct SceneNode {
     pub bg_fit: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub strip_bg_color: Option<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub strip_bg_gradient_to_next: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spacer_height_px: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

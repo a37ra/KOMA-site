@@ -575,6 +575,9 @@ impl ProjectRepository for SqliteRepository {
         ))
         .execute(&self.pool)
         .await?;
+        sqlx::raw_sql(include_str!("../migrations/sqlite/0009_feed_posts.sql"))
+            .execute(&self.pool)
+            .await?;
 
         // Idempotent upgrades for older SQLite DBs
         for stmt in [
@@ -1289,6 +1292,9 @@ impl ProjectRepository for PostgresRepository {
         ))
         .execute(&self.pool)
         .await?;
+        sqlx::raw_sql(include_str!("../migrations/postgres/0009_feed_posts.sql"))
+            .execute(&self.pool)
+            .await?;
         for stmt in [
             "ALTER TABLE projects ADD COLUMN IF NOT EXISTS is_featured BOOLEAN NOT NULL DEFAULT FALSE",
             "ALTER TABLE projects ADD COLUMN IF NOT EXISTS author_id UUID REFERENCES users(id) ON DELETE SET NULL",

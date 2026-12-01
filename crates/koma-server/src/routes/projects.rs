@@ -1386,6 +1386,8 @@ pub async fn upload_media(
     let mut max_tile_height: u32 = koma_media::DEFAULT_MAX_TILE_HEIGHT;
     let mut encode_avif = false;
     let mut webp_quality: Option<f32> = None;
+    let mut auto_trim = false;
+    let mut auto_levels = false;
 
     while let Some(field) = multipart
         .next_field()
@@ -1434,6 +1436,18 @@ pub async fn upload_media(
                     if let Ok(q) = txt.trim().parse::<f32>() {
                         webp_quality = Some(q.clamp(60.0, 96.0));
                     }
+                }
+            }
+            "autoTrim" => {
+                if let Ok(txt) = field.text().await {
+                    auto_trim =
+                        matches!(txt.trim().to_lowercase().as_str(), "1" | "true" | "yes");
+                }
+            }
+            "autoLevels" => {
+                if let Ok(txt) = field.text().await {
+                    auto_levels =
+                        matches!(txt.trim().to_lowercase().as_str(), "1" | "true" | "yes");
                 }
             }
             _ => {}
@@ -1584,6 +1598,8 @@ pub async fn upload_media(
         max_tile_height,
         encode_avif,
         webp_quality: webp_quality.unwrap_or(default_cfg.webp_quality),
+        auto_trim,
+        auto_levels,
         ..default_cfg
     };
 
