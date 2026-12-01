@@ -208,6 +208,7 @@ export function AppShell({
   const isJams = location.pathname.startsWith("/jams");
   const isCollabs = location.pathname.startsWith("/collabs");
   const isAuthor = location.pathname.startsWith("/author");
+  const isAdmin = location.pathname.startsWith("/admin");
   const isHelp = location.pathname.startsWith("/help");
   const isProfile =
     location.pathname.startsWith("/profile") || location.pathname.startsWith("/u/");
@@ -542,6 +543,28 @@ export function AppShell({
             >
               <Search className="h-4 w-4" />
             </button>
+
+            {user?.isAdmin && (
+              <Link
+                to="/admin"
+                title={
+                  locale === "en"
+                    ? "Admin & Moderation Console"
+                    : "Админ-панель и модерация (@kokoma)"
+                }
+                aria-label={locale === "en" ? "Admin Panel" : "Админ-панель"}
+                className={`inline-flex h-9 w-9 md:h-8 md:w-auto md:px-2.5 items-center justify-center gap-1.5 rounded-lg md:rounded-full border text-xs font-bold transition-colors ${
+                  isAdmin
+                    ? "border-[var(--koma-accent)] bg-[var(--koma-accent)] text-white"
+                    : "border-[var(--koma-accent)]/45 bg-[var(--koma-accent)]/12 text-[var(--koma-accent)] hover:bg-[var(--koma-accent)] hover:text-white"
+                }`}
+              >
+                <ShieldCheck className="h-4 w-4 shrink-0" />
+                <span className="hidden lg:inline">
+                  {locale === "en" ? "Admin" : "Админка"}
+                </span>
+              </Link>
+            )}
 
             <Link
               to="/help"

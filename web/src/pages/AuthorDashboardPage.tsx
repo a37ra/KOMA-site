@@ -713,6 +713,29 @@ export function AuthorDashboardPage() {
           /* ==================================================================
              ADMIN MODERATION & SUPPORT QUEUE
              ================================================================== */
+          <div className="space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--koma-accent)]/40 bg-[var(--koma-accent)]/10 p-4 text-xs">
+              <div className="space-y-0.5">
+                <div className="font-bold text-sm text-[var(--koma-text)]">
+                  {tr(
+                    "Расширенная админ-панель KOMA (@kokoma)",
+                    "Full KOMA Admin Console (@kokoma)",
+                  )}
+                </div>
+                <p className="text-[var(--koma-text-muted)]">
+                  {tr(
+                    "Удаление отдельных глав и тайтлов с причиной и уведомлением автору, блокировка аккаунтов и журнал аудита.",
+                    "Delete chapters or titles with mandatory reason & author notifications, ban accounts, and inspect audit logs.",
+                  )}
+                </p>
+              </div>
+              <Link to="/admin">
+                <Button size="sm" variant="plate">
+                  {tr("Открыть полную Админ-панель →", "Open Full Admin Panel →")}
+                </Button>
+              </Link>
+            </div>
+
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
             {/* LEFT: Content Reports on Titles */}
             <div className="rounded-xl border border-[var(--koma-border-strong)] bg-[var(--koma-surface)] p-5 space-y-4 text-xs">
@@ -975,6 +998,7 @@ export function AuthorDashboardPage() {
                 </div>
               )}
             </div>
+          </div>
           </div>
         ) : loading ? (
           <div className="h-72 rounded-xl koma-skeleton border border-[var(--koma-border)]" />

@@ -17,11 +17,15 @@ import {
   Play,
   QrCode,
   ShieldAlert,
+  ShieldCheck,
   Sparkles,
+  Trash2,
   UserCheck,
   UserPlus,
 } from "lucide-react";
 import {
+  adminDeleteChapterApi,
+  adminDeleteProjectApi,
   fetchComments,
   fetchProject,
   toggleFollowAuthor,
@@ -60,6 +64,13 @@ import {
   ReportTitleModal,
 } from "@/components/SafetyAndSupportModals";
 import { CommentsSection } from "@/components/title/CommentsSection";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/Dialog";
 import { Button } from "@/components/ui/Button";
 
 const EMPTY_ENDINGS_OBJ: Record<
@@ -122,6 +133,13 @@ export function TitlePage() {
   );
   const [chaptersExpanded, setChaptersExpanded] = useState(false);
   const [commentsCount, setCommentsCount] = useState<number>(0);
+  const [adminDeleteTarget, setAdminDeleteTarget] = useState<
+    | { kind: "project" }
+    | { kind: "chapter"; chapterSlug: string; chapterTitle: string; chapterNumber: number }
+    | null
+  >(null);
+  const [adminDeleteReason, setAdminDeleteReason] = useState("");
+  const [adminDeleting, setAdminDeleting] = useState(false);
 
   const localBookmark = useReadingProgressStore((s) => s.bookmarks[slug]);
   const localEndingsObj = useReadingProgressStore(
@@ -364,6 +382,27 @@ export function TitlePage() {
                     {tr("Редактор", "Studio Editor")}
                   </Button>
                 </Link>
+              </>
+            )}
+            {detail && user?.isAdmin && (
+              <>
+                <Link to="/admin">
+                  <Button size="sm" variant="outline">
+                    <ShieldCheck className="h-3.5 w-3.5 text-[var(--koma-accent)]" />
+                    {tr("Админка", "Admin")}
+                  </Button>
+                </Link>
+                <Button
+                  size="sm"
+                  variant="danger"
+                  onClick={() => {
+                    setAdminDeleteReason("");
+                    setAdminDeleteTarget({ kind: "project" });
+                  }}
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  {tr("Удалить тайтл", "Delete Title")}
+                </Button>
               </>
             )}
           </div>
@@ -923,6 +962,28 @@ export function TitlePage() {
                                 ? tr("Продолжить", "Resume")
                                 : tr("Читать", "Read")}
                             </Button>
+                            {user?.isAdmin && (
+                              <button
+                                type="button"
+                                title={tr(
+                                  "Удалить главу (модерация с причиной)",
+                                  "Delete chapter (admin with reason)",
+                                )}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setAdminDeleteReason("");
+                                  setAdminDeleteTarget({
+                                    kind: "chapter",
+                                    chapterSlug: ch.slug,
+                                    chapterTitle: ch.title,
+                                    chapterNumber: ch.chapterNumber,
+                                  });
+                                }}
+                                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-rose-500/35 bg-rose-500/10 text-rose-300 hover:bg-rose-600 hover:text-white transition-colors cursor-pointer"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            )}
                           </div>
                         </div>
                       );
@@ -986,6 +1047,107 @@ export function TitlePage() {
               slug={detail.project.slug}
               title={detail.project.title}
             />
+
+            <Dialog
+              open={Boolean(adminDeleteTarget)}
+              onOpenChange={(v) => {
+                if (!v) setAdminDeleteTarget(null);
+              }}
+            >
+              <DialogContent className="max-w-md rounded-2xl">
+                <DialogHeader>
+                  <DialogTitle>
+                    {adminDeleteTarget?.kind === "project"
+                      ? tr("Удалить произведение целиком", "Delete Entire Title")
+                      : tr("Удалить главу модерацией", "Delete Chapter (Moderation)")}
+                  </DialogTitle>
+                  <DialogDescription>
+                    {adminDeleteTarget?.kind === "project"
+                      ? tr(
+                          `Тайтл «${detail.project.title}» будет удалён, а автор @${detail.project.authorUsername} получит уведомление с указанной причиной.`,
+                          `“${detail.project.title}” will be deleted and @${detail.project.authorUsername} will receive a notification with your reason.`,
+                        )
+                      : adminDeleteTarget
+                        ? tr(
+                            `Глава #${adminDeleteTarget.chapterNumber} «${adminDeleteTarget.chapterTitle}» будет удалена, автор @${detail.project.authorUsername} получит уведомление.`,
+                            `Chapter #${adminDeleteTarget.chapterNumber} “${adminDeleteTarget.chapterTitle}” will be deleted and the author notified.`,
+                          )
+                        : ""}
+                  </DialogDescription>
+                </DialogHeader>
+
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    if (!adminDeleteTarget || adminDeleteReason.trim().length < 3) {
+                      return;
+                    }
+                    setAdminDeleting(true);
+                    try {
+                      if (adminDeleteTarget.kind === "project") {
+                        await adminDeleteProjectApi(
+                          detail.project.slug,
+                          adminDeleteReason.trim(),
+                        );
+                        setAdminDeleteTarget(null);
+                        navigate("/catalog");
+                      } else {
+                        await adminDeleteChapterApi(
+                          detail.project.slug,
+                          adminDeleteTarget.chapterSlug,
+                          adminDeleteReason.trim(),
+                        );
+                        setAdminDeleteTarget(null);
+                        const refreshed = await fetchProject(detail.project.slug);
+                        setDetail(refreshed);
+                      }
+                    } finally {
+                      setAdminDeleting(false);
+                    }
+                  }}
+                  className="space-y-3 text-xs"
+                >
+                  <div>
+                    <label className="block font-semibold mb-1">
+                      {tr(
+                        "Причина удаления (придёт автору в уведомления):",
+                        "Reason for deletion (sent to author):",
+                      )}
+                    </label>
+                    <textarea
+                      rows={3}
+                      required
+                      minLength={3}
+                      value={adminDeleteReason}
+                      onChange={(e) => setAdminDeleteReason(e.target.value)}
+                      placeholder={tr(
+                        "Например: нарушение авторских прав / пустая глава / отсутствие маркировки 18+",
+                        "e.g. copyright infringement / empty chapter / missing 18+ rating",
+                      )}
+                      className="w-full rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)] p-2.5 text-xs focus:border-[var(--koma-accent)] focus:outline-none"
+                    />
+                  </div>
+                  <div className="flex justify-end gap-2">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      onClick={() => setAdminDeleteTarget(null)}
+                    >
+                      {tr("Отмена", "Cancel")}
+                    </Button>
+                    <Button
+                      type="submit"
+                      variant="danger"
+                      disabled={adminDeleting}
+                    >
+                      {adminDeleting
+                        ? tr("Удаление...", "Deleting...")
+                        : tr("Подтвердить удаление", "Confirm Delete")}
+                    </Button>
+                  </div>
+                </form>
+              </DialogContent>
+            </Dialog>
 
             <AgeWarningModal
               open={ageGateOpen}

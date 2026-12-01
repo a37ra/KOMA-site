@@ -1,5 +1,6 @@
 mod auth;
 mod config;
+mod db_admin;
 mod db_auth;
 mod db_community;
 mod db_incubator;
@@ -322,6 +323,39 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route(
             "/api/v1/moderation/tickets/{ticket_id}/reply",
             post(routes::community::reply_moderation_ticket),
+        )
+        // Exhaustive Admin Console Routes (RBAC: is_admin = true)
+        .route(
+            "/api/v1/admin/overview",
+            get(routes::admin::get_admin_overview),
+        )
+        .route(
+            "/api/v1/admin/projects/{slug}/delete",
+            post(routes::admin::admin_delete_project),
+        )
+        .route(
+            "/api/v1/admin/projects/{slug}/chapters/{chapter_slug}/delete",
+            post(routes::admin::admin_delete_chapter),
+        )
+        .route(
+            "/api/v1/admin/projects/{slug}/visibility",
+            post(routes::admin::admin_set_project_visibility),
+        )
+        .route(
+            "/api/v1/admin/users/{user_id}/ban",
+            post(routes::admin::admin_ban_user),
+        )
+        .route(
+            "/api/v1/admin/users/{user_id}/role",
+            post(routes::admin::admin_set_user_role),
+        )
+        .route(
+            "/api/v1/admin/users/{user_id}/revoke-sessions",
+            post(routes::admin::admin_revoke_user_sessions),
+        )
+        .route(
+            "/api/v1/admin/comments/{comment_id}/delete",
+            post(routes::admin::admin_delete_comment),
         )
         .route(
             "/api/v1/projects/{slug}/analytics/events",

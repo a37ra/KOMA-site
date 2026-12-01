@@ -1,4 +1,5 @@
 import type {
+  AdminOverviewResponse,
   AnalyticsSummaryResponse,
   AuthSessionResponse,
   ChapterReactionKey,
@@ -1003,4 +1004,93 @@ export async function fetchGlobalSearch(
 ): Promise<GlobalSearchResponseDto> {
   const qs = q.trim() ? `?q=${encodeURIComponent(q.trim())}` : "";
   return requestJson(`/api/v1/search/global${qs}`);
+}
+
+// ============================================================================
+// Admin Console API (RBAC: isAdmin = true)
+// ============================================================================
+
+export async function fetchAdminOverview(): Promise<AdminOverviewResponse> {
+  return requestJson("/api/v1/admin/overview");
+}
+
+export async function adminDeleteProjectApi(
+  slug: string,
+  reason: string,
+): Promise<{ ok: boolean; message: string }> {
+  return requestJson(`/api/v1/admin/projects/${encodeURIComponent(slug)}/delete`, {
+    method: "POST",
+    body: JSON.stringify({ reason }),
+  });
+}
+
+export async function adminDeleteChapterApi(
+  slug: string,
+  chapterSlug: string,
+  reason: string,
+): Promise<{ ok: boolean; message: string }> {
+  return requestJson(
+    `/api/v1/admin/projects/${encodeURIComponent(slug)}/chapters/${encodeURIComponent(chapterSlug)}/delete`,
+    {
+      method: "POST",
+      body: JSON.stringify({ reason }),
+    },
+  );
+}
+
+export async function adminSetProjectVisibilityApi(
+  slug: string,
+  payload: { isPublished: boolean; reason: string },
+): Promise<{ ok: boolean; message: string }> {
+  return requestJson(
+    `/api/v1/admin/projects/${encodeURIComponent(slug)}/visibility`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export async function adminBanUserApi(
+  userId: string,
+  payload: { banned: boolean; reason: string },
+): Promise<{ ok: boolean; message: string }> {
+  return requestJson(`/api/v1/admin/users/${encodeURIComponent(userId)}/ban`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function adminSetUserRoleApi(
+  userId: string,
+  payload: { isAdmin: boolean; reason?: string },
+): Promise<{ ok: boolean; message: string }> {
+  return requestJson(`/api/v1/admin/users/${encodeURIComponent(userId)}/role`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function adminRevokeUserSessionsApi(
+  userId: string,
+): Promise<{ ok: boolean; message: string }> {
+  return requestJson(
+    `/api/v1/admin/users/${encodeURIComponent(userId)}/revoke-sessions`,
+    {
+      method: "POST",
+    },
+  );
+}
+
+export async function adminDeleteCommentApi(
+  commentId: string,
+  reason: string,
+): Promise<{ ok: boolean; message: string }> {
+  return requestJson(
+    `/api/v1/admin/comments/${encodeURIComponent(commentId)}/delete`,
+    {
+      method: "POST",
+      body: JSON.stringify({ reason }),
+    },
+  );
 }

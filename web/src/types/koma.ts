@@ -1067,6 +1067,75 @@ export interface SupportTicketDto {
   createdAt: string;
 }
 
+export interface AdminKpiStats {
+  usersCount: number;
+  bannedUsersCount: number;
+  adminsCount: number;
+  projectsCount: number;
+  publishedProjectsCount: number;
+  chaptersCount: number;
+  commentsCount: number;
+  openReportsCount: number;
+  openTicketsCount: number;
+  activeSessionsCount: number;
+}
+
+export interface AdminUserRowDto {
+  id: string;
+  username: string;
+  email: string;
+  displayName: string;
+  avatarUrl?: string | null;
+  isAdmin: boolean;
+  isBanned: boolean;
+  banReason: string;
+  bannedAt?: string | null;
+  projectsCount: number;
+  commentsCount: number;
+  activeSessionsCount: number;
+  createdAt: string;
+}
+
+export interface AdminProjectItemDto {
+  project: ProjectRecord;
+  chapters: ChapterSummary[];
+  commentsCount: number;
+}
+
+export interface AdminCommentItemDto {
+  id: string;
+  projectSlug: string;
+  projectTitle: string;
+  chapterSlug?: string | null;
+  userId: string;
+  username: string;
+  displayName: string;
+  body: string;
+  createdAt: string;
+}
+
+export interface AdminAuditLogDto {
+  id: string;
+  adminUserId: string;
+  adminUsername: string;
+  actionType: string;
+  targetType: string;
+  targetId: string;
+  targetLabel: string;
+  reason: string;
+  createdAt: string;
+}
+
+export interface AdminOverviewResponse {
+  stats: AdminKpiStats;
+  projects: AdminProjectItemDto[];
+  users: AdminUserRowDto[];
+  recentComments: AdminCommentItemDto[];
+  reports: ContentReportDto[];
+  tickets: SupportTicketDto[];
+  auditLogs: AdminAuditLogDto[];
+}
+
 export const RENDER_MODE_LABELS: Record<RenderMode, string> = {
   mangaPagedRtl: "Манга",
   comicPagedLtr: "Комикс",

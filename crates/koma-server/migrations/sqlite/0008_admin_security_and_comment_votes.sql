@@ -13,7 +13,7 @@ CREATE TABLE IF NOT EXISTS admin_audit_logs (
 CREATE INDEX IF NOT EXISTS idx_admin_audit_logs_created ON admin_audit_logs(created_at DESC);
 
 CREATE TABLE IF NOT EXISTS comment_votes (
-    comment_id TEXT NOT NULL REFERENCES project_comments(id) ON DELETE CASCADE,
+    comment_id TEXT NOT NULL REFERENCES comments(id) ON DELETE CASCADE,
     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     vote INTEGER NOT NULL CHECK (vote IN (-1, 1)),
     created_at TEXT NOT NULL,

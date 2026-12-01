@@ -9,6 +9,7 @@ import { TitlePage } from "@/pages/TitlePage";
 import { ReaderPage } from "@/pages/ReaderPage";
 import { ProfilePage } from "@/pages/ProfilePage";
 import { AuthorDashboardPage } from "@/pages/AuthorDashboardPage";
+import { AdminPage } from "@/pages/AdminPage";
 import { HelpPage } from "@/pages/HelpPage";
 
 const StudioPage = lazy(() => import("@/pages/StudioPage"));
@@ -85,6 +86,7 @@ export function App() {
             <Route path="/u/:username" element={<ProfilePage />} />
             <Route path="/author" element={<AuthorDashboardPage />} />
             <Route path="/author/:slug" element={<AuthorDashboardPage />} />
+            <Route path="/admin" element={<AdminPage />} />
             <Route path="/studio" element={<Navigate to="/author" replace />} />
             <Route path="/studio/:slug" element={<StudioPage />} />
             <Route path="*" element={<Navigate to="/" replace />} />
