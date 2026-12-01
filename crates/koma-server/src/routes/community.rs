@@ -51,26 +51,58 @@ pub async fn unlock_story_achievement(
         .ok_or_else(|| ApiError::NotFound(format!("project '{slug}' not found")))?;
     ensure_project_accessible(&project, Some(&user))?;
 
-    if req.ach_id.trim().is_empty() || req.title.trim().is_empty() {
+    let ach_id = req.ach_id.trim();
+    let node_id = req.node_id.trim();
+    if ach_id.is_empty() || node_id.is_empty() {
         return Ok(Json(UnlockStoryAchievementResponse {
             newly_unlocked: false,
         }));
     }
+
+    let Some(chapter) = state
+        .repo
+        .get_chapter_by_slug(project.id, req.chapter_slug.trim())
+        .await
+        .map_err(|e| ApiError::Database(e.to_string()))?
+    else {
+        return Ok(Json(UnlockStoryAchievementResponse {
+            newly_unlocked: false,
+        }));
+    };
+
+    if !chapter.is_published && chapter.release_status != "published" {
+        return Ok(Json(UnlockStoryAchievementResponse {
+            newly_unlocked: false,
+        }));
+    }
+
+    let Some(canonical_ach) = chapter
+        .story_graph
+        .nodes
+        .iter()
+        .find(|n| n.id == node_id)
+        .and_then(|n| n.achievement.as_ref())
+        .filter(|a| a.id.trim() == ach_id && !a.title.trim().is_empty())
+    else {
+        return Ok(Json(UnlockStoryAchievementResponse {
+            newly_unlocked: false,
+        }));
+    };
 
     let pool = state.repo.db_pool();
     let newly_unlocked = db_reader::unlock_story_achievement(
         &pool,
         user.id,
         project.id,
-        req.chapter_slug.trim(),
-        req.node_id.trim(),
-        req.ach_id.trim(),
-        req.title.trim(),
-        req.description.trim(),
-        if req.icon.trim().is_empty() {
+        &chapter.slug,
+        node_id,
+        ach_id,
+        canonical_ach.title.trim(),
+        canonical_ach.description.trim(),
+        if canonical_ach.icon.trim().is_empty() {
             "sparkles"
         } else {
-            req.icon.trim()
+            canonical_ach.icon.trim()
         },
     )
     .await
@@ -859,6 +891,7 @@ pub async fn reply_moderation_ticket(
         ticket_id,
         req.reply.trim(),
         req.close_only,
+        &user.username,
     )
     .await
     .map_err(|e| ApiError::Database(e.to_string()))?;

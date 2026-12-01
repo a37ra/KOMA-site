@@ -31,6 +31,8 @@ pub struct AdminUserRowDto {
     pub display_name: String,
     pub avatar_url: Option<String>,
     pub is_admin: bool,
+    #[serde(default)]
+    pub is_root: bool,
     pub is_banned: bool,
     pub ban_reason: String,
     pub banned_at: Option<DateTime<Utc>>,
@@ -275,8 +277,23 @@ pub async fn delete_comment_by_admin(
     }))
 }
 
+fn mask_email(email: &str) -> String {
+    let trimmed = email.trim();
+    let Some((local, domain)) = trimmed.split_once('@') else {
+        return "***".to_string();
+    };
+    let mut chars = local.chars();
+    let first = chars.next().unwrap_or('*');
+    let last_opt = chars.last();
+    match last_opt {
+        Some(last) if local.chars().count() > 2 => format!("{first}***{last}@{domain}"),
+        _ => format!("{first}***@{domain}"),
+    }
+}
+
 pub async fn build_admin_overview(
     repo: &dyn ProjectRepository,
+    viewer_is_root: bool,
 ) -> Result<AdminOverviewResponse, RepoError> {
     let pool = repo.db_pool();
     let now = Utc::now();
@@ -319,6 +336,7 @@ pub async fn build_admin_overview(
         display_name: String,
         avatar_url: Option<String>,
         is_admin: i64,
+        is_root: i64,
         is_banned: i64,
         ban_reason: String,
         banned_at: Option<String>,
@@ -330,13 +348,13 @@ pub async fn build_admin_overview(
 
     let raw_users: Vec<RawAdminUserRow> = match &pool {
         DbPool::Sqlite(s) => sqlx::query_as(
-            "SELECT u.id, u.username, u.email, u.display_name, u.avatar_url, u.is_admin, COALESCE(u.is_banned, 0) AS is_banned, COALESCE(u.ban_reason, '') AS ban_reason, u.banned_at, (SELECT COUNT(*) FROM projects p WHERE p.author_id = u.id) AS projects_count, (SELECT COUNT(*) FROM comments c WHERE c.user_id = u.id) AS comments_count, (SELECT COUNT(*) FROM auth_sessions s WHERE s.user_id = u.id AND s.expires_at > ?) AS active_sessions_count, u.created_at FROM users u ORDER BY u.is_admin DESC, u.created_at DESC LIMIT 250",
+            "SELECT u.id, u.username, u.email, u.display_name, u.avatar_url, u.is_admin, COALESCE(u.is_root, 0) AS is_root, COALESCE(u.is_banned, 0) AS is_banned, COALESCE(u.ban_reason, '') AS ban_reason, u.banned_at, (SELECT COUNT(*) FROM projects p WHERE p.author_id = u.id) AS projects_count, (SELECT COUNT(*) FROM comments c WHERE c.user_id = u.id) AS comments_count, (SELECT COUNT(*) FROM auth_sessions s WHERE s.user_id = u.id AND s.expires_at > ?) AS active_sessions_count, u.created_at FROM users u ORDER BY COALESCE(u.is_root, 0) DESC, u.is_admin DESC, u.created_at DESC LIMIT 250",
         )
         .bind(now.to_rfc3339())
         .fetch_all(s)
         .await?,
         DbPool::Postgres(p) => sqlx::query_as(
-            "SELECT u.id::text AS id, u.username, u.email, u.display_name, u.avatar_url, CASE WHEN u.is_admin THEN 1::bigint ELSE 0::bigint END AS is_admin, CASE WHEN COALESCE(u.is_banned, FALSE) THEN 1::bigint ELSE 0::bigint END AS is_banned, COALESCE(u.ban_reason, '') AS ban_reason, CASE WHEN u.banned_at IS NOT NULL THEN to_char(u.banned_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') ELSE NULL END AS banned_at, (SELECT COUNT(*)::bigint FROM projects p WHERE p.author_id = u.id) AS projects_count, (SELECT COUNT(*)::bigint FROM comments c WHERE c.user_id = u.id) AS comments_count, (SELECT COUNT(*)::bigint FROM auth_sessions s WHERE s.user_id = u.id AND s.expires_at > $1) AS active_sessions_count, to_char(u.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS created_at FROM users u ORDER BY u.is_admin DESC, u.created_at DESC LIMIT 250",
+            "SELECT u.id::text AS id, u.username, u.email, u.display_name, u.avatar_url, CASE WHEN u.is_admin THEN 1::bigint ELSE 0::bigint END AS is_admin, CASE WHEN COALESCE(u.is_root, FALSE) THEN 1::bigint ELSE 0::bigint END AS is_root, CASE WHEN COALESCE(u.is_banned, FALSE) THEN 1::bigint ELSE 0::bigint END AS is_banned, COALESCE(u.ban_reason, '') AS ban_reason, CASE WHEN u.banned_at IS NOT NULL THEN to_char(u.banned_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') ELSE NULL END AS banned_at, (SELECT COUNT(*)::bigint FROM projects p WHERE p.author_id = u.id) AS projects_count, (SELECT COUNT(*)::bigint FROM comments c WHERE c.user_id = u.id) AS comments_count, (SELECT COUNT(*)::bigint FROM auth_sessions s WHERE s.user_id = u.id AND s.expires_at > $1) AS active_sessions_count, to_char(u.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS created_at FROM users u ORDER BY COALESCE(u.is_root, FALSE) DESC, u.is_admin DESC, u.created_at DESC LIMIT 250",
         )
         .bind(now)
         .fetch_all(p)
@@ -348,10 +366,15 @@ pub async fn build_admin_overview(
         users.push(AdminUserRowDto {
             id: Uuid::parse_str(&r.id)?,
             username: r.username,
-            email: r.email,
+            email: if viewer_is_root {
+                r.email
+            } else {
+                mask_email(&r.email)
+            },
             display_name: r.display_name,
             avatar_url: r.avatar_url,
             is_admin: r.is_admin != 0,
+            is_root: r.is_root != 0,
             is_banned: r.is_banned != 0,
             ban_reason: r.ban_reason,
             banned_at: r
@@ -449,7 +472,14 @@ pub async fn build_admin_overview(
     }
 
     let reports = db_community::list_content_reports(&pool).await?;
-    let tickets = db_community::list_all_support_tickets(&pool).await?;
+    let mut tickets = db_community::list_all_support_tickets(&pool).await?;
+    if !viewer_is_root {
+        for tk in &mut tickets {
+            if !tk.contact_email.is_empty() {
+                tk.contact_email = mask_email(&tk.contact_email);
+            }
+        }
+    }
 
     let comments_total: i64 = match &pool {
         DbPool::Sqlite(s) => sqlx::query_scalar("SELECT COUNT(*) FROM comments")

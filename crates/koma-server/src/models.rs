@@ -41,6 +41,8 @@ pub struct UserPublic {
     pub social_links: SocialLinks,
     pub is_admin: bool,
     #[serde(default)]
+    pub is_root: bool,
+    #[serde(default)]
     pub is_banned: bool,
     #[serde(default)]
     pub ban_reason: String,
@@ -466,5 +468,7 @@ pub struct SupportTicketDto {
     pub message: String,
     pub status: String,
     pub moderator_reply: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replied_by_username: Option<String>,
     pub created_at: DateTime<Utc>,
 }

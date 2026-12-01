@@ -491,6 +491,12 @@ pub async fn update_project(
     ensure_can_manage_project(&user, &existing)?;
 
     if req.is_published == Some(true) {
+        if existing.hidden_by_moderation && !user.is_admin {
+            return Err(ApiError::Forbidden(
+                "Это произведение скрыто модерацией. Обратитесь в поддержку после устранения замечаний."
+                    .to_string(),
+            ));
+        }
         let chs = state
             .repo
             .list_chapters(existing.id)
@@ -532,6 +538,11 @@ pub async fn update_project(
                 cover_url: clean_cover,
                 cover_thumbhash: req.cover_thumbhash,
                 is_published: req.is_published,
+                hidden_by_moderation: if req.is_published == Some(true) && user.is_admin {
+                    Some(false)
+                } else {
+                    None
+                },
             },
         )
         .await
@@ -651,6 +662,10 @@ pub async fn import_project(
         "Обложка",
         false,
     )?;
+
+    for ch in &bundle.chapters {
+        crate::security::validate_story_graph_media_urls(&ch.story_graph)?;
+    }
 
     let new_proj_id = Uuid::new_v4();
     let created = state
@@ -950,6 +965,7 @@ pub async fn save_chapter_graph(
         .ok_or_else(|| ApiError::NotFound(format!("project '{slug}' not found")))?;
 
     ensure_can_manage_project(&user, &project)?;
+    crate::security::validate_story_graph_media_urls(&req.story_graph)?;
 
     let report = validate_graph(&req.story_graph);
     let chapter = state
@@ -1019,6 +1035,13 @@ pub async fn publish_chapter(
     let report = validate_graph(graph_to_check);
 
     if target_status != "draft" {
+        if project.hidden_by_moderation && !user.is_admin {
+            return Err(ApiError::Forbidden(
+                "Произведение скрыто модерацией - публикация глав временно заблокирована до снятия ограничения."
+                    .to_string(),
+            ));
+        }
+        crate::security::validate_story_graph_media_urls(graph_to_check)?;
         let (_, has_any_art) = crate::repo::inspect_story_graph_artwork(graph_to_check);
         if !has_any_art {
             return Err(ApiError::BadRequest(

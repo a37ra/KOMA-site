@@ -548,7 +548,7 @@ export function AppShell({
                 title={
                   locale === "en"
                     ? "Admin & Moderation Console"
-                    : "Админ-панель и модерация (@kokoma)"
+                    : "Админ-панель и модерация"
                 }
                 aria-label={locale === "en" ? "Admin Panel" : "Админ-панель"}
                 className={`inline-flex h-9 w-9 md:h-8 md:w-auto md:px-2.5 items-center justify-center gap-1.5 rounded-lg md:rounded-full border text-xs font-bold transition-colors ${

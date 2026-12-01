@@ -94,8 +94,10 @@ export class KomaRuntimeSession {
     return JSON.parse(this.inner.step_back()) as RuntimeSnapshot;
   }
 
-  jumpToNode(targetNodeId: string): RuntimeSnapshot {
-    return JSON.parse(this.inner.jump_to_node(targetNodeId)) as RuntimeSnapshot;
+  jumpToNode(targetNodeId: string, allowUnvisited = true): RuntimeSnapshot {
+    return JSON.parse(
+      this.inner.jump_to_node_checked(targetNodeId, allowUnvisited),
+    ) as RuntimeSnapshot;
   }
 
   branchMap(): BranchMapSnapshot {

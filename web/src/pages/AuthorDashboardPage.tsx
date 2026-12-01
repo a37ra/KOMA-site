@@ -718,8 +718,8 @@ export function AuthorDashboardPage() {
               <div className="space-y-0.5">
                 <div className="font-bold text-sm text-[var(--koma-text)]">
                   {tr(
-                    "Расширенная админ-панель KOMA (@kokoma)",
-                    "Full KOMA Admin Console (@kokoma)",
+                    "Расширенная админ-панель KOMA",
+                    "Full KOMA Admin Console",
                   )}
                 </div>
                 <p className="text-[var(--koma-text-muted)]">

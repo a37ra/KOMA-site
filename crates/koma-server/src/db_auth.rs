@@ -16,6 +16,7 @@ struct TextUserRow {
     banner_url: Option<String>,
     social_links_json: String,
     is_admin: i64,
+    is_root: i64,
     is_banned: i64,
     ban_reason: String,
     followers_count: i64,
@@ -33,6 +34,7 @@ fn parse_user_row(r: TextUserRow) -> Result<(UserPublic, Option<String>), RepoEr
         banner_url: r.banner_url,
         social_links: serde_json::from_str(&r.social_links_json).unwrap_or_default(),
         is_admin: r.is_admin != 0,
+        is_root: r.is_root != 0,
         is_banned: r.is_banned != 0,
         ban_reason: r.ban_reason,
         followers_count: r.followers_count,
@@ -41,9 +43,9 @@ fn parse_user_row(r: TextUserRow) -> Result<(UserPublic, Option<String>), RepoEr
     Ok((user, r.password_hash))
 }
 
-const SQLITE_USER_SELECT: &str = "SELECT u.id, u.username, u.email, u.password_hash, u.display_name, u.bio, u.avatar_url, u.banner_url, u.social_links_json, u.is_admin, COALESCE(u.is_banned, 0) AS is_banned, COALESCE(u.ban_reason, '') AS ban_reason, (SELECT COUNT(*) FROM author_follows f WHERE f.author_id = u.id) AS followers_count, u.created_at FROM users u";
+const SQLITE_USER_SELECT: &str = "SELECT u.id, u.username, u.email, u.password_hash, u.display_name, u.bio, u.avatar_url, u.banner_url, u.social_links_json, u.is_admin, COALESCE(u.is_root, 0) AS is_root, COALESCE(u.is_banned, 0) AS is_banned, COALESCE(u.ban_reason, '') AS ban_reason, (SELECT COUNT(*) FROM author_follows f WHERE f.author_id = u.id) AS followers_count, u.created_at FROM users u";
 
-const PG_USER_SELECT: &str = "SELECT u.id::text AS id, u.username, u.email, u.password_hash, u.display_name, u.bio, u.avatar_url, u.banner_url, u.social_links_json::text AS social_links_json, CASE WHEN u.is_admin THEN 1::bigint ELSE 0::bigint END AS is_admin, CASE WHEN COALESCE(u.is_banned, FALSE) THEN 1::bigint ELSE 0::bigint END AS is_banned, COALESCE(u.ban_reason, '') AS ban_reason, (SELECT COUNT(*)::bigint FROM author_follows f WHERE f.author_id = u.id) AS followers_count, to_char(u.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS created_at FROM users u";
+const PG_USER_SELECT: &str = "SELECT u.id::text AS id, u.username, u.email, u.password_hash, u.display_name, u.bio, u.avatar_url, u.banner_url, u.social_links_json::text AS social_links_json, CASE WHEN u.is_admin THEN 1::bigint ELSE 0::bigint END AS is_admin, CASE WHEN COALESCE(u.is_root, FALSE) THEN 1::bigint ELSE 0::bigint END AS is_root, CASE WHEN COALESCE(u.is_banned, FALSE) THEN 1::bigint ELSE 0::bigint END AS is_banned, COALESCE(u.ban_reason, '') AS ban_reason, (SELECT COUNT(*)::bigint FROM author_follows f WHERE f.author_id = u.id) AS followers_count, to_char(u.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS created_at FROM users u";
 
 pub async fn get_user_by_username(
     pool: &DbPool,
@@ -184,6 +186,7 @@ pub async fn create_user(
         banner_url: banner_url.map(|s| s.to_string()),
         social_links: social_links.clone(),
         is_admin,
+        is_root: false,
         is_banned: false,
         ban_reason: String::new(),
         followers_count: 0,

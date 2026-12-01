@@ -270,6 +270,106 @@ pub fn sanitize_media_or_https_url(
     sanitize_https_url(Some(trimmed.to_string()), label)
 }
 
+fn ensure_internal_media_path(raw: &str, label: &str, allow_placeholder: bool) -> Result<(), ApiError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || (allow_placeholder && trimmed == "placeholder") {
+        return Ok(());
+    }
+    let lower = trimmed.to_lowercase();
+    let path_without_query = lower.split('?').next().unwrap_or(&lower);
+    if path_without_query.ends_with(".svg") || path_without_query.ends_with(".svgz") {
+        return Err(ApiError::BadRequest(format!(
+            "SVG не поддерживается в поле «{label}»."
+        )));
+    }
+    if !trimmed.starts_with("/media/")
+        || trimmed.len() > 240
+        || trimmed.contains("..")
+        || trimmed.contains('\\')
+        || trimmed
+            .chars()
+            .any(|c| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '\''))
+    {
+        return Err(ApiError::BadRequest(format!(
+            "В графе главы разрешены только внутренние медиафайлы платформы (/media/...) - проверьте поле «{label}»."
+        )));
+    }
+    Ok(())
+}
+
+/// Strictly validates every asset URL inside a `StoryGraph` so authors/importers cannot inject
+/// external tracking pixels, `javascript:`/`data:` URIs, SVG payloads, or path traversal strings.
+pub fn validate_story_graph_media_urls(graph: &koma_core::StoryGraph) -> Result<(), ApiError> {
+    if let Some(ref theme) = graph.dialogue_theme {
+        if let Some(ref frame_url) = theme.frame_image_url {
+            ensure_internal_media_path(frame_url, "рамка диалогового окна", false)?;
+        }
+        if let Some(ref font_url) = theme.custom_font_url {
+            ensure_internal_media_path(font_url, "пользовательский шрифт", false)?;
+        }
+    }
+
+    for ch in &graph.characters {
+        if let Some(ref blip) = ch.voice_blip_url {
+            ensure_internal_media_path(blip, &format!("звук голоса персонажа «{}»", ch.name), false)?;
+        }
+        for (emotion, url) in &ch.emotions {
+            ensure_internal_media_path(
+                url,
+                &format!("эмоция «{emotion}» персонажа «{}»", ch.name),
+                true,
+            )?;
+        }
+    }
+
+    for node in &graph.nodes {
+        if let Some(ref blip) = node.voice_blip_url {
+            ensure_internal_media_path(blip, &format!("звук печати сцены «{}»", node.title), false)?;
+        }
+        for sp in &node.sprites {
+            ensure_internal_media_path(
+                &sp.image_url,
+                &format!("спрайт в сцене «{}»", node.title),
+                true,
+            )?;
+        }
+        for layer in &node.layers {
+            match &layer.content {
+                koma_core::LayerContent::TiledImage { tiles, .. } => {
+                    for tile in tiles {
+                        for variant in &tile.variants {
+                            ensure_internal_media_path(
+                                &variant.url,
+                                &format!("тайл изображения в сцене «{}»", node.title),
+                                false,
+                            )?;
+                        }
+                    }
+                }
+                koma_core::LayerContent::Audio { url, .. } => {
+                    ensure_internal_media_path(
+                        url,
+                        &format!("аудиодорожка в сцене «{}»", node.title),
+                        false,
+                    )?;
+                }
+                _ => {}
+            }
+        }
+        for trig in &node.viewport_triggers {
+            if let koma_core::TriggerEffect::CrossfadeAudio { url, .. } = &trig.effect {
+                ensure_internal_media_path(
+                    url,
+                    &format!("аудиотриггер в сцене «{}»", node.title),
+                    false,
+                )?;
+            }
+        }
+    }
+
+    Ok(())
+}
+
 /// Verifies audio file magic bytes so arbitrary HTML/JS files can never be uploaded as `.mp3`/`.wav`.
 pub fn verify_audio_magic_bytes(bytes: &[u8]) -> Result<(&'static str, &'static str), ApiError> {
     if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WAVE" {

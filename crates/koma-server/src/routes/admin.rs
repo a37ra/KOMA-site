@@ -62,7 +62,7 @@ pub async fn get_admin_overview(
     AuthUser(admin): AuthUser,
 ) -> Result<Json<AdminOverviewResponse>, ApiError> {
     ensure_is_admin(&admin)?;
-    let overview = db_admin::build_admin_overview(&*state.repo)
+    let overview = db_admin::build_admin_overview(&*state.repo, admin.is_root)
         .await
         .map_err(|e| ApiError::Database(e.to_string()))?;
     Ok(Json(overview))
@@ -237,12 +237,20 @@ pub async fn admin_set_project_visibility(
         .map_err(|e| ApiError::Database(e.to_string()))?
         .ok_or_else(|| ApiError::NotFound(format!("Произведение '{slug}' не найдено")))?;
 
+    if req.is_published && !project.hidden_by_moderation {
+        return Err(ApiError::Forbidden(
+            "Модератор может возвращать в каталог только произведения, ранее скрытые модерацией, но не личные черновики автора."
+                .to_string(),
+        ));
+    }
+
     state
         .repo
         .update_project(
             &project.slug,
             UpdateProjectParams {
                 is_published: Some(req.is_published),
+                hidden_by_moderation: Some(!req.is_published),
                 ..Default::default()
             },
         )
@@ -330,14 +338,14 @@ pub async fn admin_ban_user(
             "Нельзя заблокировать собственный аккаунт.".to_string(),
         ));
     }
-    if target.username.eq_ignore_ascii_case("kokoma") {
+    if target.is_root {
         return Err(ApiError::Forbidden(
-            "Главный кураторский аккаунт @kokoma защищён от блокировки.".to_string(),
+            "Главный кураторский аккаунт защищён от блокировки.".to_string(),
         ));
     }
-    if target.is_admin && !admin.username.eq_ignore_ascii_case("kokoma") {
+    if target.is_admin && !admin.is_root {
         return Err(ApiError::Forbidden(
-            "Блокировать других модераторов может только главный аккаунт @kokoma.".to_string(),
+            "Блокировать других модераторов может только главный куратор платформы.".to_string(),
         ));
     }
 
@@ -401,9 +409,9 @@ pub async fn admin_set_user_role(
     Json(req): Json<AdminRoleRequest>,
 ) -> Result<Json<AdminMutationResponse>, ApiError> {
     ensure_is_admin(&admin)?;
-    if !admin.username.eq_ignore_ascii_case("kokoma") {
+    if !admin.is_root {
         return Err(ApiError::Forbidden(
-            "Назначать или снимать права администратора может только главный куратор @kokoma."
+            "Назначать или снимать права модератора может только главный куратор платформы."
                 .to_string(),
         ));
     }
@@ -414,9 +422,9 @@ pub async fn admin_set_user_role(
         .map_err(|e| ApiError::Database(e.to_string()))?
         .ok_or_else(|| ApiError::NotFound("Пользователь не найден".to_string()))?;
 
-    if target.username.eq_ignore_ascii_case("kokoma") {
+    if target.is_root || target.id == admin.id {
         return Err(ApiError::Forbidden(
-            "Нельзя снять права администратора с главного кураторского аккаунта @kokoma."
+            "Нельзя снять права администратора с главного кураторского аккаунта."
                 .to_string(),
         ));
     }
@@ -435,9 +443,9 @@ pub async fn admin_set_user_role(
             "Права модератора отозваны"
         },
         if req.is_admin {
-            "Куратор @kokoma предоставил вашему аккаунту доступ к панели модерации."
+            "Главный куратор KOMA предоставил вашему аккаунту доступ к панели модерации."
         } else {
-            "Куратор @kokoma отозвал права модератора у вашего аккаунта."
+            "Главный куратор KOMA отозвал права модератора у вашего аккаунта."
         },
         "/admin",
     )
@@ -481,9 +489,21 @@ pub async fn admin_revoke_user_sessions(
         .map_err(|e| ApiError::Database(e.to_string()))?
         .ok_or_else(|| ApiError::NotFound("Пользователь не найден".to_string()))?;
 
-    if target.username.eq_ignore_ascii_case("kokoma") && !admin.username.eq_ignore_ascii_case("kokoma") {
+    if target.id == admin.id {
+        return Err(ApiError::BadRequest(
+            "Для управления собственными сессиями используйте настройки безопасности профиля."
+                .to_string(),
+        ));
+    }
+    if target.is_root && !admin.is_root {
         return Err(ApiError::Forbidden(
-            "Завершать сессии @kokoma может только сам @kokoma.".to_string(),
+            "Завершать сессии главного куратора запрещено.".to_string(),
+        ));
+    }
+    if target.is_admin && !admin.is_root {
+        return Err(ApiError::Forbidden(
+            "Завершать сессии других модераторов может только главный куратор платформы."
+                .to_string(),
         ));
     }
 

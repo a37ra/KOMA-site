@@ -9,15 +9,26 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use thiserror::Error;
 
 const MAX_AUTO_HOPS: usize = 32;
+const MAX_HISTORY_STEPS: usize = 100;
+const MAX_BACKLOG_ENTRIES: usize = 200;
+const MAX_DERIVE_STATES: usize = 512;
 
 #[derive(Debug, Error)]
 pub enum EngineError {
+    #[error("unsupported story graph schema_version {0}")]
+    UnsupportedSchemaVersion(u32),
     #[error("entry node '{0}' was not found in story graph")]
     MissingEntryNode(String),
     #[error("node '{0}' was not found in story graph")]
     MissingNode(String),
     #[error("no available 'Next' transition from node '{0}'")]
     NoNextTransition(String),
+    #[error("puzzle on node '{0}' must be solved before advancing")]
+    PuzzleRequired(String),
+    #[error("node '{0}' is not an active puzzle node")]
+    NotAPuzzleNode(String),
+    #[error("cannot jump to unvisited node '{0}' without a recorded checkpoint")]
+    UnvisitedNodeJump(String),
     #[error("choice edge '{0}' is not valid or its condition is not met from node '{1}'")]
     InvalidChoice(String, String),
     #[error("no puzzle '{0}' transition available from node '{1}'")]
@@ -118,6 +129,8 @@ pub struct SessionSaveData {
     pub state: BTreeMap<String, StateValue>,
     pub visited_nodes: Vec<String>,
     #[serde(default)]
+    pub traversed_edges: BTreeSet<String>,
+    #[serde(default)]
     pub fired_triggers: BTreeSet<String>,
     #[serde(default)]
     pub checkpoints: BTreeMap<String, NodeCheckpoint>,
@@ -203,6 +216,7 @@ struct HistoryEntry {
     current_node_id: String,
     state: BTreeMap<String, StateValue>,
     visited_nodes: Vec<String>,
+    traversed_edges: BTreeSet<String>,
     fired_triggers: BTreeSet<String>,
     checkpoints: BTreeMap<String, NodeCheckpoint>,
     backlog: Vec<DialogueLogEntry>,
@@ -215,6 +229,7 @@ pub struct RuntimeSession {
     current_node_id: String,
     state: BTreeMap<String, StateValue>,
     visited_nodes: Vec<String>,
+    traversed_edges: BTreeSet<String>,
     fired_triggers: BTreeSet<String>,
     checkpoints: BTreeMap<String, NodeCheckpoint>,
     backlog: Vec<DialogueLogEntry>,
@@ -223,6 +238,9 @@ pub struct RuntimeSession {
 
 impl RuntimeSession {
     pub fn new(graph: StoryGraph) -> Result<Self, EngineError> {
+        if graph.schema_version == 0 || graph.schema_version > 1 {
+            return Err(EngineError::UnsupportedSchemaVersion(graph.schema_version));
+        }
         let state = initial_variables(&graph);
 
         let entry_id = graph.entry_node_id.clone();
@@ -232,6 +250,7 @@ impl RuntimeSession {
             current_node_id: entry_id.clone(),
             state,
             visited_nodes: Vec::new(),
+            traversed_edges: BTreeSet::new(),
             fired_triggers: BTreeSet::new(),
             checkpoints: BTreeMap::new(),
             backlog: Vec::new(),
@@ -257,6 +276,7 @@ impl RuntimeSession {
             current_node_id: self.current_node_id.clone(),
             state: self.state.clone(),
             visited_nodes: self.visited_nodes.clone(),
+            traversed_edges: self.traversed_edges.clone(),
             fired_triggers: self.fired_triggers.clone(),
             checkpoints: self.checkpoints.clone(),
             backlog: self.backlog.clone(),
@@ -267,15 +287,24 @@ impl RuntimeSession {
         if self.find_node(&save.current_node_id).is_none() {
             return Err(EngineError::MissingNode(save.current_node_id));
         }
-        self.push_history();
+        self.history.clear();
 
-        let mut merged_state = initial_variables(&self.graph);
-        for (k, v) in save.state {
-            if let Some(slot) = merged_state.get_mut(&k) {
-                if slot.value_type() == v.value_type() {
-                    *slot = v;
-                }
-            }
+        let merged_state = merge_state(&self.graph, save.state);
+        let mut checkpoints = save.checkpoints;
+        checkpoints.retain(|id, _| self.find_node(id).is_some());
+        for cp in checkpoints.values_mut() {
+            cp.state = merge_state(&self.graph, std::mem::take(&mut cp.state));
+        }
+
+        let valid_edge_ids: BTreeSet<&str> =
+            self.graph.edges.iter().map(|e| e.id.as_str()).collect();
+        let mut traversed = save.traversed_edges;
+        traversed.retain(|eid| valid_edge_ids.contains(eid.as_str()));
+
+        let mut backlog = save.backlog;
+        if backlog.len() > MAX_BACKLOG_ENTRIES {
+            let excess = backlog.len() - MAX_BACKLOG_ENTRIES;
+            backlog.drain(0..excess);
         }
 
         self.current_node_id = save.current_node_id.clone();
@@ -285,41 +314,70 @@ impl RuntimeSession {
         } else {
             save.visited_nodes
         };
+        self.traversed_edges = traversed;
         self.fired_triggers = save.fired_triggers;
-        self.checkpoints = save.checkpoints;
-        self.backlog = save.backlog;
+        self.checkpoints = checkpoints;
+        self.backlog = backlog;
 
         self.record_checkpoint(&self.current_node_id.clone());
         self.snapshot()
     }
 
+    fn transact(
+        &mut self,
+        step: impl FnOnce(&mut Self) -> Result<(), EngineError>,
+    ) -> Result<RuntimeSnapshot, EngineError> {
+        self.push_history();
+        if let Err(err) = step(&mut *self).and_then(|_| self.run_auto_hops()) {
+            let _ = self.step_back();
+            return Err(err);
+        }
+        self.snapshot()
+    }
+
     /// Seam #1 safe Branch Map jump:
     /// Restores exact accumulated story variables from recorded `NodeCheckpoint` if available,
-    /// or deterministically reconstructs path state via BFS simulation from `entry_node_id`.
+    /// or deterministically reconstructs path state via BFS simulation from `entry_node_id` when `allow_unvisited` is true.
     pub fn jump_to_node(&mut self, target_node_id: &str) -> Result<RuntimeSnapshot, EngineError> {
+        self.jump_to_node_checked(target_node_id, true)
+    }
+
+    pub fn jump_to_node_checked(
+        &mut self,
+        target_node_id: &str,
+        allow_unvisited: bool,
+    ) -> Result<RuntimeSnapshot, EngineError> {
         if self.find_node(target_node_id).is_none() {
             return Err(EngineError::MissingNode(target_node_id.to_string()));
         }
-
-        self.push_history();
-
-        let resolved_cp = if let Some(existing) = self.checkpoints.get(target_node_id) {
-            existing.clone()
-        } else {
-            derive_checkpoint_for_node(&self.graph, target_node_id)
-        };
-
-        self.current_node_id = target_node_id.to_string();
-        self.state = resolved_cp.state.clone();
-        self.fired_triggers = resolved_cp.fired_triggers.clone();
-        if self.visited_nodes.last().map(|s| s.as_str()) != Some(target_node_id) {
-            self.visited_nodes.push(target_node_id.to_string());
+        if !allow_unvisited
+            && !self.checkpoints.contains_key(target_node_id)
+            && target_node_id != self.graph.entry_node_id
+        {
+            return Err(EngineError::UnvisitedNodeJump(target_node_id.to_string()));
         }
-        self.checkpoints
-            .insert(target_node_id.to_string(), resolved_cp);
-        self.append_node_dialogues_to_backlog(target_node_id, Some("→ Переход по карте развилок".to_string()));
-        self.run_auto_hops()?;
-        self.snapshot()
+
+        let target_owned = target_node_id.to_string();
+        self.transact(|s| {
+            let resolved_cp = if let Some(existing) = s.checkpoints.get(&target_owned) {
+                existing.clone()
+            } else {
+                derive_checkpoint_for_node(&s.graph, &target_owned)
+            };
+
+            s.current_node_id = target_owned.clone();
+            s.state = resolved_cp.state.clone();
+            s.fired_triggers = resolved_cp.fired_triggers.clone();
+            if s.visited_nodes.last().map(|x| x.as_str()) != Some(target_owned.as_str()) {
+                s.visited_nodes.push(target_owned.clone());
+            }
+            s.checkpoints.insert(target_owned.clone(), resolved_cp);
+            s.append_node_dialogues_to_backlog(
+                &target_owned,
+                Some("__koma_map_jump__".to_string()),
+            );
+            Ok(())
+        })
     }
 
     pub fn branch_map(&self) -> BranchMapSnapshot {
@@ -366,12 +424,11 @@ impl RuntimeSession {
                         pack.and_then(|p| p.choices.get(&e.id).map(|c| c.label.clone()))
                             .unwrap_or_else(|| label.clone()),
                     ),
-                    EdgeTrigger::PuzzleSuccess => Some("🧩 Разгадано".to_string()),
-                    EdgeTrigger::PuzzleFailure => Some("✕ Провал загадки".to_string()),
+                    EdgeTrigger::PuzzleSuccess => Some("__koma_puzzle_ok__".to_string()),
+                    EdgeTrigger::PuzzleFailure => Some("__koma_puzzle_fail__".to_string()),
                     _ => None,
                 };
-                let is_unlocked = visited_set.contains(e.from.as_str())
-                    && visited_set.contains(e.to.as_str());
+                let is_unlocked = self.traversed_edges.contains(&e.id);
                 BranchMapEdge {
                     id: e.id.clone(),
                     from: e.from.clone(),
@@ -471,6 +528,22 @@ impl RuntimeSession {
             .cloned()
             .unwrap_or_else(|| node.title.clone());
 
+        let localized_puzzle = node.puzzle.as_ref().map(|puz| {
+            let mut copy = puz.clone();
+            if let Some(lp) = pack.and_then(|p| p.puzzles.get(&node.id)) {
+                if let Some(ref pr) = lp.prompt {
+                    copy.prompt = pr.clone();
+                }
+                if lp.hint.is_some() {
+                    copy.hint = lp.hint.clone();
+                }
+                if !lp.options.is_empty() {
+                    copy.options = lp.options.clone();
+                }
+            }
+            copy
+        });
+
         Ok(RuntimeSnapshot {
             current_node_id: node.id.clone(),
             title: localized_title,
@@ -478,7 +551,7 @@ impl RuntimeSession {
             effective_render_mode: node.render_mode_override.unwrap_or(self.graph.render_mode),
             scene_effect: node.scene_effect,
             achievement: node.achievement.clone(),
-            puzzle: node.puzzle.clone(),
+            puzzle: localized_puzzle,
             has_puzzle_failure_edge,
             sprites: node.sprites.clone(),
             camera_keyframes: node.camera_keyframes.clone(),
@@ -512,6 +585,13 @@ impl RuntimeSession {
     }
 
     pub fn advance_next(&mut self) -> Result<RuntimeSnapshot, EngineError> {
+        let curr_node = self
+            .find_node(&self.current_node_id)
+            .ok_or_else(|| EngineError::MissingNode(self.current_node_id.clone()))?;
+        if curr_node.kind == NodeKind::Puzzle && curr_node.puzzle.is_some() {
+            return Err(EngineError::PuzzleRequired(self.current_node_id.clone()));
+        }
+
         let next_edge = self
             .sorted_outgoing(&self.current_node_id)
             .into_iter()
@@ -525,10 +605,7 @@ impl RuntimeSession {
             .cloned()
             .ok_or_else(|| EngineError::NoNextTransition(self.current_node_id.clone()))?;
 
-        self.push_history();
-        self.execute_transition(&next_edge, None)?;
-        self.run_auto_hops()?;
-        self.snapshot()
+        self.transact(|s| s.execute_transition(&next_edge, None))
     }
 
     pub fn choose(&mut self, edge_id: &str) -> Result<RuntimeSnapshot, EngineError> {
@@ -559,10 +636,7 @@ impl RuntimeSession {
             _ => None,
         };
 
-        self.push_history();
-        self.execute_transition(&choice_edge, chosen_label)?;
-        self.run_auto_hops()?;
-        self.snapshot()
+        self.transact(|s| s.execute_transition(&choice_edge, chosen_label))
     }
 
     pub fn resolve_puzzle(&mut self, passed: bool) -> Result<RuntimeSnapshot, EngineError> {
@@ -570,6 +644,10 @@ impl RuntimeSession {
             .find_node(&self.current_node_id)
             .ok_or_else(|| EngineError::MissingNode(self.current_node_id.clone()))?
             .clone();
+
+        if node.kind != NodeKind::Puzzle || node.puzzle.is_none() {
+            return Err(EngineError::NotAPuzzleNode(self.current_node_id.clone()));
+        }
 
         // Check outgoing transition BEFORE mutating history/state
         let outgoing = self.sorted_outgoing(&self.current_node_id);
@@ -613,26 +691,24 @@ impl RuntimeSession {
                 })?
         };
 
-        self.push_history();
+        let log_label = if passed {
+            "__koma_puzzle_ok__".to_string()
+        } else {
+            "__koma_puzzle_fail__".to_string()
+        };
 
-        if passed {
-            if let Some(ref puz) = node.puzzle {
-                if let Some(ref var_name) = puz.reward_var {
-                    if let Some(StateValue::Bool(slot)) = self.state.get_mut(var_name) {
-                        *slot = true;
+        self.transact(|s| {
+            if passed {
+                if let Some(ref puz) = node.puzzle {
+                    if let Some(ref var_name) = puz.reward_var {
+                        if let Some(StateValue::Bool(slot)) = s.state.get_mut(var_name) {
+                            *slot = true;
+                        }
                     }
                 }
             }
-        }
-
-        let log_label = if passed {
-            "🧩 Загадка разгадана".to_string()
-        } else {
-            "✕ Загадка не решена".to_string()
-        };
-        self.execute_transition(&target_edge, Some(log_label))?;
-        self.run_auto_hops()?;
-        self.snapshot()
+            s.execute_transition(&target_edge, Some(log_label))
+        })
     }
 
     pub fn fire_viewport_trigger(
@@ -696,6 +772,7 @@ impl RuntimeSession {
         self.current_node_id = prev.current_node_id;
         self.state = prev.state;
         self.visited_nodes = prev.visited_nodes;
+        self.traversed_edges = prev.traversed_edges;
         self.fired_triggers = prev.fired_triggers;
         self.checkpoints = prev.checkpoints;
         self.backlog = prev.backlog;
@@ -741,10 +818,14 @@ impl RuntimeSession {
     }
 
     fn push_history(&mut self) {
+        if self.history.len() >= MAX_HISTORY_STEPS {
+            self.history.remove(0);
+        }
         self.history.push(HistoryEntry {
             current_node_id: self.current_node_id.clone(),
             state: self.state.clone(),
             visited_nodes: self.visited_nodes.clone(),
+            traversed_edges: self.traversed_edges.clone(),
             fired_triggers: self.fired_triggers.clone(),
             checkpoints: self.checkpoints.clone(),
             backlog: self.backlog.clone(),
@@ -766,6 +847,7 @@ impl RuntimeSession {
         edge: &StoryEdge,
         choice_label: Option<String>,
     ) -> Result<(), EngineError> {
+        self.traversed_edges.insert(edge.id.clone());
         apply_actions(&edge.actions, &mut self.state);
         self.enter_node(&edge.to, choice_label)
     }
@@ -807,7 +889,7 @@ impl RuntimeSession {
             }
             if let LayerContent::Dialogue { speaker, text, .. } = &layer.content {
                 let loc = pack.as_ref().and_then(|p| p.dialogues.get(&layer.id));
-                let step = self.backlog.len() + 1;
+                let step = self.backlog.last().map(|e| e.step + 1).unwrap_or(1);
                 self.backlog.push(DialogueLogEntry {
                     step,
                     node_id: node.id.clone(),
@@ -826,7 +908,7 @@ impl RuntimeSession {
 
         if !added_any {
             if let Some(ch) = choice_label {
-                let step = self.backlog.len() + 1;
+                let step = self.backlog.last().map(|e| e.step + 1).unwrap_or(1);
                 self.backlog.push(DialogueLogEntry {
                     step,
                     node_id: node.id,
@@ -837,10 +919,15 @@ impl RuntimeSession {
                 });
             }
         }
+
+        if self.backlog.len() > MAX_BACKLOG_ENTRIES {
+            let excess = self.backlog.len() - MAX_BACKLOG_ENTRIES;
+            self.backlog.drain(0..excess);
+        }
     }
 
     fn run_auto_hops(&mut self) -> Result<(), EngineError> {
-        for _ in 0..MAX_AUTO_HOPS {
+        for hop in 0..=MAX_AUTO_HOPS {
             let auto_edge = self
                 .sorted_outgoing(&self.current_node_id)
                 .into_iter()
@@ -855,13 +942,31 @@ impl RuntimeSession {
 
             match auto_edge {
                 Some(edge) => {
+                    if hop == MAX_AUTO_HOPS {
+                        return Err(EngineError::AutoHopLimitExceeded(MAX_AUTO_HOPS));
+                    }
                     self.execute_transition(&edge, None)?;
                 }
                 None => return Ok(()),
             }
         }
-        Err(EngineError::AutoHopLimitExceeded(MAX_AUTO_HOPS))
+        Ok(())
     }
+}
+
+fn merge_state(
+    graph: &StoryGraph,
+    saved: BTreeMap<String, StateValue>,
+) -> BTreeMap<String, StateValue> {
+    let mut merged = initial_variables(graph);
+    for (k, v) in saved {
+        if let Some(slot) = merged.get_mut(&k) {
+            if slot.value_type() == v.value_type() {
+                *slot = v;
+            }
+        }
+    }
+    merged
 }
 
 fn initial_variables(graph: &StoryGraph) -> BTreeMap<String, StateValue> {
@@ -960,6 +1065,9 @@ fn bfs_simulate_to_target(
         let state_sig = serde_json::to_string(&curr_state).unwrap_or_default();
         if !visited_states.insert((curr_id.clone(), state_sig)) {
             continue;
+        }
+        if visited_states.len() >= MAX_DERIVE_STATES {
+            break;
         }
 
         // Consider both current state and state after firing eligible MutateState viewport triggers on curr_id

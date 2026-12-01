@@ -52,6 +52,18 @@ export function BacklogModal({
   entries: DialogueLogEntry[];
 }) {
   const { tr } = useStudioLocale();
+  const formatChoiceTag = (raw: string) => {
+    if (raw === "__koma_puzzle_ok__") {
+      return tr("Загадка решена", "Puzzle solved");
+    }
+    if (raw === "__koma_puzzle_fail__") {
+      return tr("Провал загадки", "Puzzle failed");
+    }
+    if (raw === "__koma_map_jump__") {
+      return tr("Переход по карте", "Map jump");
+    }
+    return `${tr("Выбор", "Choice")}: ${raw}`;
+  };
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-xl max-h-[82vh] flex flex-col">
@@ -81,7 +93,7 @@ export function BacklogModal({
               >
                 {entry.choiceLabel && (
                   <div className="inline-block bg-[var(--koma-accent)]/15 border border-[var(--koma-accent)]/40 px-2 py-0.5 font-mono-tech text-[10px] text-[var(--koma-accent-soft)]">
-                    {tr("Выбор", "Choice")}: {entry.choiceLabel}
+                    {formatChoiceTag(entry.choiceLabel)}
                   </div>
                 )}
                 <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--koma-text-muted)]">
@@ -156,7 +168,9 @@ export function BranchMapModal({
                             ? tr("ФИНАЛ", "ENDING")
                             : node.kind === "choiceHub"
                               ? tr("РАЗВИЛКА", "CHOICE")
-                              : tr("СЦЕНА", "SCENE")}
+                              : node.kind === "puzzle"
+                                ? tr("ЗАГАДКА", "PUZZLE")
+                                : tr("СЦЕНА", "SCENE")}
                         </span>
                         {node.isCurrent && (
                           <span className="bg-[var(--koma-accent)] px-1.5 py-0.5 text-[9px] font-bold text-white">
@@ -192,7 +206,7 @@ export function BranchMapModal({
                     </div>
 
                     <div className="mt-3 pt-2 border-t border-[var(--koma-border)] flex justify-end">
-                      {node.isVisited ? (
+                      {node.isVisited && node.hasCheckpoint ? (
                         <Button
                           size="sm"
                           variant={node.isCurrent ? "secondary" : "plate"}

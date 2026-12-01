@@ -42,7 +42,7 @@ const COMMUNITY_RULES_RU: RuleSectionItem[] = [
       "На KOMA разрешена публикация собственных авторских работ (манга, манхва/вебтуны, комиксы, стрипы, интерактивные комиксы и визуальные новеллы), совместных работ соавторов, а также переводов и адаптаций при наличии разрешения автора или открытой лицензии.",
       "Запрещено выдавать чужие иллюстрации, сценарии или коммерческие переводы за свои, а также перезаливать страницы со сторонних сайтов с чужими рекламными водяными знаками.",
       "Фан-комиксы (додзинси) по известным вселенным разрешены при честном указании первоисточника в описании и отсутствии коммерческого обмана читателей.",
-      "При поступлении обоснованной жалобы от правообладателя спорная глава или тайтл скрывается либо удаляется куратором @kokoma с обязательным уведомлением автора.",
+      "При поступлении обоснованной жалобы от правообладателя спорная глава или тайтл скрывается либо удаляется редакцией KOMA с обязательным уведомлением автора.",
     ],
   },
   {
@@ -89,10 +89,10 @@ const COMMUNITY_RULES_RU: RuleSectionItem[] = [
   },
   {
     badge: "Раздел 06",
-    title: "Модерация @kokoma, уведомления о причинах и апелляции",
+    title: "Модерация KOMA, уведомления о причинах и апелляции",
     icon: "moderation",
     points: [
-      "Официальный кураторский и административный аккаунт платформы - @kokoma. Сотрудники редакции никогда не запрашивают ваш пароль в личных сообщениях.",
+      "Модерацию каталога, проведение комикс-джемов и разбор обращений ведёт редакция KOMA. Сотрудники редакции никогда не запрашивают ваш пароль в личных сообщениях.",
       "Прозрачность решений: если модератор удаляет отдельную главу, скрывает или удаляет произведение целиком либо удаляет комментарий, автору автоматически приходит системное уведомление в колокольчик с точной причиной.",
       "При блокировке (бане) аккаунта все активные сессии пользователя мгновенно завершаются, а при попытке входа отображается причина блокировки.",
       "Если вы устранили нарушение или считаете решение ошибочным, напишите через кнопку «Написать в поддержку» на этой странице - каждое обращение рассматривается человеком.",
@@ -109,7 +109,7 @@ const COMMUNITY_RULES_EN: RuleSectionItem[] = [
       "KOMA welcomes original indie manga, manhwa/webtoons, comics, strips, hybrid comics, and visual novels, co-authored works, and authorized translations with creator permission.",
       "Do not impersonate other artists or re-upload unlicensed commercial rips or pages watermarked by third-party aggregators.",
       "Fan comics (doujinshi) are welcome when clearly credited in the synopsis without misleading readers.",
-      "Valid copyright reports are reviewed by @kokoma; infringing chapters or titles are removed with a reason notification sent to the uploader.",
+      "Valid copyright reports are reviewed by the KOMA moderation team; infringing chapters or titles are removed with a reason notification sent to the uploader.",
     ],
   },
   {
@@ -155,10 +155,10 @@ const COMMUNITY_RULES_EN: RuleSectionItem[] = [
   },
   {
     badge: "Section 06",
-    title: "Moderation by @kokoma, Reason Notifications & Appeals",
+    title: "Moderation, Reason Notifications & Appeals",
     icon: "moderation",
     points: [
-      "Official platform curation and moderation is led by @kokoma. Moderators will never ask for your password.",
+      "Official platform curation and moderation is handled by the KOMA editorial team. Moderators will never ask for your password.",
       "Every chapter deletion, title removal/hiding, or comment removal includes a mandatory reason delivered straight to the author's notification bell.",
       "Account bans immediately revoke all active sessions and display the exact ban reason on sign-in. You may submit an appeal anytime via 'Contact Support'.",
     ],
@@ -192,7 +192,7 @@ const FAQ_ITEMS_RU: Array<{ q: string; a: string }> = [
   },
   {
     q: "Что делать, если мою главу или тайтл скрыли модераторы?",
-    a: "Проверьте иконку колокольчика в верхней шапке: при любом действии модерации (@kokoma) вам приходит уведомление с точной причиной (например, забыли поставить рейтинг 18+ или загрузилась пустая глава). После исправления напишите в поддержку.",
+    a: "Проверьте иконку колокольчика в верхней шапке: при любом действии модерации вам приходит уведомление с точной причиной (например, забыли поставить рейтинг 18+ или загрузилась пустая глава). После исправления напишите в поддержку.",
   },
   {
     q: "Почему некоторые обложки размыты и помечены 18+?",
@@ -227,7 +227,7 @@ const FAQ_ITEMS_EN: Array<{ q: string; a: string }> = [
   },
   {
     q: "What if my chapter or work was hidden or removed by moderation?",
-    a: "Check the Notification Bell in the top bar: every moderation action by @kokoma includes the exact reason so you know what happened or how to appeal via Support.",
+    a: "Check the Notification Bell in the top bar: every moderation action includes the exact reason so you know what happened or how to appeal via Support.",
   },
   {
     q: "Why are 18+ covers blurred by default?",
@@ -294,8 +294,8 @@ export function HelpPage() {
               </div>
               <p className="max-w-2xl text-xs sm:text-sm text-[var(--koma-text-muted)]">
                 {tr(
-                  "Полный кодекс сообщества, правила публикации манги и комментариев, ответы на частые вопросы и связь с куратором @kokoma.",
-                  "Complete community guidelines, manga & comment rules, frequently asked questions, and direct contact with @kokoma.",
+                  "Полный кодекс сообщества, правила публикации манги и комментариев, ответы на частые вопросы и связь с редакцией KOMA.",
+                  "Complete community guidelines, manga & comment rules, frequently asked questions, and direct contact with KOMA Support.",
                 )}
               </p>
             </div>
@@ -395,7 +395,7 @@ export function HelpPage() {
             </span>
             <div className="space-y-1">
               <div className="text-sm font-bold">
-                {tr("Редакция и куратор @kokoma", "Editorial & Curator @kokoma")}
+                {tr("Редакция и модерация", "Editorial & Moderation")}
               </div>
               <p className="text-xs leading-relaxed text-[var(--koma-text-muted)]">
                 {tr(
@@ -421,13 +421,10 @@ export function HelpPage() {
                 </h2>
               </div>
               <span className="rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)] px-3 py-1.5 text-[11px] text-[var(--koma-text-muted)]">
-                {tr("Куратор модерации:", "Lead Curator:")}{" "}
-                <Link
-                  to="/profile/kokoma"
-                  className="font-bold text-[var(--koma-accent)] hover:underline"
-                >
-                  @kokoma
-                </Link>
+                {tr("Модерация:", "Moderation:")}{" "}
+                <strong className="text-[var(--koma-accent)]">
+                  {tr("Редакция KOMA", "KOMA Editorial")}
+                </strong>
               </span>
             </div>
 
@@ -505,18 +502,8 @@ export function HelpPage() {
             </h2>
             <p className="text-[var(--koma-text-muted)] leading-relaxed">
               {tr(
-                "Кураторский аккаунт редакции, модерации и проведения джемов: ",
-                "Official editorial, moderation & jam curator account: ",
-              )}
-              <Link
-                to="/profile/kokoma"
-                className="font-bold text-[var(--koma-accent)] hover:underline"
-              >
-                @kokoma
-              </Link>
-              {tr(
-                ". По вопросам партнёрства, апелляций по модерации, предложений тем для джемов или сообщений об ошибках используйте кнопку «Написать в поддержку» или почту ",
-                ". For partnerships, moderation appeals, jam theme ideas, or bug reports, click 'Contact Support' or email ",
+                "Модерацию каталога, обратную связь и проведение комикс-джемов курирует редакция KOMA. По вопросам партнёрства, апелляций по модерации, предложений тем для джемов или сообщений об ошибках используйте кнопку «Написать в поддержку» или почту ",
+                "Catalog moderation, creator support, and comic jams are run by the KOMA Editorial Team. For partnerships, moderation appeals, jam theme ideas, or bug reports, click 'Contact Support' or email ",
               )}
               <strong>support@koma.app</strong>.
             </p>

@@ -172,8 +172,8 @@ export function CommentRulesModal({
             </div>
             <p className="text-[var(--koma-text-muted)]">
               {tr(
-                "Запрещены фишинговые и рекламные ссылки, флуд однотипными сообщениями, капс-спам и политические провокации. Модерация ведётся куратором @kokoma.",
-                "Spam, external promo/phishing links, flood, and political flamewars are removed by @kokoma moderation.",
+                "Запрещены фишинговые и рекламные ссылки, флуд однотипными сообщениями, капс-спам и политические провокации. Модерацию ведёт редакция KOMA.",
+                "Spam, external promo/phishing links, flood, and political flamewars are removed by KOMA moderation.",
               )}
             </p>
           </div>

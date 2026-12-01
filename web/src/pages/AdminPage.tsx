@@ -82,6 +82,7 @@ type ReasonModalTarget =
       slug: string;
       title: string;
       authorUsername: string;
+      reportId?: string;
     }
   | {
       kind: "ban_user";
@@ -127,6 +128,88 @@ const REASON_PRESETS_RU: Record<ReasonModalTarget["kind"], string[]> = {
     "Спам, реклама или посторонние ссылки",
   ],
 };
+
+const REASON_PRESETS_EN: Record<ReasonModalTarget["kind"], string[]> = {
+  delete_project: [
+    "Copyright infringement: unauthorized repost or unlicensed translation",
+    "Explicit 18+ content published without mandatory rating and warnings",
+    "Prohibited content violating platform rules and applicable law",
+    "Empty test upload or duplicate title",
+  ],
+  delete_chapter: [
+    "Blank or corrupted chapter with no readable pages",
+    "Missing mandatory 18+ rating for mature content in chapter",
+    "Unauthorized upload of copyrighted pages",
+    "Duplicate chapter or spam upload",
+  ],
+  hide_project: [
+    "Please set the 18+ age rating and appropriate content warning tags",
+    "Temporarily hidden until broken pages or cover image are fixed",
+    "Ownership verification following a copyright report",
+  ],
+  ban_user: [
+    "Repeated harassment, personal insults, and toxic behavior",
+    "Mass spam, phishing links, or vote manipulation",
+    "Repeated uploads of pirated or prohibited material",
+    "Ban evasion or multi-account abuse",
+  ],
+  delete_comment: [
+    "Unmarked major plot spoiler without ||spoiler|| tags",
+    "Personal insults or harassment toward author or readers",
+    "Spam, ads, or external promotional links",
+  ],
+};
+
+type ConfirmQuickAction =
+  | { kind: "toggle_mod"; user: AdminUserRowDto }
+  | { kind: "revoke_sessions"; user: AdminUserRowDto }
+  | { kind: "revoke_my_other_sessions" };
+
+const ADMIN_PAGE_SIZE = 20;
+
+function PaginationBar({
+  page,
+  totalItems,
+  onPageChange,
+  tr,
+}: {
+  page: number;
+  totalItems: number;
+  onPageChange: (next: number) => void;
+  tr: (ru: string, en: string) => string;
+}) {
+  const totalPages = Math.max(1, Math.ceil(totalItems / ADMIN_PAGE_SIZE));
+  if (totalPages <= 1) return null;
+  const safePage = Math.min(page, totalPages);
+  return (
+    <div className="flex items-center justify-between gap-2 pt-2 text-xs text-[var(--koma-text-muted)]">
+      <span>
+        {tr(
+          `Страница ${safePage} из ${totalPages} (всего: ${totalItems})`,
+          `Page ${safePage} of ${totalPages} (total: ${totalItems})`,
+        )}
+      </span>
+      <div className="flex items-center gap-1.5">
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={safePage <= 1}
+          onClick={() => onPageChange(safePage - 1)}
+        >
+          {tr("Назад", "Prev")}
+        </Button>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={safePage >= totalPages}
+          onClick={() => onPageChange(safePage + 1)}
+        >
+          {tr("Далее", "Next")}
+        </Button>
+      </div>
+    </div>
+  );
+}
 
 function formatActionBadge(action: string, isEn: boolean): {
   label: string;
@@ -178,6 +261,11 @@ function formatActionBadge(action: string, isEn: boolean): {
         label: isEn ? "Deleted Comment" : "Удаление комментария",
         cls: "bg-purple-500/20 text-purple-300 border-purple-500/40",
       };
+    case "revoke_sessions":
+      return {
+        label: isEn ? "Revoked Sessions" : "Сброс сессий",
+        cls: "bg-sky-500/20 text-sky-300 border-sky-500/40",
+      };
     default:
       return {
         label: action,
@@ -214,7 +302,26 @@ export function AdminPage() {
   // Mandatory Reason Modal state
   const [modalTarget, setModalTarget] = useState<ReasonModalTarget | null>(null);
   const [reasonInput, setReasonInput] = useState("");
+  const [confirmSlugInput, setConfirmSlugInput] = useState("");
   const [submittingAction, setSubmittingAction] = useState(false);
+  const [confirmQuick, setConfirmQuick] = useState<ConfirmQuickAction | null>(
+    null,
+  );
+  const [busyAction, setBusyAction] = useState(false);
+
+  // Pagination state per section
+  const [pages, setPages] = useState({
+    works: 1,
+    users: 1,
+    comments: 1,
+    reports: 1,
+    tickets: 1,
+    audit: 1,
+  });
+  const setSectionPage = (
+    key: keyof typeof pages,
+    next: number,
+  ) => setPages((prev) => ({ ...prev, [key]: Math.max(1, next) }));
 
   // Admin Account Security state
   const [currPw, setCurrPw] = useState("");
@@ -222,11 +329,28 @@ export function AdminPage() {
   const [confirmPw, setConfirmPw] = useState("");
   const [savingPw, setSavingPw] = useState(false);
 
-  const isRootCurator = user?.username.toLowerCase() === "kokoma";
+  const isRootCurator = Boolean(user?.isRoot);
 
   const showToast = (text: string, tone: "ok" | "err" = "ok") => {
     setNotice({ text, tone });
     window.setTimeout(() => setNotice(null), 3800);
+  };
+
+  const runAction = async (fn: () => Promise<void>) => {
+    if (busyAction) return;
+    setBusyAction(true);
+    try {
+      await fn();
+    } catch (err) {
+      showToast(
+        err instanceof Error
+          ? err.message
+          : tr("Ошибка выполнения действия", "Action failed"),
+        "err",
+      );
+    } finally {
+      setBusyAction(false);
+    }
   };
 
   const reloadOverview = async () => {
@@ -289,6 +413,7 @@ export function AdminPage() {
   const openReasonDialog = (target: ReasonModalTarget) => {
     setModalTarget(target);
     setReasonInput("");
+    setConfirmSlugInput("");
   };
 
   const handleConfirmReasonAction = async (e: React.FormEvent) => {
@@ -297,6 +422,19 @@ export function AdminPage() {
     if (reasonInput.trim().length < 3) {
       showToast(
         tr("Укажите причину (минимум 3 символа).", "Please enter a reason (min. 3 chars)."),
+        "err",
+      );
+      return;
+    }
+    if (
+      modalTarget.kind === "delete_project" &&
+      confirmSlugInput.trim() !== modalTarget.slug
+    ) {
+      showToast(
+        tr(
+          `Введите точный slug «${modalTarget.slug}» для подтверждения удаления.`,
+          `Type exact slug '${modalTarget.slug}' to confirm deletion.`,
+        ),
         "err",
       );
       return;
@@ -319,6 +457,13 @@ export function AdminPage() {
           isPublished: false,
           reason: reasonInput.trim(),
         });
+        if (modalTarget.reportId) {
+          await resolveModerationReportApi(modalTarget.reportId, {
+            status: "resolved",
+            hideProject: true,
+            moderatorNote: reasonInput.trim(),
+          });
+        }
         msg = res.message;
       } else if (modalTarget.kind === "ban_user") {
         const res = await adminBanUserApi(modalTarget.userId, {
@@ -332,6 +477,7 @@ export function AdminPage() {
       }
       setModalTarget(null);
       setReasonInput("");
+      setConfirmSlugInput("");
       showToast(msg, "ok");
       await reloadOverview();
     } catch (err) {
@@ -344,64 +490,62 @@ export function AdminPage() {
     }
   };
 
-  const handleUnbanUser = async (u: AdminUserRowDto) => {
-    try {
+  const handleUnbanUser = (u: AdminUserRowDto) =>
+    runAction(async () => {
       const res = await adminBanUserApi(u.id, { banned: false, reason: "" });
       showToast(res.message, "ok");
       await reloadOverview();
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : "Error", "err");
-    }
+    });
+
+  const handleConfirmQuickAction = () => {
+    if (!confirmQuick) return;
+    const target = confirmQuick;
+    setConfirmQuick(null);
+    void runAction(async () => {
+      if (target.kind === "toggle_mod") {
+        const u = target.user;
+        const res = await adminSetUserRoleApi(u.id, {
+          isAdmin: !u.isAdmin,
+          reason: !u.isAdmin ? "Назначен модератором" : "Права модератора сняты",
+        });
+        showToast(res.message, "ok");
+        await reloadOverview();
+      } else if (target.kind === "revoke_sessions") {
+        const res = await adminRevokeUserSessionsApi(target.user.id);
+        showToast(res.message, "ok");
+        await reloadOverview();
+      } else if (target.kind === "revoke_my_other_sessions") {
+        const res = await revokeMyOtherSessions();
+        showToast(
+          tr(
+            `Завершено чужих сессий: ${res.revokedSessions}`,
+            `Revoked other sessions: ${res.revokedSessions}`,
+          ),
+        );
+        await reloadOverview();
+      }
+    });
   };
 
-  const handleToggleModerator = async (u: AdminUserRowDto) => {
-    try {
-      const res = await adminSetUserRoleApi(u.id, {
-        isAdmin: !u.isAdmin,
-        reason: !u.isAdmin ? "Назначен модератором" : "Права модератора сняты",
-      });
-      showToast(res.message, "ok");
-      await reloadOverview();
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : "Error", "err");
-    }
-  };
-
-  const handleRevokeUserSessions = async (u: AdminUserRowDto) => {
-    try {
-      const res = await adminRevokeUserSessionsApi(u.id);
-      showToast(res.message, "ok");
-      await reloadOverview();
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : "Error", "err");
-    }
-  };
-
-  const handleQuickPublishProject = async (item: AdminProjectItemDto) => {
-    try {
+  const handleQuickPublishProject = (item: AdminProjectItemDto) =>
+    runAction(async () => {
       const res = await adminSetProjectVisibilityApi(item.project.slug, {
         isPublished: true,
-        reason: "Одобрено модерацией",
+        reason: tr("Возвращено в каталог модерацией", "Restored by moderation"),
       });
       showToast(res.message, "ok");
       await reloadOverview();
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : "Error", "err");
-    }
-  };
+    });
 
-  const handleFeatureProject = async (slug: string) => {
-    try {
+  const handleFeatureProject = (slug: string) =>
+    runAction(async () => {
       await setFeaturedProject(slug);
       showToast(
         tr("Тайтл закреплён главным на витрине!", "Title pinned as Featured!"),
         "ok",
       );
       await reloadOverview();
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : "Error", "err");
-    }
-  };
+    });
 
   return (
     <AppShell>
@@ -473,8 +617,8 @@ export function AdminPage() {
             </h2>
             <p className="mx-auto max-w-md text-xs sm:text-sm text-[var(--koma-text-muted)]">
               {tr(
-                "Войдите под кураторским аккаунтом @kokoma, чтобы открыть панель управления платформой.",
-                "Sign in with the @kokoma curator account to access the platform administration console.",
+                "Войдите под учётной записью администратора или модератора редакции, чтобы открыть панель управления платформой.",
+                "Sign in with a platform administrator or moderator account to access the moderation console.",
               )}
             </p>
             <Button variant="plate" onClick={() => setAuthModalOpen(true)}>
@@ -490,8 +634,8 @@ export function AdminPage() {
             </h2>
             <p className="mx-auto max-w-md text-xs text-rose-200/80">
               {tr(
-                "Эта панель доступна только куратору @kokoma и назначенным модераторам редакции.",
-                "This console is restricted to @kokoma and authorized platform moderators.",
+                "Эта панель доступна только администраторам и назначенным модераторам редакции KOMA.",
+                "This console is restricted to authorized KOMA platform administrators and moderators.",
               )}
             </p>
           </div>
@@ -621,7 +765,10 @@ export function AdminPage() {
                     <input
                       type="search"
                       value={workQuery}
-                      onChange={(e) => setWorkQuery(e.target.value)}
+                      onChange={(e) => {
+                        setWorkQuery(e.target.value);
+                        setSectionPage("works", 1);
+                      }}
                       placeholder={tr(
                         "Поиск по названию, slug или @автору...",
                         "Search by title, slug, or @author...",
@@ -641,7 +788,10 @@ export function AdminPage() {
                       <button
                         key={k}
                         type="button"
-                        onClick={() => setWorkVisFilter(k)}
+                        onClick={() => {
+                          setWorkVisFilter(k);
+                          setSectionPage("works", 1);
+                        }}
                         className={`rounded-lg px-3 py-1.5 font-semibold cursor-pointer ${
                           workVisFilter === k
                             ? "bg-[var(--koma-accent)] text-white"
@@ -663,7 +813,12 @@ export function AdminPage() {
                   </div>
                 ) : (
                   <div className="space-y-3">
-                    {filteredProjects.map((item) => {
+                    {filteredProjects
+                      .slice(
+                        (pages.works - 1) * ADMIN_PAGE_SIZE,
+                        pages.works * ADMIN_PAGE_SIZE,
+                      )
+                      .map((item) => {
                       const p = item.project;
                       const expanded = Boolean(expandedSlugs[p.slug]);
                       return (
@@ -697,12 +852,19 @@ export function AdminPage() {
                                     className={`rounded px-2 py-0.5 text-[10px] font-bold uppercase ${
                                       p.isPublished
                                         ? "bg-emerald-500/20 text-emerald-300"
-                                        : "bg-amber-500/20 text-amber-300"
+                                        : p.hiddenByModeration
+                                          ? "bg-rose-500/20 text-rose-300"
+                                          : "bg-amber-500/20 text-amber-300"
                                     }`}
                                   >
                                     {p.isPublished
                                       ? tr("Опубликован", "Published")
-                                      : tr("Черновик / Скрыт", "Draft / Hidden")}
+                                      : p.hiddenByModeration
+                                        ? tr(
+                                            "Скрыт модерацией",
+                                            "Hidden by Moderation",
+                                          )
+                                        : tr("Личный черновик", "Author Draft")}
                                   </span>
                                   <span className="rounded bg-black/35 px-1.5 py-0.5 text-[10px] font-bold">
                                     {p.ageRating}
@@ -787,6 +949,7 @@ export function AdminPage() {
                                 <Button
                                   size="sm"
                                   variant="outline"
+                                  disabled={busyAction}
                                   onClick={() =>
                                     openReasonDialog({
                                       kind: "hide_project",
@@ -799,16 +962,17 @@ export function AdminPage() {
                                   <EyeOff className="h-3.5 w-3.5 text-amber-400" />
                                   {tr("Скрыть", "Hide")}
                                 </Button>
-                              ) : (
+                              ) : p.hiddenByModeration ? (
                                 <Button
                                   size="sm"
                                   variant="outline"
-                                  onClick={() => void handleQuickPublishProject(item)}
+                                  disabled={busyAction}
+                                  onClick={() => handleQuickPublishProject(item)}
                                 >
                                   <Eye className="h-3.5 w-3.5 text-emerald-400" />
-                                  {tr("Опубликовать", "Publish")}
+                                  {tr("Вернуть в каталог", "Restore to Catalog")}
                                 </Button>
-                              )}
+                              ) : null}
 
                               <Button
                                 size="sm"
@@ -895,6 +1059,12 @@ export function AdminPage() {
                         </div>
                       );
                     })}
+                    <PaginationBar
+                      page={pages.works}
+                      totalItems={filteredProjects.length}
+                      onPageChange={(n) => setSectionPage("works", n)}
+                      tr={tr}
+                    />
                   </div>
                 )}
               </div>
@@ -911,7 +1081,10 @@ export function AdminPage() {
                     <input
                       type="search"
                       value={userQuery}
-                      onChange={(e) => setUserQuery(e.target.value)}
+                      onChange={(e) => {
+                        setUserQuery(e.target.value);
+                        setSectionPage("users", 1);
+                      }}
                       placeholder={tr(
                         "Поиск аккаунта по @username, имени или e-mail...",
                         "Search user by @username, name, or email...",
@@ -931,7 +1104,10 @@ export function AdminPage() {
                       <button
                         key={k}
                         type="button"
-                        onClick={() => setUserStatusFilter(k)}
+                        onClick={() => {
+                          setUserStatusFilter(k);
+                          setSectionPage("users", 1);
+                        }}
                         className={`rounded-lg px-3 py-1.5 font-semibold cursor-pointer ${
                           userStatusFilter === k
                             ? "bg-[var(--koma-accent)] text-white"
@@ -945,9 +1121,16 @@ export function AdminPage() {
                 </div>
 
                 <div className="space-y-2.5">
-                  {filteredUsers.map((u) => {
-                    const isKokoma = u.username.toLowerCase() === "kokoma";
+                  {filteredUsers
+                    .slice(
+                      (pages.users - 1) * ADMIN_PAGE_SIZE,
+                      pages.users * ADMIN_PAGE_SIZE,
+                    )
+                    .map((u) => {
+                    const isTargetRoot = Boolean(u.isRoot);
                     const isSelf = u.id === user.id;
+                    const canActOn =
+                      !isTargetRoot && !isSelf && (isRootCurator || !u.isAdmin);
                     return (
                       <div
                         key={u.id}
@@ -978,19 +1161,19 @@ export function AdminPage() {
                               · {u.email}
                             </span>
 
-                            {isKokoma && (
+                            {isTargetRoot && (
                               <span className="rounded bg-[var(--koma-accent)] px-2 py-0.5 text-[10px] font-bold text-white">
-                                КУРАТОР KOMA
+                                {tr("КУРАТОР KOMA", "LEAD CURATOR")}
                               </span>
                             )}
-                            {u.isAdmin && !isKokoma && (
+                            {u.isAdmin && !isTargetRoot && (
                               <span className="rounded bg-sky-500/20 border border-sky-500/40 px-2 py-0.5 text-[10px] font-bold text-sky-300">
-                                МОДЕРАТОР
+                                {tr("МОДЕРАТОР", "MODERATOR")}
                               </span>
                             )}
                             {u.isBanned && (
                               <span className="rounded bg-rose-600 px-2 py-0.5 text-[10px] font-bold text-white">
-                                ЗАБАНЕН
+                                {tr("ЗАБАНЕН", "BANNED")}
                               </span>
                             )}
                           </div>
@@ -1033,13 +1216,19 @@ export function AdminPage() {
                           </div>
                         </div>
 
-                        {!isKokoma && !isSelf && (
+                        {canActOn && (
                           <div className="flex flex-wrap items-center gap-2">
                             {u.activeSessionsCount > 0 && (
                               <Button
                                 size="sm"
                                 variant="outline"
-                                onClick={() => void handleRevokeUserSessions(u)}
+                                disabled={busyAction}
+                                onClick={() =>
+                                  setConfirmQuick({
+                                    kind: "revoke_sessions",
+                                    user: u,
+                                  })
+                                }
                                 title={tr(
                                   "Экстренно завершить все открытые сессии пользователя",
                                   "Force revoke all active sessions for this user",
@@ -1054,7 +1243,13 @@ export function AdminPage() {
                               <Button
                                 size="sm"
                                 variant="secondary"
-                                onClick={() => void handleToggleModerator(u)}
+                                disabled={busyAction}
+                                onClick={() =>
+                                  setConfirmQuick({
+                                    kind: "toggle_mod",
+                                    user: u,
+                                  })
+                                }
                               >
                                 <ShieldCheck className="h-3.5 w-3.5" />
                                 {u.isAdmin
@@ -1067,6 +1262,7 @@ export function AdminPage() {
                               <Button
                                 size="sm"
                                 variant="outline"
+                                disabled={busyAction}
                                 onClick={() => void handleUnbanUser(u)}
                               >
                                 <UserCheck className="h-3.5 w-3.5 text-emerald-400" />
@@ -1076,6 +1272,7 @@ export function AdminPage() {
                               <Button
                                 size="sm"
                                 variant="danger"
+                                disabled={busyAction}
                                 onClick={() =>
                                   openReasonDialog({
                                     kind: "ban_user",
@@ -1094,6 +1291,12 @@ export function AdminPage() {
                       </div>
                     );
                   })}
+                  <PaginationBar
+                    page={pages.users}
+                    totalItems={filteredUsers.length}
+                    onPageChange={(n) => setSectionPage("users", n)}
+                    tr={tr}
+                  />
                 </div>
               </div>
             )}
@@ -1112,7 +1315,12 @@ export function AdminPage() {
                   </p>
                 ) : (
                   <div className="space-y-2.5">
-                    {data.recentComments.map((c) => (
+                    {data.recentComments
+                      .slice(
+                        (pages.comments - 1) * ADMIN_PAGE_SIZE,
+                        pages.comments * ADMIN_PAGE_SIZE,
+                      )
+                      .map((c) => (
                       <div
                         key={c.id}
                         className="rounded-xl border border-[var(--koma-border)] bg-[var(--koma-bg)] p-3.5 flex flex-wrap items-start justify-between gap-3"
@@ -1161,6 +1369,12 @@ export function AdminPage() {
                         </Button>
                       </div>
                     ))}
+                    <PaginationBar
+                      page={pages.comments}
+                      totalItems={data.recentComments.length}
+                      onPageChange={(n) => setSectionPage("comments", n)}
+                      tr={tr}
+                    />
                   </div>
                 )}
               </div>
@@ -1186,7 +1400,12 @@ export function AdminPage() {
                     </p>
                   ) : (
                     <div className="space-y-3">
-                      {data.reports.map((rep) => (
+                      {data.reports
+                        .slice(
+                          (pages.reports - 1) * ADMIN_PAGE_SIZE,
+                          pages.reports * ADMIN_PAGE_SIZE,
+                        )
+                        .map((rep) => (
                         <div
                           key={rep.id}
                           className={`rounded-xl border p-3.5 space-y-2 ${
@@ -1208,7 +1427,7 @@ export function AdminPage() {
                           </div>
                           <div className="text-[11px] text-[var(--koma-text-muted)]">
                             {tr("Причина:", "Reason:")} <strong>{rep.reason}</strong> ·{" "}
-                            {rep.reporterUsername ? `@${rep.reporterUsername}` : "Guest"}
+                            {rep.reporterUsername ? `@${rep.reporterUsername}` : tr("Гость", "Guest")}
                           </div>
                           {rep.details && <p>{rep.details}</p>}
                           {rep.status === "open" && (
@@ -1216,17 +1435,16 @@ export function AdminPage() {
                               <Button
                                 size="sm"
                                 variant="danger"
-                                onClick={async () => {
-                                  await resolveModerationReportApi(rep.id, {
-                                    status: "resolved",
-                                    hideProject: true,
-                                    moderatorNote: "Произведение скрыто модерацией",
-                                  });
-                                  showToast(
-                                    tr("Тайтл скрыт, жалоба закрыта.", "Work hidden & report closed."),
-                                  );
-                                  await reloadOverview();
-                                }}
+                                disabled={busyAction}
+                                onClick={() =>
+                                  openReasonDialog({
+                                    kind: "hide_project",
+                                    slug: rep.projectSlug,
+                                    title: rep.projectTitle,
+                                    authorUsername: rep.authorUsername,
+                                    reportId: rep.id,
+                                  })
+                                }
                               >
                                 <EyeOff className="h-3.5 w-3.5" />
                                 {tr("Скрыть тайтл", "Hide Work")}
@@ -1234,15 +1452,21 @@ export function AdminPage() {
                               <Button
                                 size="sm"
                                 variant="ghost"
-                                onClick={async () => {
-                                  await resolveModerationReportApi(rep.id, {
-                                    status: "dismissed",
-                                    hideProject: false,
-                                    moderatorNote: "Нарушений не выявлено",
-                                  });
-                                  showToast(tr("Жалоба отклонена.", "Report dismissed."));
-                                  await reloadOverview();
-                                }}
+                                disabled={busyAction}
+                                onClick={() =>
+                                  void runAction(async () => {
+                                    await resolveModerationReportApi(rep.id, {
+                                      status: "dismissed",
+                                      hideProject: false,
+                                      moderatorNote: tr(
+                                        "Нарушений не выявлено",
+                                        "No policy violation found",
+                                      ),
+                                    });
+                                    showToast(tr("Жалоба отклонена.", "Report dismissed."));
+                                    await reloadOverview();
+                                  })
+                                }
                               >
                                 {tr("Отклонить", "Dismiss")}
                               </Button>
@@ -1250,6 +1474,12 @@ export function AdminPage() {
                           )}
                         </div>
                       ))}
+                      <PaginationBar
+                        page={pages.reports}
+                        totalItems={data.reports.length}
+                        onPageChange={(n) => setSectionPage("reports", n)}
+                        tr={tr}
+                      />
                     </div>
                   )}
                 </div>
@@ -1269,7 +1499,12 @@ export function AdminPage() {
                     </p>
                   ) : (
                     <div className="space-y-3">
-                      {data.tickets.map((tk) => (
+                      {data.tickets
+                        .slice(
+                          (pages.tickets - 1) * ADMIN_PAGE_SIZE,
+                          pages.tickets * ADMIN_PAGE_SIZE,
+                        )
+                        .map((tk) => (
                         <div
                           key={tk.id}
                           className="rounded-xl border border-[var(--koma-border)] bg-[var(--koma-bg)] p-3.5 space-y-2"
@@ -1287,7 +1522,10 @@ export function AdminPage() {
                           <p className="whitespace-pre-wrap">{tk.message}</p>
                           {tk.moderatorReply && (
                             <div className="rounded-lg border border-emerald-500/35 bg-emerald-500/10 p-2.5 text-[11px] text-emerald-200">
-                              <strong>@kokoma:</strong> {tk.moderatorReply}
+                              <strong>
+                                @{tk.repliedByUsername || tr("модерация", "moderator")}:
+                              </strong>{" "}
+                              {tk.moderatorReply}
                             </div>
                           )}
                           {tk.status === "open" && (
@@ -1310,13 +1548,16 @@ export function AdminPage() {
                               <Button
                                 size="sm"
                                 variant="plate"
-                                onClick={async () => {
+                                disabled={busyAction}
+                                onClick={() => {
                                   const reply = (replyDrafts[tk.id] ?? "").trim();
                                   if (!reply) return;
-                                  await replySupportTicketApi(tk.id, { reply });
-                                  setReplyDrafts((prev) => ({ ...prev, [tk.id]: "" }));
-                                  showToast(tr("Ответ отправлен!", "Reply sent!"));
-                                  await reloadOverview();
+                                  void runAction(async () => {
+                                    await replySupportTicketApi(tk.id, { reply });
+                                    setReplyDrafts((prev) => ({ ...prev, [tk.id]: "" }));
+                                    showToast(tr("Ответ отправлен!", "Reply sent!"));
+                                    await reloadOverview();
+                                  });
                                 }}
                               >
                                 <Send className="h-3.5 w-3.5" />
@@ -1325,6 +1566,12 @@ export function AdminPage() {
                           )}
                         </div>
                       ))}
+                      <PaginationBar
+                        page={pages.tickets}
+                        totalItems={data.tickets.length}
+                        onPageChange={(n) => setSectionPage("tickets", n)}
+                        tr={tr}
+                      />
                     </div>
                   )}
                 </div>
@@ -1352,7 +1599,12 @@ export function AdminPage() {
                     </p>
                   ) : (
                     <div className="space-y-2">
-                      {data.auditLogs.map((log) => {
+                      {data.auditLogs
+                        .slice(
+                          (pages.audit - 1) * ADMIN_PAGE_SIZE,
+                          pages.audit * ADMIN_PAGE_SIZE,
+                        )
+                        .map((log) => {
                         const badge = formatActionBadge(log.actionType, isEn);
                         return (
                           <div
@@ -1388,6 +1640,12 @@ export function AdminPage() {
                           </div>
                         );
                       })}
+                      <PaginationBar
+                        page={pages.audit}
+                        totalItems={data.auditLogs.length}
+                        onPageChange={(n) => setSectionPage("audit", n)}
+                        tr={tr}
+                      />
                     </div>
                   )}
                 </div>
@@ -1400,7 +1658,7 @@ export function AdminPage() {
                     </div>
                     <div>
                       <h3 className="font-display text-xl font-bold leading-tight">
-                        {tr("Защита аккаунта @kokoma", "Admin Account Security")}
+                        {tr("Безопасность аккаунта", "Admin Account Security")}
                       </h3>
                       <p className="text-[11px] text-[var(--koma-text-muted)]">
                         {tr(
@@ -1501,17 +1759,11 @@ export function AdminPage() {
                     type="button"
                     variant="outline"
                     size="sm"
+                    disabled={busyAction}
                     className="w-full"
-                    onClick={async () => {
-                      const res = await revokeMyOtherSessions();
-                      showToast(
-                        tr(
-                          `Завершено чужих сессий: ${res.revokedSessions}`,
-                          `Revoked other sessions: ${res.revokedSessions}`,
-                        ),
-                      );
-                      await reloadOverview();
-                    }}
+                    onClick={() =>
+                      setConfirmQuick({ kind: "revoke_my_other_sessions" })
+                    }
                   >
                     <LogOut className="h-3.5 w-3.5" />
                     {tr(
@@ -1526,11 +1778,79 @@ export function AdminPage() {
         ) : null}
       </div>
 
+      {/* Confirmation Dialog for Role Changes & Session Revocations */}
+      <Dialog
+        open={Boolean(confirmQuick)}
+        onOpenChange={(v) => {
+          if (!v) setConfirmQuick(null);
+        }}
+      >
+        <DialogContent className="max-w-md rounded-2xl">
+          <DialogHeader>
+            <DialogTitle>
+              {confirmQuick?.kind === "toggle_mod" &&
+                (confirmQuick.user.isAdmin
+                  ? tr("Снять права модератора?", "Revoke Moderator Role?")
+                  : tr("Назначить модератором?", "Grant Moderator Role?"))}
+              {confirmQuick?.kind === "revoke_sessions" &&
+                tr("Сбросить активные сессии?", "Revoke User Sessions?")}
+              {confirmQuick?.kind === "revoke_my_other_sessions" &&
+                tr(
+                  "Завершить другие сессии?",
+                  "Revoke All Other Sessions?",
+                )}
+            </DialogTitle>
+            <DialogDescription>
+              {confirmQuick?.kind === "toggle_mod" &&
+                (confirmQuick.user.isAdmin
+                  ? tr(
+                      `Пользователь @${confirmQuick.user.username} потеряет доступ к панели модерации.`,
+                      `User @${confirmQuick.user.username} will lose access to the moderation console.`,
+                    )
+                  : tr(
+                      `Пользователь @${confirmQuick.user.username} получит доступ к модерации контента, комментариев и жалоб.`,
+                      `User @${confirmQuick.user.username} will be able to moderate content, comments, and reports.`,
+                    ))}
+              {confirmQuick?.kind === "revoke_sessions" &&
+                tr(
+                  `Все открытые сессии @${confirmQuick.user.username} (${confirmQuick.user.activeSessionsCount}) будут немедленно завершены.`,
+                  `All active sessions for @${confirmQuick.user.username} (${confirmQuick.user.activeSessionsCount}) will be terminated immediately.`,
+                )}
+              {confirmQuick?.kind === "revoke_my_other_sessions" &&
+                tr(
+                  "Вы останетесь в системе на текущем устройстве, а вход на всех остальных устройствах будет сброшен.",
+                  "You will stay signed in on this device while all other active sessions are revoked.",
+                )}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => setConfirmQuick(null)}
+            >
+              {tr("Отмена", "Cancel")}
+            </Button>
+            <Button
+              type="button"
+              variant="plate"
+              disabled={busyAction}
+              onClick={handleConfirmQuickAction}
+            >
+              {tr("Подтвердить", "Confirm")}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
       {/* Mandatory Reason Confirmation Dialog */}
       <Dialog
         open={Boolean(modalTarget)}
         onOpenChange={(v) => {
-          if (!v) setModalTarget(null);
+          if (!v) {
+            setModalTarget(null);
+            setConfirmSlugInput("");
+          }
         }}
       >
         <DialogContent className="max-w-lg rounded-2xl">
@@ -1583,7 +1903,9 @@ export function AdminPage() {
                   {tr("Быстрые шаблоны причин:", "Quick reason presets:")}
                 </div>
                 <div className="flex flex-wrap gap-1.5">
-                  {REASON_PRESETS_RU[modalTarget.kind].map((preset) => (
+                  {(isEn ? REASON_PRESETS_EN : REASON_PRESETS_RU)[
+                    modalTarget.kind
+                  ].map((preset) => (
                     <button
                       key={preset}
                       type="button"
@@ -1617,18 +1939,44 @@ export function AdminPage() {
                 />
               </div>
 
+              {modalTarget.kind === "delete_project" && (
+                <div>
+                  <label className="block font-semibold mb-1 text-rose-300">
+                    {tr(
+                      `Для подтверждения полного удаления введите slug «${modalTarget.slug}»:`,
+                      `Type exact slug '${modalTarget.slug}' to confirm permanent deletion:`,
+                    )}
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={confirmSlugInput}
+                    onChange={(e) => setConfirmSlugInput(e.target.value)}
+                    placeholder={modalTarget.slug}
+                    className="h-9 w-full rounded-lg border border-rose-500/45 bg-[var(--koma-bg)] px-2.5 font-mono-tech text-xs focus:border-rose-400 focus:outline-none"
+                  />
+                </div>
+              )}
+
               <div className="flex justify-end gap-2 pt-1">
                 <Button
                   type="button"
                   variant="ghost"
-                  onClick={() => setModalTarget(null)}
+                  onClick={() => {
+                    setModalTarget(null);
+                    setConfirmSlugInput("");
+                  }}
                 >
                   {tr("Отмена", "Cancel")}
                 </Button>
                 <Button
                   type="submit"
                   variant="danger"
-                  disabled={submittingAction}
+                  disabled={
+                    submittingAction ||
+                    (modalTarget.kind === "delete_project" &&
+                      confirmSlugInput.trim() !== modalTarget.slug)
+                  }
                 >
                   {submittingAction
                     ? tr("Выполнение...", "Applying...")

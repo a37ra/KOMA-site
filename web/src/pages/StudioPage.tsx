@@ -162,6 +162,14 @@ const HUMAN_DIAGNOSTICS_RU: Record<string, string> = {
   VARIABLE_TYPE_MISMATCH: "Несовпадение типа переменной в условии или действии.",
   UNUSED_VARIABLE:
     "Переменная задана в памяти, но нигде не проверяется в условиях.",
+  UNSUPPORTED_SCHEMA_VERSION:
+    "Неподдерживаемая версия схемы графа главы.",
+  DUPLICATE_LAYER_ID:
+    "В сцене обнаружены слои с одинаковым идентификатором.",
+  INVALID_PUZZLE_KIND:
+    "Указан неизвестный тип интерактивной загадки.",
+  EMPTY_CONDITION_GROUP:
+    "Составное условие И / ИЛИ не содержит вложенных проверок.",
 };
 
 const HUMAN_DIAGNOSTICS_EN: Record<string, string> = {
@@ -177,6 +185,14 @@ const HUMAN_DIAGNOSTICS_EN: Record<string, string> = {
   VARIABLE_TYPE_MISMATCH: "Variable type mismatch in condition or action.",
   UNUSED_VARIABLE:
     "Variable is declared/modified, but never checked in any condition.",
+  UNSUPPORTED_SCHEMA_VERSION:
+    "Unsupported story graph schema version.",
+  DUPLICATE_LAYER_ID:
+    "Scene contains duplicate layer IDs.",
+  INVALID_PUZZLE_KIND:
+    "Scene puzzle uses an unsupported puzzle kind.",
+  EMPTY_CONDITION_GROUP:
+    "Compound AND / OR condition group has no inner conditions.",
 };
 
 function formatEdgeLabel(edge: StoryEdge, locale: "ru" | "en"): string {
@@ -322,6 +338,8 @@ function StudioWorkspace() {
   const [comicSubmode, setComicSubmode] = useState<"paged" | "carousel">(
     "paged",
   );
+  const [stageAspect, setStageAspect] =
+    useState<StoryGraph["stageAspect"]>(undefined);
   const [coverSpreadOffset, setCoverSpreadOffset] = useState<boolean>(false);
   const [screentoneCrisp, setScreentoneCrisp] = useState<boolean>(false);
   const [variables, setVariables] = useState<Record<string, VariableDef>>({});
@@ -406,6 +424,7 @@ function StudioWorkspace() {
   const isLinearFormat = isManga || isComic || isManhwa;
   const allowAudio =
     renderMode === "visualNovel" || renderMode === "hybridComic";
+  const isBusyUploading = uploadingArt || Boolean(quickBatchProgress);
 
   // ==========================================================================
   // ATOMIC UNDO / REDO STACK + SEQUENCED DRAFT AUTOSAVE
@@ -416,7 +435,10 @@ function StudioWorkspace() {
   const dragBeforeSnapshotRef = useRef<StoryGraph | null>(null);
   const hydratedOnceRef = useRef(false);
   const autosaveTimerRef = useRef<number | null>(null);
+  const pendingSaveRef = useRef<(() => void) | null>(null);
   const saveSeqRef = useRef(0);
+  const activeChapterSlugRef = useRef<string | null>(null);
+  activeChapterSlugRef.current = chapter?.slug ?? null;
 
   const syncHistoryCounts = () => {
     setHistoryCounts({
@@ -440,6 +462,7 @@ function StudioWorkspace() {
       entryNodeId,
       renderMode,
       comicSubmode: renderMode === "comicPagedLtr" ? comicSubmode : undefined,
+      stageAspect,
       coverSpreadOffset:
         renderMode === "mangaPagedRtl" && coverSpreadOffset ? true : undefined,
       screentoneCrisp:
@@ -462,6 +485,7 @@ function StudioWorkspace() {
     entryNodeId,
     renderMode,
     comicSubmode,
+    stageAspect,
     coverSpreadOffset,
     screentoneCrisp,
     variables,
@@ -479,45 +503,88 @@ function StudioWorkspace() {
   const canManage = Boolean(detail?.viewer.canManage);
 
   const flushDraftAutosave = useCallback(
-    async (graphToSave: StoryGraph) => {
-      if (!detail || !chapter || !detail.viewer.canManage) return;
+    async (
+      graphToSave: StoryGraph,
+      projectSlugOverride?: string,
+      chapterSlugOverride?: string,
+    ) => {
+      const targetProjectSlug = projectSlugOverride ?? detail?.project.slug;
+      const targetChapterSlug = chapterSlugOverride ?? chapter?.slug;
+      if (!targetProjectSlug || !targetChapterSlug || !canManage) return;
+      const isCurrentChapter =
+        targetProjectSlug === detail?.project.slug &&
+        targetChapterSlug === activeChapterSlugRef.current;
       const seq = ++saveSeqRef.current;
-      setAutosaveLabel(tr("Сохранение черновика...", "Saving draft..."));
+      if (isCurrentChapter) {
+        setAutosaveLabel(tr("Сохранение черновика...", "Saving draft..."));
+      }
       try {
         await saveChapterGraph(
-          detail.project.slug,
-          chapter.slug,
+          targetProjectSlug,
+          targetChapterSlug,
           graphToSave,
           true,
         );
-        if (seq === saveSeqRef.current) {
-          setAutosaveLabel(tr("Черновик сохранён", "Draft saved"));
-          try {
-            localStorage.setItem(
-              `koma_studio_synced_${detail.project.slug}_${chapter.slug}`,
-              JSON.stringify(graphToSave),
-            );
-          } catch {
-            // ignore quota
-          }
-        }
-      } catch {
-        if (seq === saveSeqRef.current) {
-          setAutosaveLabel(
-            tr(
-              "Офлайн: сохранено локально в браузере",
-              "Offline: cached locally in browser",
-            ),
+        try {
+          localStorage.setItem(
+            `koma_studio_synced_${targetProjectSlug}_${targetChapterSlug}`,
+            JSON.stringify(graphToSave),
           );
+        } catch {
+          // ignore quota
+        }
+        if (seq === saveSeqRef.current && isCurrentChapter) {
+          setAutosaveLabel(tr("Черновик сохранён", "Draft saved"));
+        }
+      } catch (err) {
+        if (seq === saveSeqRef.current && isCurrentChapter) {
+          if (err instanceof ApiRequestError) {
+            if (err.status === 401 || err.status === 403) {
+              setAutosaveLabel(
+                tr(
+                  "Нет доступа к сохранению (войдите заново)",
+                  "Session expired - sign in again to save",
+                ),
+              );
+            } else if (err.status >= 400 && err.status < 500) {
+              setAutosaveLabel(
+                err.message ||
+                  tr("Ошибка проверки черновика", "Draft validation error"),
+              );
+            } else {
+              setAutosaveLabel(
+                tr(
+                  "Ошибка сервера при автосохранении",
+                  "Server error during autosave",
+                ),
+              );
+            }
+          } else {
+            setAutosaveLabel(
+              tr(
+                "Офлайн: сохранено локально в браузере",
+                "Offline: cached locally in browser",
+              ),
+            );
+          }
         }
       }
     },
-    [detail, chapter, tr],
+    [detail?.project.slug, chapter?.slug, canManage, tr],
   );
 
   // Ironclad Local Browser Cache: persists every edit in localStorage within 250ms against tab crash / offline drop
+  // Never overwrite an unrecovered offline draft while the recovery banner is awaiting user choice!
   useEffect(() => {
-    if (!hydratedOnceRef.current || !canManage || !detail || !chapter) return;
+    if (
+      !hydratedOnceRef.current ||
+      !canManage ||
+      !detail ||
+      !chapter ||
+      offlineRecoveryDraft
+    ) {
+      return;
+    }
     const tid = window.setTimeout(() => {
       try {
         localStorage.setItem(
@@ -532,7 +599,7 @@ function StudioWorkspace() {
       }
     }, 250);
     return () => window.clearTimeout(tid);
-  }, [currentGraph, canManage, detail, chapter]);
+  }, [currentGraph, canManage, detail, chapter, offlineRecoveryDraft]);
 
   const countGraphWords = useCallback((g: StoryGraph) => {
     let w = 0;
@@ -575,15 +642,35 @@ function StudioWorkspace() {
   );
 
   const scheduleAutosave = useCallback(() => {
-    if (!hydratedOnceRef.current || !canManage) return;
+    if (!hydratedOnceRef.current || !canManage || !detail || !chapter) return;
     if (autosaveTimerRef.current) {
       window.clearTimeout(autosaveTimerRef.current);
     }
+    const targetProjSlug = detail.project.slug;
+    const targetChapSlug = chapter.slug;
     setAutosaveLabel(tr("Есть изменения...", "Unsaved changes..."));
-    autosaveTimerRef.current = window.setTimeout(() => {
-      flushDraftAutosave(latestGraphRef.current);
-    }, 900);
-  }, [canManage, flushDraftAutosave, tr]);
+    const run = () => {
+      pendingSaveRef.current = null;
+      autosaveTimerRef.current = null;
+      void flushDraftAutosave(
+        latestGraphRef.current,
+        targetProjSlug,
+        targetChapSlug,
+      );
+    };
+    pendingSaveRef.current = run;
+    autosaveTimerRef.current = window.setTimeout(run, 900);
+  }, [canManage, detail, chapter, flushDraftAutosave, tr]);
+
+  useEffect(() => {
+    return () => {
+      if (autosaveTimerRef.current) {
+        window.clearTimeout(autosaveTimerRef.current);
+        autosaveTimerRef.current = null;
+      }
+      pendingSaveRef.current?.();
+    };
+  }, [slug, requestedChapter]);
 
   const pushHistoryBeforeMutation = useCallback(() => {
     const snap = structuredClone(latestGraphRef.current);
@@ -598,6 +685,7 @@ function StudioWorkspace() {
       setEntryNodeId(g.entryNodeId);
       setRenderMode(g.renderMode);
       setComicSubmode(g.comicSubmode === "carousel" ? "carousel" : "paged");
+      setStageAspect(g.stageAspect);
       setCoverSpreadOffset(Boolean(g.coverSpreadOffset));
       setScreentoneCrisp(Boolean(g.screentoneCrisp));
       setVariables(g.variables ?? {});
@@ -637,6 +725,8 @@ function StudioWorkspace() {
                   l.content.type !== "audio" && l.content.type !== "dialogue",
               )
             : sn.layers,
+          onEnterActions: isLinearTarget ? [] : sn.onEnterActions,
+          viewportTriggers: isLinearTarget ? [] : sn.viewportTriggers,
           editorPos: {
             x: 80 + (idx % 5) * 330,
             y: 90 + Math.floor(idx / 5) * 250,
@@ -661,6 +751,7 @@ function StudioWorkspace() {
         entryNodeId: normalizedNodes[0].id,
         renderMode: activeMode,
         comicSubmode: activeMode === "comicPagedLtr" ? comicSubmode : undefined,
+        stageAspect,
         coverSpreadOffset:
           activeMode === "mangaPagedRtl" && coverSpreadOffset
             ? true
@@ -680,6 +771,7 @@ function StudioWorkspace() {
     [
       renderMode,
       comicSubmode,
+      stageAspect,
       coverSpreadOffset,
       screentoneCrisp,
       variables,
@@ -698,7 +790,9 @@ function StudioWorkspace() {
     syncHistoryCounts();
     applyAtomicGraph(prev);
     if (autosaveTimerRef.current) window.clearTimeout(autosaveTimerRef.current);
-    flushDraftAutosave(prev);
+    autosaveTimerRef.current = null;
+    pendingSaveRef.current = null;
+    void flushDraftAutosave(prev);
   }, [applyAtomicGraph, flushDraftAutosave]);
 
   const handleRedo = useCallback(() => {
@@ -708,7 +802,9 @@ function StudioWorkspace() {
     syncHistoryCounts();
     applyAtomicGraph(next);
     if (autosaveTimerRef.current) window.clearTimeout(autosaveTimerRef.current);
-    flushDraftAutosave(next);
+    autosaveTimerRef.current = null;
+    pendingSaveRef.current = null;
+    void flushDraftAutosave(next);
   }, [applyAtomicGraph, flushDraftAutosave]);
 
   const hydrateChapter = useCallback(
@@ -862,7 +958,12 @@ function StudioWorkspace() {
     const nodeMeta = nodes.map((n) => ({
       id: n.id,
       kind: n.data.sceneNode.kind,
-      layersLen: n.data.sceneNode.layers.length,
+      puzzle: n.data.sceneNode.puzzle,
+      layers: n.data.sceneNode.layers.map((l) => ({
+        id: l.id,
+        type: l.content.type,
+        visibleIf: l.visibleIf,
+      })),
       actions: n.data.sceneNode.onEnterActions,
       triggers: n.data.sceneNode.viewportTriggers,
     }));
@@ -1239,15 +1340,17 @@ function StudioWorkspace() {
         },
       ]);
 
+      const candidateSourceId = connectFromId ?? anchorNode?.id;
+      const candidateSourceScene = candidateSourceId
+        ? nodes.find((n) => n.id === candidateSourceId)?.data.sceneNode
+        : undefined;
       const effectiveSourceId =
-        connectFromId ??
-        (anchorNode && anchorNode.data.sceneNode.kind !== "ending"
-          ? anchorNode.id
-          : undefined);
+        candidateSourceScene && candidateSourceScene.kind !== "ending"
+          ? candidateSourceId
+          : undefined;
 
-      if (effectiveSourceId) {
-        const sourceScene = nodes.find((n) => n.id === effectiveSourceId)?.data
-          .sceneNode;
+      if (effectiveSourceId && candidateSourceScene) {
+        const sourceScene = candidateSourceScene;
         const existingOut = storyEdges.filter(
           (e) => e.from === effectiveSourceId,
         );
@@ -1304,6 +1407,16 @@ function StudioWorkspace() {
     (sourceId: string) => {
       const src = nodes.find((n) => n.id === sourceId);
       if (!src) return;
+      if (src.data.sceneNode.kind === "ending") {
+        showMessage(
+          "err",
+          tr(
+            "Финальная сцена не может иметь исходящих переходов.",
+            "An Ending scene cannot have outgoing transitions.",
+          ),
+        );
+        return;
+      }
       pushHistoryBeforeMutation();
 
       const srcNode = src.data.sceneNode;
@@ -1585,9 +1698,19 @@ function StudioWorkspace() {
   const handleConnect = useCallback(
     (conn: Connection) => {
       if (!conn.source || !conn.target) return;
-      pushHistoryBeforeMutation();
       const sourceScene = nodes.find((n) => n.id === conn.source)?.data
         .sceneNode;
+      if (sourceScene?.kind === "ending") {
+        showMessage(
+          "err",
+          tr(
+            "Из сцены-финала нельзя вести переходы дальше.",
+            "Ending scenes cannot have outgoing transitions.",
+          ),
+        );
+        return;
+      }
+      pushHistoryBeforeMutation();
       const existingOut = storyEdges.filter((e) => e.from === conn.source);
       const isSourcePuzzle = sourceScene?.kind === "puzzle";
       const hasPuzzleSuccess = existingOut.some(
@@ -1690,6 +1813,11 @@ function StudioWorkspace() {
       setAuthModalOpen(true);
       return;
     }
+    if (autosaveTimerRef.current) {
+      window.clearTimeout(autosaveTimerRef.current);
+      autosaveTimerRef.current = null;
+    }
+    pendingSaveRef.current = null;
     setSaving(true);
     try {
       const saved = await saveChapterGraph(
@@ -1907,11 +2035,12 @@ function StudioWorkspace() {
   );
 
   const handleUploadSceneArtwork = async (nodeId: string, file: File) => {
-    if (!detail) return;
+    if (!detail || !chapter) return;
     if (!detail.viewer.canManage) {
       setAuthModalOpen(true);
       return;
     }
+    const targetChapterSlug = chapter.slug;
     setUploadingArt(true);
     try {
       const maxH = renderMode === "manhwaScroll" ? 1152 : 1600;
@@ -1925,10 +2054,25 @@ function StudioWorkspace() {
           tr("Не удалось обработать изображение", "Failed to process image"),
         );
 
-      if (isLinearFormat) {
+      if (activeChapterSlugRef.current !== targetChapterSlug) {
+        return;
+      }
+
+      const latestG = latestGraphRef.current;
+      const latestIsLinear =
+        latestG.renderMode === "mangaPagedRtl" ||
+        latestG.renderMode === "comicPagedLtr" ||
+        latestG.renderMode === "manhwaScroll";
+
+      if (latestIsLinear) {
+        const freshOrdered = computeOrderedNodes(
+          graphToFlowNodes(latestG),
+          latestG.edges,
+          latestG.entryNodeId,
+        );
         pushHistoryBeforeMutation();
         const manifest = ev.manifest;
-        const updatedList = orderedLinearNodes
+        const updatedList = freshOrdered
           .map((sn) => {
             if (sn.id !== nodeId) return sn;
             const prevArt = sn.layers.find(
@@ -1967,7 +2111,7 @@ function StudioWorkspace() {
             if (sn.id === nodeId) return true;
             const isStarterStub =
               (sn.id === "ending-1" || sn.id === "scene-1") &&
-              orderedLinearNodes.length === 2 &&
+              freshOrdered.length === 2 &&
               !sn.layers.some(
                 (l) =>
                   l.content.type === "tiledImage" ||
@@ -1975,7 +2119,7 @@ function StudioWorkspace() {
               );
             return !isStarterStub;
           });
-        commitLinearSequence(updatedList);
+        commitLinearSequence(updatedList, latestG.renderMode);
       } else {
         attachManifestToScene(nodeId, ev.manifest);
       }
@@ -2049,6 +2193,7 @@ function StudioWorkspace() {
       return;
     }
 
+    const targetChapterSlug = chapter?.slug ?? null;
     setUploadingArt(true);
     setQuickBatchProgress({ done: 0, total: imageFiles.length });
     const maxH = renderMode === "manhwaScroll" ? 1152 : 1600;
@@ -2057,6 +2202,9 @@ function StudioWorkspace() {
 
     try {
       for (let i = 0; i < imageFiles.length; i++) {
+        if (activeChapterSlugRef.current !== targetChapterSlug) {
+          return;
+        }
         const ev = await uploadMediaInstant(imageFiles[i], {
           projectId: detail.project.id,
           maxTileHeight: maxH,
@@ -2071,17 +2219,28 @@ function StudioWorkspace() {
         setQuickBatchProgress({ done: i + 1, total: imageFiles.length });
       }
 
+      if (activeChapterSlugRef.current !== targetChapterSlug) {
+        return;
+      }
+
       if (uploadedItems.length === 0) {
         throw new Error(
           tr("Не удалось обработать файлы.", "Failed to process files."),
         );
       }
 
+      const latestG = latestGraphRef.current;
+      const freshOrdered = computeOrderedNodes(
+        graphToFlowNodes(latestG),
+        latestG.edges,
+        latestG.entryNodeId,
+      );
+
       pushHistoryBeforeMutation();
-      const chapterHasAnyArtwork = orderedLinearNodes.some((sn) =>
+      const chapterHasAnyArtwork = freshOrdered.some((sn) =>
         sn.layers.some((l) => l.content.type === "tiledImage"),
       );
-      const baseExisting = chapterHasAnyArtwork ? orderedLinearNodes : [];
+      const baseExisting = chapterHasAnyArtwork ? freshOrdered : [];
       const prefixLabel = isManhwa
         ? tr("Полоса", "Strip")
         : isComic
@@ -2416,7 +2575,9 @@ function StudioWorkspace() {
           txt === "Финал сюжетной ветки." ||
           txt === "End of story branch." ||
           txt === "Введите реплику..." ||
-          txt === "Type dialogue..."
+          txt === "Type dialogue..." ||
+          txt === "Введите следующую реплику..." ||
+          txt === "Type next dialogue line..."
         );
       });
     });
@@ -2453,6 +2614,11 @@ function StudioWorkspace() {
       );
       return;
     }
+    if (autosaveTimerRef.current) {
+      window.clearTimeout(autosaveTimerRef.current);
+      autosaveTimerRef.current = null;
+    }
+    pendingSaveRef.current = null;
     setPublishing(true);
     try {
       await saveChapterGraph(
@@ -2500,13 +2666,13 @@ function StudioWorkspace() {
 
   const quickCreateVariable = useCallback(
     (rawKey: string, initial: StateValue, description: string) => {
-      const clean = rawKey.trim().replace(/[^a-zA-Zа-яА-Я0-9_]/g, "_");
+      const clean = rawKey.trim().replace(/[^\p{L}\p{N}_]/gu, "_");
       if (!clean) return;
-      if (variables[clean]) {
+      if (Object.prototype.hasOwnProperty.call(variables, clean)) {
         showMessage(
-          "ok",
+          "err",
           tr(
-            `Переменная «${clean}» уже создана.`,
+            `Переменная «${clean}» уже существует.`,
             `Variable '${clean}' already exists.`,
           ),
         );
@@ -2603,8 +2769,9 @@ function StudioWorkspace() {
         </div>
         <select
           value={renderMode}
+          disabled={isBusyUploading}
           onChange={(e) => handleSwitchFormat(e.target.value as RenderMode)}
-          className="h-9 w-full rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)] px-2.5 text-xs font-semibold"
+          className="h-9 w-full rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)] px-2.5 text-xs font-semibold disabled:opacity-50"
         >
           {(Object.keys(RENDER_MODE_FULL_LABELS) as RenderMode[]).map((k) => (
             <option key={k} value={k}>
@@ -2979,8 +3146,18 @@ function StudioWorkspace() {
                 e.preventDefault();
                 const clean = newVarName
                   .trim()
-                  .replace(/[^a-zA-Zа-яА-Я0-9_]/g, "_");
+                  .replace(/[^\p{L}\p{N}_]/gu, "_");
                 if (!clean) return;
+                if (Object.prototype.hasOwnProperty.call(variables, clean)) {
+                  showMessage(
+                    "err",
+                    tr(
+                      `Переменная «${clean}» уже существует.`,
+                      `Variable '${clean}' already exists.`,
+                    ),
+                  );
+                  return;
+                }
                 pushHistoryBeforeMutation();
                 const initVal: StateValue =
                   newVarKind === "bool" ? false : newVarKind === "int" ? 0 : "";
@@ -3897,7 +4074,18 @@ function StudioWorkspace() {
               nodes={nodes}
               edges={flowEdges}
               nodeTypes={nodeTypes}
-              onNodesChange={onNodesChange}
+              onNodesChange={(changes) => {
+                const removedIds = changes
+                  .filter((c) => c.type === "remove")
+                  .map((c) => c.id);
+                const nonRemove = changes.filter((c) => c.type !== "remove");
+                if (nonRemove.length > 0) {
+                  onNodesChange(nonRemove);
+                }
+                if (removedIds.length > 0) {
+                  deleteSceneNodes(removedIds);
+                }
+              }}
               onConnect={handleConnect}
               onNodeDragStart={() => {
                 dragBeforeSnapshotRef.current = structuredClone(
@@ -3934,9 +4122,6 @@ function StudioWorkspace() {
               }}
               onPaneClick={() => {
                 setSelectedEdgeId(null);
-              }}
-              onNodesDelete={(deleted) => {
-                deleteSceneNodes(deleted.map((d) => d.id));
               }}
               onEdgesDelete={(deleted) => {
                 if (deleted.length === 0) return;
@@ -4119,8 +4304,9 @@ function StudioWorkspace() {
             <div className="flex items-center gap-1 shrink-0">
               <select
                 value={chapter?.slug ?? ""}
+                disabled={isBusyUploading}
                 onChange={(e) => setSearchParams({ chapter: e.target.value })}
-                className="h-8 max-w-[115px] sm:max-w-[175px] truncate rounded-md border border-[var(--koma-border)] bg-[var(--koma-bg)] px-2 text-xs font-medium"
+                className="h-8 max-w-[115px] sm:max-w-[175px] truncate rounded-md border border-[var(--koma-border)] bg-[var(--koma-bg)] px-2 text-xs font-medium disabled:opacity-50"
               >
                 {detail.chapters.map((ch) => (
                   <option key={ch.id} value={ch.slug}>
@@ -4132,6 +4318,7 @@ function StudioWorkspace() {
                 <Button
                   size="icon"
                   variant="outline"
+                  disabled={isBusyUploading}
                   className="h-8 w-8 hidden sm:inline-flex shrink-0"
                   onClick={async () => {
                     const nextNum = detail.chapters.length + 1;
@@ -4141,7 +4328,6 @@ function StudioWorkspace() {
                     const refreshed = await fetchProject(detail.project.slug);
                     setDetail(refreshed);
                     setSearchParams({ chapter: created.slug });
-                    hydrateChapter(created);
                   }}
                   title={tr("Создать новую главу", "Create new chapter")}
                 >
@@ -4155,7 +4341,7 @@ function StudioWorkspace() {
           <div className="hidden sm:flex shrink-0 items-center rounded-md border border-[var(--koma-border)] bg-[var(--koma-bg)]">
             <button
               type="button"
-              disabled={historyCounts.past === 0}
+              disabled={historyCounts.past === 0 || isBusyUploading}
               onClick={handleUndo}
               title={tr("Отменить (Ctrl+Z)", "Undo (Ctrl+Z)")}
               className="flex h-8 w-8 items-center justify-center hover:bg-[var(--koma-surface-elevated)] disabled:opacity-35 cursor-pointer"
@@ -4164,7 +4350,7 @@ function StudioWorkspace() {
             </button>
             <button
               type="button"
-              disabled={historyCounts.future === 0}
+              disabled={historyCounts.future === 0 || isBusyUploading}
               onClick={handleRedo}
               title={tr("Повторить (Ctrl+Y)", "Redo (Ctrl+Y)")}
               className="flex h-8 w-8 items-center justify-center border-l border-[var(--koma-border)] hover:bg-[var(--koma-surface-elevated)] disabled:opacity-35 cursor-pointer"
@@ -4174,7 +4360,7 @@ function StudioWorkspace() {
           </div>
 
           {autosaveLabel && canManage && (
-            <span className="hidden 2xl:inline truncate text-[11px] text-[var(--koma-text-muted)]">
+            <span className="hidden sm:inline max-w-[200px] truncate text-[11px] text-[var(--koma-text-muted)]">
               {autosaveLabel}
             </span>
           )}
@@ -4445,9 +4631,12 @@ function StudioWorkspace() {
               onClick={() => {
                 if (detail && chapter) {
                   try {
+                    localStorage.removeItem(
+                      `koma_studio_draft_${detail.project.slug}_${chapter.slug}`,
+                    );
                     localStorage.setItem(
                       `koma_studio_synced_${detail.project.slug}_${chapter.slug}`,
-                      JSON.stringify(offlineRecoveryDraft.graph),
+                      JSON.stringify(currentGraph),
                     );
                   } catch {
                     // ignore
@@ -4456,7 +4645,7 @@ function StudioWorkspace() {
                 setOfflineRecoveryDraft(null);
               }}
             >
-              {tr("Скрыть", "Dismiss")}
+              {tr("Отбросить", "Discard")}
             </Button>
           </div>
         </div>
@@ -4509,6 +4698,7 @@ function StudioWorkspace() {
                     <Button
                       size="sm"
                       variant="secondary"
+                      disabled={isBusyUploading}
                       onClick={async () => {
                         const nextNum = detail.chapters.length + 1;
                         const created = await createChapter(
@@ -4522,7 +4712,6 @@ function StudioWorkspace() {
                         );
                         setDetail(refreshed);
                         setSearchParams({ chapter: created.slug });
-                        hydrateChapter(created);
                       }}
                     >
                       <Plus className="h-3.5 w-3.5" />
@@ -4668,6 +4857,16 @@ function StudioWorkspace() {
                 addSceneNode(kind, selectedNode.id)
               }
               onAddEdge={(toId, asChoice) => {
+                if (selectedNode.kind === "ending") {
+                  showMessage(
+                    "err",
+                    tr(
+                      "Из сцены-финала нельзя вести переходы дальше.",
+                      "Ending scenes cannot have outgoing transitions.",
+                    ),
+                  );
+                  return;
+                }
                 pushHistoryBeforeMutation();
                 const newE: StoryEdge = {
                   id: `e-${Math.random().toString(36).slice(2, 7)}`,

@@ -488,11 +488,11 @@ pub async fn ensure_curator_admin_account(repo: Arc<dyn ProjectRepository>) -> R
         .await
         .map_err(|e| e.to_string())?
     {
-        // Ensure @kokoma always retains admin rights and cannot stay banned
+        // Ensure @kokoma always retains root & admin rights and cannot stay banned
         match &pool {
             crate::repo::DbPool::Sqlite(s) => {
                 let _ = sqlx::query(
-                    "UPDATE users SET is_admin = 1, is_banned = 0, ban_reason = '' WHERE id = ?",
+                    "UPDATE users SET is_admin = 1, is_root = 1, is_banned = 0, ban_reason = '' WHERE id = ?",
                 )
                 .bind(existing.id.to_string())
                 .execute(s)
@@ -500,7 +500,7 @@ pub async fn ensure_curator_admin_account(repo: Arc<dyn ProjectRepository>) -> R
             }
             crate::repo::DbPool::Postgres(p) => {
                 let _ = sqlx::query(
-                    "UPDATE users SET is_admin = TRUE, is_banned = FALSE, ban_reason = '' WHERE id = $1",
+                    "UPDATE users SET is_admin = TRUE, is_root = TRUE, is_banned = FALSE, ban_reason = '' WHERE id = $1",
                 )
                 .bind(existing.id)
                 .execute(p)
@@ -542,7 +542,7 @@ pub async fn ensure_curator_admin_account(repo: Arc<dyn ProjectRepository>) -> R
     };
 
     let pw_hash = hash_password(initial_plain).map_err(|e| e.to_string())?;
-    db_auth::create_user(
+    let created_root = db_auth::create_user(
         &pool,
         Uuid::new_v4(),
         "kokoma",
@@ -557,6 +557,21 @@ pub async fn ensure_curator_admin_account(repo: Arc<dyn ProjectRepository>) -> R
     )
     .await
     .map_err(|e| e.to_string())?;
+
+    match &pool {
+        crate::repo::DbPool::Sqlite(s) => {
+            let _ = sqlx::query("UPDATE users SET is_root = 1 WHERE id = ?")
+                .bind(created_root.id.to_string())
+                .execute(s)
+                .await;
+        }
+        crate::repo::DbPool::Postgres(p) => {
+            let _ = sqlx::query("UPDATE users SET is_root = TRUE WHERE id = $1")
+                .bind(created_root.id)
+                .execute(p)
+                .await;
+        }
+    }
 
     info!("Bootstrapped official curator & admin account @kokoma ({admin_email}).");
     Ok(())

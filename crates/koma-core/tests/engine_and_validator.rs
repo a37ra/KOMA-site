@@ -601,3 +601,175 @@ fn test_puzzle_node_success_failure_and_reward_var() {
     assert_eq!(snap_fail.current_node_id, "alarm_ending");
     assert_eq!(snap_fail.state.get("vault_unlocked"), Some(&StateValue::Bool(false)));
 }
+
+#[test]
+fn test_transactional_rollback_restore_save_guards_and_traversed_edges() {
+    let mut vars = BTreeMap::new();
+    vars.insert(
+        "score".to_string(),
+        VariableDef {
+            initial: StateValue::Int(10),
+            description: None,
+        },
+    );
+
+    let mut hub = make_node("hub", NodeKind::ChoiceHub);
+    hub.layers.push(Layer {
+        id: "d1".to_string(),
+        z_index: 1,
+        visible_if: None,
+        content: LayerContent::Dialogue {
+            speaker: Some("Guide".to_string()),
+            text: "Choose a path.".to_string(),
+            style: DialogueStyle::NovelBox,
+            anchor_x: 0.5,
+            anchor_y: 0.8,
+            typing_speed_cps: None,
+            voice_pitch: None,
+            speaker_emotion: None,
+            bubble_style: None,
+        },
+    });
+
+    let mut loop_node = make_node("loop_node", NodeKind::Scene);
+    loop_node.on_enter_actions.push(StateAction::Add {
+        var: "score".to_string(),
+        delta: 99,
+    });
+
+    let end_a = make_node("end_a", NodeKind::Ending);
+    let end_b = make_node("end_b", NodeKind::Ending);
+
+    let mut e_broken = make_edge(
+        "e_broken",
+        "hub",
+        "loop_node",
+        EdgeTrigger::Choice {
+            label: "Broken auto loop".to_string(),
+            hint: None,
+        },
+    );
+    e_broken.actions.push(StateAction::Add {
+        var: "score".to_string(),
+        delta: 5,
+    });
+
+    // Self auto-hop exceeds MAX_AUTO_HOPS -> must roll back state, node, history, and backlog!
+    let e_inf = make_edge("e_inf", "loop_node", "loop_node", EdgeTrigger::AutoCondition);
+    let e_a = make_edge(
+        "e_a",
+        "hub",
+        "end_a",
+        EdgeTrigger::Choice {
+            label: "Path A".to_string(),
+            hint: None,
+        },
+    );
+    let e_b = make_edge(
+        "e_b",
+        "hub",
+        "end_b",
+        EdgeTrigger::Choice {
+            label: "Path B".to_string(),
+            hint: None,
+        },
+    );
+
+    let mut graph = StoryGraph {
+        schema_version: 1,
+        entry_node_id: "hub".to_string(),
+        render_mode: RenderMode::VisualNovel,
+        variables: vars,
+        nodes: vec![hub, loop_node, end_a, end_b],
+        edges: vec![e_broken, e_inf, e_a, e_b],
+        locales: BTreeMap::new(),
+        ..Default::default()
+    };
+
+    let mut sess = RuntimeSession::new(graph.clone()).unwrap();
+    // Non-puzzle node must reject resolve_puzzle
+    assert!(sess.resolve_puzzle(true).is_err());
+    // Reader jump (`allow_unvisited = false`) must reject unvisited node without checkpoint
+    assert!(sess.jump_to_node_checked("end_a", false).is_err());
+
+    // Failed transition must roll back all mutations atomically
+    assert!(sess.choose("e_broken").is_err());
+    let snap_after_err = sess.snapshot().unwrap();
+    assert_eq!(snap_after_err.current_node_id, "hub");
+    assert_eq!(snap_after_err.state.get("score"), Some(&StateValue::Int(10)));
+    assert!(!snap_after_err.can_step_back);
+
+    // Traverse Path A -> only edge e_a is unlocked in branch_map (not e_b!)
+    sess.choose("e_a").unwrap();
+    let bmap = sess.branch_map();
+    let edge_a = bmap.edges.iter().find(|e| e.id == "e_a").unwrap();
+    let edge_b = bmap.edges.iter().find(|e| e.id == "e_b").unwrap();
+    assert!(edge_a.is_unlocked);
+    assert!(!edge_b.is_unlocked);
+
+    // Export save, add a new variable to graph, restore save:
+    // history must be cleared (`can_step_back == false`) and new var merged into checkpoints!
+    let save = sess.export_save();
+    graph.variables.insert(
+        "new_flag".to_string(),
+        VariableDef {
+            initial: StateValue::Bool(true),
+            description: None,
+        },
+    );
+    let mut sess2 = RuntimeSession::new(graph).unwrap();
+    sess2.choose("e_b").unwrap();
+    assert!(sess2.snapshot().unwrap().can_step_back);
+    let restored = sess2.restore_save(save).unwrap();
+    assert!(!restored.can_step_back, "restore_save must clear old undo history");
+    let jumped_hub = sess2.jump_to_node_checked("hub", false).unwrap();
+    assert_eq!(
+        jumped_hub.state.get("new_flag"),
+        Some(&StateValue::Bool(true)),
+        "new graph variable must be merged into restored checkpoints"
+    );
+}
+
+#[test]
+fn test_schema_and_validator_hardening_checks() {
+    // 1. Float & null StateValue deserialization + default bgOpacity = 0.92
+    let raw_json = r#"{
+        "entryNodeId": "s1",
+        "renderMode": "visualNovel",
+        "variables": {
+            "floatVar": { "initial": 3.7 },
+            "nullVar": { "initial": null }
+        },
+        "dialogueTheme": { "bgType": "solid" },
+        "nodes": [{
+            "id": "s1",
+            "title": "Start",
+            "kind": "puzzle",
+            "puzzle": { "kind": "unknownKind", "prompt": "?", "solution": "1" },
+            "layers": [
+                { "id": "dup", "zIndex": 0, "content": { "type": "choiceOverlay" } },
+                { "id": "dup", "zIndex": 1, "visibleIf": { "type": "and", "conditions": [] }, "content": { "type": "choiceOverlay" } }
+            ]
+        }],
+        "edges": []
+    }"#;
+
+    let mut parsed: StoryGraph = serde_json::from_str(raw_json).unwrap();
+    assert_eq!(parsed.variables["floatVar"].initial, StateValue::Int(4));
+    assert_eq!(parsed.variables["nullVar"].initial, StateValue::Int(0));
+    assert!((parsed.dialogue_theme.as_ref().unwrap().bg_opacity - 0.92).abs() < 1e-5);
+
+    let report = validate_graph(&parsed);
+    let codes: Vec<&str> = report.diagnostics.iter().map(|d| d.code.as_str()).collect();
+    assert!(codes.contains(&"DUPLICATE_LAYER_ID"), "codes: {codes:?}");
+    assert!(codes.contains(&"INVALID_PUZZLE_KIND"), "codes: {codes:?}");
+    assert!(codes.contains(&"EMPTY_CONDITION_GROUP"), "codes: {codes:?}");
+
+    parsed.schema_version = 99;
+    let bad_ver = validate_graph(&parsed);
+    assert!(bad_ver
+        .diagnostics
+        .iter()
+        .any(|d| d.code == "UNSUPPORTED_SCHEMA_VERSION"));
+    assert!(RuntimeSession::new(parsed).is_err());
+}

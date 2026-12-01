@@ -1228,7 +1228,7 @@ pub async fn resolve_content_report(
             .await?;
             if hide_project {
                 if let Some(ref m) = meta {
-                    sqlx::query("UPDATE projects SET is_published = 0, is_featured = 0 WHERE id = ?")
+                    sqlx::query("UPDATE projects SET is_published = 0, is_featured = 0, hidden_by_moderation = 1 WHERE id = ?")
                         .bind(&m.project_id)
                         .execute(s)
                         .await?;
@@ -1247,7 +1247,7 @@ pub async fn resolve_content_report(
             if hide_project {
                 if let Some(ref m) = meta {
                     if let Ok(pid) = Uuid::parse_str(&m.project_id) {
-                        sqlx::query("UPDATE projects SET is_published = FALSE, is_featured = FALSE WHERE id = $1")
+                        sqlx::query("UPDATE projects SET is_published = FALSE, is_featured = FALSE, hidden_by_moderation = TRUE WHERE id = $1")
                             .bind(pid)
                             .execute(p)
                             .await?;
@@ -1351,6 +1351,7 @@ pub async fn create_support_ticket(
         message: message.to_string(),
         status: "open".to_string(),
         moderator_reply: String::new(),
+        replied_by_username: None,
         created_at: now,
     })
 }
@@ -1366,6 +1367,7 @@ struct TextSupportRow {
     message: String,
     status: String,
     moderator_reply: String,
+    replied_by_username: Option<String>,
     created_at: String,
 }
 
@@ -1382,6 +1384,7 @@ fn map_support_rows(rows: Vec<TextSupportRow>) -> Result<Vec<SupportTicketDto>, 
                 message: r.message,
                 status: r.status,
                 moderator_reply: r.moderator_reply,
+                replied_by_username: r.replied_by_username.filter(|s| !s.trim().is_empty()),
                 created_at: DateTime::parse_from_rfc3339(&r.created_at)?.with_timezone(&Utc),
             })
         })
@@ -1394,13 +1397,13 @@ pub async fn list_user_support_tickets(
 ) -> Result<Vec<SupportTicketDto>, RepoError> {
     let rows: Vec<TextSupportRow> = match pool {
         DbPool::Sqlite(s) => sqlx::query_as(
-            "SELECT t.id, t.user_id, u.username, t.contact_email, t.category, t.subject, t.message, t.status, t.moderator_reply, t.created_at FROM support_tickets t LEFT JOIN users u ON u.id = t.user_id WHERE t.user_id = ? ORDER BY t.created_at DESC LIMIT 30",
+            "SELECT t.id, t.user_id, u.username, t.contact_email, t.category, t.subject, t.message, t.status, t.moderator_reply, t.replied_by_username, t.created_at FROM support_tickets t LEFT JOIN users u ON u.id = t.user_id WHERE t.user_id = ? ORDER BY t.created_at DESC LIMIT 30",
         )
         .bind(user_id.to_string())
         .fetch_all(s)
         .await?,
         DbPool::Postgres(p) => sqlx::query_as(
-            "SELECT t.id::text AS id, t.user_id::text AS user_id, u.username, t.contact_email, t.category, t.subject, t.message, t.status, t.moderator_reply, to_char(t.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS created_at FROM support_tickets t LEFT JOIN users u ON u.id = t.user_id WHERE t.user_id = $1 ORDER BY t.created_at DESC LIMIT 30",
+            "SELECT t.id::text AS id, t.user_id::text AS user_id, u.username, t.contact_email, t.category, t.subject, t.message, t.status, t.moderator_reply, t.replied_by_username, to_char(t.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS created_at FROM support_tickets t LEFT JOIN users u ON u.id = t.user_id WHERE t.user_id = $1 ORDER BY t.created_at DESC LIMIT 30",
         )
         .bind(user_id)
         .fetch_all(p)
@@ -1412,12 +1415,12 @@ pub async fn list_user_support_tickets(
 pub async fn list_all_support_tickets(pool: &DbPool) -> Result<Vec<SupportTicketDto>, RepoError> {
     let rows: Vec<TextSupportRow> = match pool {
         DbPool::Sqlite(s) => sqlx::query_as(
-            "SELECT t.id, t.user_id, u.username, t.contact_email, t.category, t.subject, t.message, t.status, t.moderator_reply, t.created_at FROM support_tickets t LEFT JOIN users u ON u.id = t.user_id ORDER BY CASE WHEN t.status = 'open' THEN 0 ELSE 1 END ASC, t.created_at DESC LIMIT 100",
+            "SELECT t.id, t.user_id, u.username, t.contact_email, t.category, t.subject, t.message, t.status, t.moderator_reply, t.replied_by_username, t.created_at FROM support_tickets t LEFT JOIN users u ON u.id = t.user_id ORDER BY CASE WHEN t.status = 'open' THEN 0 ELSE 1 END ASC, t.created_at DESC LIMIT 100",
         )
         .fetch_all(s)
         .await?,
         DbPool::Postgres(p) => sqlx::query_as(
-            "SELECT t.id::text AS id, t.user_id::text AS user_id, u.username, t.contact_email, t.category, t.subject, t.message, t.status, t.moderator_reply, to_char(t.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS created_at FROM support_tickets t LEFT JOIN users u ON u.id = t.user_id ORDER BY CASE WHEN t.status = 'open' THEN 0 ELSE 1 END ASC, t.created_at DESC LIMIT 100",
+            "SELECT t.id::text AS id, t.user_id::text AS user_id, u.username, t.contact_email, t.category, t.subject, t.message, t.status, t.moderator_reply, t.replied_by_username, to_char(t.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS created_at FROM support_tickets t LEFT JOIN users u ON u.id = t.user_id ORDER BY CASE WHEN t.status = 'open' THEN 0 ELSE 1 END ASC, t.created_at DESC LIMIT 100",
         )
         .fetch_all(p)
         .await?,
@@ -1430,6 +1433,7 @@ pub async fn reply_support_ticket(
     ticket_id: Uuid,
     reply: &str,
     close_only: bool,
+    replied_by_username: &str,
 ) -> Result<(), RepoError> {
     let next_status = if close_only && reply.trim().is_empty() {
         "closed"
@@ -1461,20 +1465,22 @@ pub async fn reply_support_ticket(
     match pool {
         DbPool::Sqlite(s) => {
             sqlx::query(
-                "UPDATE support_tickets SET status = ?, moderator_reply = ? WHERE id = ?",
+                "UPDATE support_tickets SET status = ?, moderator_reply = ?, replied_by_username = ? WHERE id = ?",
             )
             .bind(next_status)
             .bind(reply)
+            .bind(replied_by_username)
             .bind(ticket_id.to_string())
             .execute(s)
             .await?;
         }
         DbPool::Postgres(p) => {
             sqlx::query(
-                "UPDATE support_tickets SET status = $1, moderator_reply = $2 WHERE id = $3",
+                "UPDATE support_tickets SET status = $1, moderator_reply = $2, replied_by_username = $3 WHERE id = $4",
             )
             .bind(next_status)
             .bind(reply)
+            .bind(replied_by_username)
             .bind(ticket_id)
             .execute(p)
             .await?;

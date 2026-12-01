@@ -61,6 +61,8 @@ pub struct ProjectRecord {
     pub is_featured: bool,
     pub is_published: bool,
     #[serde(default)]
+    pub hidden_by_moderation: bool,
+    #[serde(default)]
     pub preview_frames: Vec<PreviewFrameDto>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub jam_badge: Option<String>,
@@ -191,6 +193,7 @@ pub struct UpdateProjectParams {
     pub cover_url: Option<String>,
     pub cover_thumbhash: Option<String>,
     pub is_published: Option<bool>,
+    pub hidden_by_moderation: Option<bool>,
 }
 
 #[derive(Debug, Clone)]
@@ -293,7 +296,7 @@ impl SqliteRepository {
     }
 }
 
-const SQLITE_PROJECT_COLS: &str = "id, slug, title, subtitle, synopsis, author_id, author_username, author_name, primary_format, theme_preset, release_status, age_rating, estimated_minutes, tags_json, content_warnings_json, likes_count, views_count, cover_url, cover_thumbhash, is_featured, is_published, created_at, updated_at";
+const SQLITE_PROJECT_COLS: &str = "id, slug, title, subtitle, synopsis, author_id, author_username, author_name, primary_format, theme_preset, release_status, age_rating, estimated_minutes, tags_json, content_warnings_json, likes_count, views_count, cover_url, cover_thumbhash, is_featured, is_published, COALESCE(hidden_by_moderation, 0) AS hidden_by_moderation, created_at, updated_at";
 
 #[derive(sqlx::FromRow)]
 struct SqliteProjectRow {
@@ -318,6 +321,7 @@ struct SqliteProjectRow {
     cover_thumbhash: Option<String>,
     is_featured: i64,
     is_published: i64,
+    hidden_by_moderation: i64,
     created_at: String,
     updated_at: String,
 }
@@ -348,6 +352,7 @@ impl TryFrom<SqliteProjectRow> for ProjectRecord {
             cover_thumbhash: r.cover_thumbhash,
             is_featured: r.is_featured != 0,
             is_published: r.is_published != 0,
+            hidden_by_moderation: r.hidden_by_moderation != 0,
             preview_frames: Vec::new(),
             jam_badge: None,
             created_at: DateTime::parse_from_rfc3339(&r.created_at)?.with_timezone(&Utc),
@@ -548,6 +553,10 @@ impl ProjectRepository for SqliteRepository {
             "ALTER TABLE users ADD COLUMN is_banned INTEGER NOT NULL DEFAULT 0",
             "ALTER TABLE users ADD COLUMN ban_reason TEXT NOT NULL DEFAULT ''",
             "ALTER TABLE users ADD COLUMN banned_at TEXT",
+            "ALTER TABLE users ADD COLUMN is_root INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE projects ADD COLUMN hidden_by_moderation INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE support_tickets ADD COLUMN replied_by_username TEXT",
+            "UPDATE users SET is_root = 1 WHERE lower(username) = 'kokoma' AND is_admin = 1 AND NOT EXISTS (SELECT 1 FROM users WHERE is_root = 1)",
         ] {
             let _ = sqlx::query(stmt).execute(&self.pool).await;
         }
@@ -655,6 +664,7 @@ impl ProjectRepository for SqliteRepository {
             cover_thumbhash: params.cover_thumbhash,
             is_featured: params.is_featured,
             is_published: params.is_published,
+            hidden_by_moderation: false,
             preview_frames: Vec::new(),
             jam_badge: None,
             created_at: now,
@@ -684,9 +694,12 @@ impl ProjectRepository for SqliteRepository {
         let cover_url = params.cover_url.or(existing.cover_url);
         let cover_thumbhash = params.cover_thumbhash.or(existing.cover_thumbhash);
         let is_published = params.is_published.unwrap_or(existing.is_published);
+        let hidden_by_moderation = params
+            .hidden_by_moderation
+            .unwrap_or(existing.hidden_by_moderation);
 
         sqlx::query(
-            "UPDATE projects SET title = ?, subtitle = ?, synopsis = ?, author_name = ?, primary_format = ?, theme_preset = ?, release_status = ?, age_rating = ?, estimated_minutes = ?, tags_json = ?, content_warnings_json = ?, cover_url = ?, cover_thumbhash = ?, is_published = ?, updated_at = ? WHERE slug = ?",
+            "UPDATE projects SET title = ?, subtitle = ?, synopsis = ?, author_name = ?, primary_format = ?, theme_preset = ?, release_status = ?, age_rating = ?, estimated_minutes = ?, tags_json = ?, content_warnings_json = ?, cover_url = ?, cover_thumbhash = ?, is_published = ?, hidden_by_moderation = ?, updated_at = ? WHERE slug = ?",
         )
         .bind(&title)
         .bind(&subtitle)
@@ -702,6 +715,7 @@ impl ProjectRepository for SqliteRepository {
         .bind(&cover_url)
         .bind(&cover_thumbhash)
         .bind(if is_published { 1_i64 } else { 0_i64 })
+        .bind(if hidden_by_moderation { 1_i64 } else { 0_i64 })
         .bind(Utc::now().to_rfc3339())
         .bind(slug)
         .execute(&self.pool)
@@ -997,7 +1011,7 @@ impl PostgresRepository {
     }
 }
 
-const PG_PROJECT_COLS: &str = "id, slug, title, subtitle, synopsis, author_id, author_username, author_name, primary_format, theme_preset, release_status, age_rating, estimated_minutes, tags_json, content_warnings_json, likes_count, views_count, cover_url, cover_thumbhash, is_featured, is_published, created_at, updated_at";
+const PG_PROJECT_COLS: &str = "id, slug, title, subtitle, synopsis, author_id, author_username, author_name, primary_format, theme_preset, release_status, age_rating, estimated_minutes, tags_json, content_warnings_json, likes_count, views_count, cover_url, cover_thumbhash, is_featured, is_published, COALESCE(hidden_by_moderation, FALSE) AS hidden_by_moderation, created_at, updated_at";
 
 #[derive(sqlx::FromRow)]
 struct PgProjectRow {
@@ -1022,6 +1036,7 @@ struct PgProjectRow {
     cover_thumbhash: Option<String>,
     is_featured: bool,
     is_published: bool,
+    hidden_by_moderation: bool,
     created_at: DateTime<Utc>,
     updated_at: DateTime<Utc>,
 }
@@ -1052,6 +1067,7 @@ impl TryFrom<PgProjectRow> for ProjectRecord {
             cover_thumbhash: r.cover_thumbhash,
             is_featured: r.is_featured,
             is_published: r.is_published,
+            hidden_by_moderation: r.hidden_by_moderation,
             preview_frames: Vec::new(),
             jam_badge: None,
             created_at: r.created_at,
@@ -1227,6 +1243,10 @@ impl ProjectRepository for PostgresRepository {
             "ALTER TABLE chapters ADD COLUMN IF NOT EXISTS preview_token TEXT NOT NULL DEFAULT ''",
             "ALTER TABLE media_assets ADD COLUMN IF NOT EXISTS asset_kind TEXT NOT NULL DEFAULT 'image'",
             "ALTER TABLE media_assets ADD COLUMN IF NOT EXISTS audio_url TEXT",
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS is_root BOOLEAN NOT NULL DEFAULT FALSE",
+            "ALTER TABLE projects ADD COLUMN IF NOT EXISTS hidden_by_moderation BOOLEAN NOT NULL DEFAULT FALSE",
+            "ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS replied_by_username TEXT",
+            "UPDATE users SET is_root = TRUE WHERE lower(username) = 'kokoma' AND is_admin = TRUE AND NOT EXISTS (SELECT 1 FROM users WHERE is_root = TRUE)",
         ] {
             let _ = sqlx::query(stmt).execute(&self.pool).await;
         }
@@ -1330,9 +1350,12 @@ impl ProjectRepository for PostgresRepository {
         let cover_url = params.cover_url.or(existing.cover_url);
         let cover_thumbhash = params.cover_thumbhash.or(existing.cover_thumbhash);
         let is_published = params.is_published.unwrap_or(existing.is_published);
+        let hidden_by_moderation = params
+            .hidden_by_moderation
+            .unwrap_or(existing.hidden_by_moderation);
 
         let sql = format!(
-            "UPDATE projects SET title = $1, subtitle = $2, synopsis = $3, author_name = $4, primary_format = $5, theme_preset = $6, release_status = $7, age_rating = $8, estimated_minutes = $9, tags_json = $10, content_warnings_json = $11, cover_url = $12, cover_thumbhash = $13, is_published = $14, updated_at = NOW() WHERE slug = $15 RETURNING {PG_PROJECT_COLS}"
+            "UPDATE projects SET title = $1, subtitle = $2, synopsis = $3, author_name = $4, primary_format = $5, theme_preset = $6, release_status = $7, age_rating = $8, estimated_minutes = $9, tags_json = $10, content_warnings_json = $11, cover_url = $12, cover_thumbhash = $13, is_published = $14, hidden_by_moderation = $15, updated_at = NOW() WHERE slug = $16 RETURNING {PG_PROJECT_COLS}"
         );
         let row: Option<PgProjectRow> = sqlx::query_as(&sql)
             .bind(&title)
@@ -1349,6 +1372,7 @@ impl ProjectRepository for PostgresRepository {
             .bind(&cover_url)
             .bind(&cover_thumbhash)
             .bind(is_published)
+            .bind(hidden_by_moderation)
             .bind(slug)
             .fetch_optional(&self.pool)
             .await?;

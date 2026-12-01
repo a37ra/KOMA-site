@@ -67,6 +67,18 @@ impl WasmStorySession {
         serde_json::to_string(&snap).map_err(to_js_err)
     }
 
+    pub fn jump_to_node_checked(
+        &mut self,
+        target_node_id: &str,
+        allow_unvisited: bool,
+    ) -> Result<String, JsValue> {
+        let snap = self
+            .inner
+            .jump_to_node_checked(target_node_id, allow_unvisited)
+            .map_err(to_js_err)?;
+        serde_json::to_string(&snap).map_err(to_js_err)
+    }
+
     pub fn branch_map_json(&self) -> Result<String, JsValue> {
         let map = self.inner.branch_map();
         serde_json::to_string(&map).map_err(to_js_err)

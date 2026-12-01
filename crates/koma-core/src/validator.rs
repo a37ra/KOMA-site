@@ -68,6 +68,19 @@ pub fn validate_graph(graph: &StoryGraph) -> ValidationReport {
         ..GraphStats::default()
     };
 
+    if graph.schema_version == 0 || graph.schema_version > 1 {
+        diagnostics.push(Diagnostic {
+            code: "UNSUPPORTED_SCHEMA_VERSION".to_string(),
+            severity: Severity::Error,
+            message: format!(
+                "Unsupported schema_version {} (supported: 1).",
+                graph.schema_version
+            ),
+            node_ids: Vec::new(),
+            edge_ids: Vec::new(),
+        });
+    }
+
     if graph.nodes.is_empty() {
         diagnostics.push(Diagnostic {
             code: "EMPTY_GRAPH".to_string(),
@@ -157,9 +170,36 @@ pub fn validate_graph(graph: &StoryGraph) -> ValidationReport {
         }
     }
 
-    // 3. Validate variable references and types across nodes and edges
+    // 3. Validate variable references, puzzle kinds, duplicate layer/sprite IDs across nodes
     for node in &graph.nodes {
+        let mut seen_layer_ids: HashSet<&str> = HashSet::new();
+        for layer in &node.layers {
+            if !layer.id.trim().is_empty() && !seen_layer_ids.insert(layer.id.as_str()) {
+                diagnostics.push(Diagnostic {
+                    code: "DUPLICATE_LAYER_ID".to_string(),
+                    severity: Severity::Error,
+                    message: format!(
+                        "Duplicate layer id '{}' inside node '{}'.",
+                        layer.id, node.id
+                    ),
+                    node_ids: vec![node.id.clone()],
+                    edge_ids: Vec::new(),
+                });
+            }
+        }
         if let Some(ref puz) = node.puzzle {
+            if !matches!(puz.kind.as_str(), "keypad" | "sequence" | "spotClue") {
+                diagnostics.push(Diagnostic {
+                    code: "INVALID_PUZZLE_KIND".to_string(),
+                    severity: Severity::Error,
+                    message: format!(
+                        "Unsupported puzzle kind '{}' on node '{}' (expected keypad, sequence, or spotClue).",
+                        puz.kind, node.id
+                    ),
+                    node_ids: vec![node.id.clone()],
+                    edge_ids: Vec::new(),
+                });
+            }
             if let Some(ref rv) = puz.reward_var {
                 let rv_trim = rv.trim();
                 if !rv_trim.is_empty() {
@@ -652,6 +692,17 @@ fn validate_condition(
             }
         }
         Condition::And { conditions } | Condition::Or { conditions } => {
+            if conditions.is_empty() {
+                diagnostics.push(Diagnostic {
+                    code: "EMPTY_CONDITION_GROUP".to_string(),
+                    severity: Severity::Error,
+                    message: "And/Or condition group must contain at least one condition."
+                        .to_string(),
+                    node_ids: node_id.map(|s| vec![s.to_string()]).unwrap_or_default(),
+                    edge_ids: edge_id.map(|s| vec![s.to_string()]).unwrap_or_default(),
+                });
+                return;
+            }
             for c in conditions {
                 validate_condition(c, variables, node_id, edge_id, diagnostics);
             }

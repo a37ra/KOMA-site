@@ -383,10 +383,17 @@ export interface LocalizedChoice {
   hint?: string;
 }
 
+export interface LocalizedPuzzle {
+  prompt?: string;
+  hint?: string;
+  options?: string[];
+}
+
 export interface GraphLocalePack {
   nodeTitles?: Record<string, string>;
   dialogues?: Record<string, LocalizedDialogue>;
   choices?: Record<string, LocalizedChoice>;
+  puzzles?: Record<string, LocalizedPuzzle>;
 }
 
 export interface StoryGraph {
@@ -467,6 +474,7 @@ export interface SessionSaveData {
   state: Record<string, StateValue>;
   visitedNodes: string[];
   firedTriggers: string[];
+  traversedEdges?: string[];
   checkpoints: Record<string, NodeCheckpoint>;
   backlog: DialogueLogEntry[];
 }
@@ -567,6 +575,7 @@ export interface ProjectRecord {
   coverThumbhash?: string | null;
   isFeatured: boolean;
   isPublished: boolean;
+  hiddenByModeration?: boolean;
   previewFrames?: PreviewFrameDto[];
   jamBadge?: string | null;
   createdAt: string;
@@ -793,6 +802,7 @@ export interface UserPublic {
   bannerUrl?: string | null;
   socialLinks: SocialLinks;
   isAdmin: boolean;
+  isRoot?: boolean;
   isBanned?: boolean;
   banReason?: string;
   followersCount: number;
@@ -1104,6 +1114,7 @@ export interface SupportTicketDto {
   message: string;
   status: "open" | "answered" | "closed";
   moderatorReply: string;
+  repliedByUsername?: string | null;
   createdAt: string;
 }
 
@@ -1127,6 +1138,7 @@ export interface AdminUserRowDto {
   displayName: string;
   avatarUrl?: string | null;
   isAdmin: boolean;
+  isRoot?: boolean;
   isBanned: boolean;
   banReason: string;
   bannedAt?: string | null;

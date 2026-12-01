@@ -20,6 +20,7 @@ import {
   Lock,
   Maximize2,
   MessageSquare,
+  MoreHorizontal,
   QrCode,
   Save,
   Send,
@@ -124,10 +125,9 @@ const REACTION_META: Array<{
 
 export function ReaderPage() {
   const { slug = "azure-dome", chapterSlug } = useParams();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const previewToken = searchParams.get("preview");
-  const startFresh = searchParams.get("fresh") === "1";
-  const jumpParam = searchParams.get("node");
+  const isPreviewMode = Boolean(previewToken);
   const navigate = useNavigate();
 
   const locale = useLocaleStore((s) => s.locale);
@@ -177,6 +177,7 @@ export function ReaderPage() {
   const [cgGalleryOpen, setCgGalleryOpen] = useState(false);
   const [zoomedCgUrl, setZoomedCgUrl] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
   const [ageGateOpen, setAgeGateOpen] = useState(false);
   const [pageProg, setPageProg] = useState<{ cur: number; total: number }>({
@@ -187,12 +188,19 @@ export function ReaderPage() {
   const commentsSectionRef = useRef<HTMLElement | null>(null);
 
   const sessionRef = useRef<KomaRuntimeSession | null>(null);
+  const pendingSlotRef = useRef<SaveSlotDto | null>(null);
   const scrollPctRef = useRef<number>(0);
   const sessionKeyRef = useRef<string>(
     `rs-${Math.random().toString(36).slice(2, 10)}-${Date.now().toString(36)}`,
   );
   const firstViewTrackedRef = useRef<boolean>(false);
   const allPreviouslyVisitedRef = useRef<Set<string>>(new Set());
+
+  const makeVisitKey = useCallback(
+    (projSlug: string, chapSlug: string, nodeId: string) =>
+      `${projSlug}:${chapSlug}:${nodeId}`,
+    [],
+  );
 
   const saveLocalProgress = useReadingProgressStore((s) => s.saveProgress);
   const recordLocalEnding = useReadingProgressStore((s) => s.recordEnding);
@@ -229,8 +237,17 @@ export function ReaderPage() {
         setBranchMap(sessionRef.current.branchMap());
       }
 
+      // Mark earlier nodes in the playthrough (all visited except current active node) as historically read
       for (const v of nextSnap.visitedNodes) {
-        allPreviouslyVisitedRef.current.add(v);
+        if (v !== nextSnap.currentNodeId) {
+          allPreviouslyVisitedRef.current.add(
+            makeVisitKey(proj.project.slug, ch.slug, v),
+          );
+        }
+      }
+
+      if (isPreviewMode) {
+        return;
       }
 
       const saveData = sessionRef.current?.exportSave();
@@ -260,6 +277,9 @@ export function ReaderPage() {
       }
 
       if (nextSnap.isEnding) {
+        allPreviouslyVisitedRef.current.add(
+          makeVisitKey(proj.project.slug, ch.slug, nextSnap.currentNodeId),
+        );
         recordLocalEnding(
           proj.project.slug,
           ch.slug,
@@ -315,64 +335,101 @@ export function ReaderPage() {
       });
       firstViewTrackedRef.current = true;
     },
-    [saveLocalProgress, recordLocalEnding, markStoryAchievementSeen, user],
+    [
+      makeVisitKey,
+      isPreviewMode,
+      saveLocalProgress,
+      recordLocalEnding,
+      markStoryAchievementSeen,
+      user,
+    ],
   );
 
   const initSession = useCallback(
     async (
       proj: ProjectDetailResponse,
       ch: ChapterRecord,
-      resumeAllowed: boolean,
+      options?: {
+        resumeAllowed?: boolean;
+        jumpNodeId?: string | null;
+        isStale?: () => boolean;
+      },
     ) => {
-      sessionRef.current?.dispose();
+      const resumeAllowed = options?.resumeAllowed ?? true;
+      const jumpNodeId = options?.jumpNodeId ?? null;
+      const isStale = options?.isStale ?? (() => false);
+
       const session = await KomaRuntimeSession.create(ch.storyGraph, locale);
+      if (isStale()) {
+        session.dispose();
+        return;
+      }
+
+      sessionRef.current?.dispose();
       sessionRef.current = session;
 
-      // Seed historical visited set from both server progress & local progress for Skip Read
-      const serverSave = proj.viewer.progress?.saveData;
-      const localSave =
-        useReadingProgressStore.getState().bookmarks[proj.project.slug]
-          ?.saveData;
-      for (const nid of serverSave?.visitedNodes ?? []) {
-        allPreviouslyVisitedRef.current.add(nid);
+      // Seed historical visited set scoped by project:chapter:nodeId
+      const serverProg = proj.viewer.progress;
+      if (serverProg?.chapterSlug) {
+        for (const nid of serverProg.saveData?.visitedNodes ?? []) {
+          allPreviouslyVisitedRef.current.add(
+            makeVisitKey(proj.project.slug, serverProg.chapterSlug, nid),
+          );
+        }
       }
-      for (const nid of localSave?.visitedNodes ?? []) {
-        allPreviouslyVisitedRef.current.add(nid);
+      const localBm =
+        useReadingProgressStore.getState().bookmarks[proj.project.slug];
+      if (localBm?.chapterSlug) {
+        for (const nid of localBm.saveData?.visitedNodes ?? []) {
+          allPreviouslyVisitedRef.current.add(
+            makeVisitKey(proj.project.slug, localBm.chapterSlug, nid),
+          );
+        }
       }
 
       let snap = session.snapshot();
       let savedScrollPct = 0;
 
-      if (jumpParam) {
+      const pendingSlot = pendingSlotRef.current;
+      if (pendingSlot && pendingSlot.chapterSlug === ch.slug) {
+        pendingSlotRef.current = null;
+        savedScrollPct = pendingSlot.scrollPercent ?? 0;
         try {
-          snap = session.jumpToNode(jumpParam);
+          snap = session.restoreSave(pendingSlot.saveData);
         } catch {
-          // fallback to entry
+          // fallback cleanly if graph changed
         }
-      } else if (resumeAllowed) {
-        const localBm =
-          useReadingProgressStore.getState().bookmarks[proj.project.slug];
+      } else {
         const serverMatching =
-          proj.viewer.progress?.chapterSlug === ch.slug
-            ? proj.viewer.progress
-            : null;
+          serverProg?.chapterSlug === ch.slug ? serverProg : null;
         const localMatching =
           localBm?.chapterSlug === ch.slug ? localBm : null;
-
-        savedScrollPct =
-          serverMatching?.scrollPercent ?? localMatching?.scrollPercent ?? 0;
-
         const candidate = serverMatching?.saveData ?? localMatching?.saveData;
 
-        if (
-          candidate &&
-          candidate.currentNodeId &&
-          candidate.currentNodeId !== ch.storyGraph.entryNodeId
-        ) {
+        if (resumeAllowed || jumpNodeId) {
+          if (!jumpNodeId) {
+            savedScrollPct =
+              serverMatching?.scrollPercent ?? localMatching?.scrollPercent ?? 0;
+          }
+          if (
+            candidate &&
+            candidate.currentNodeId &&
+            (jumpNodeId ||
+              candidate.currentNodeId !== ch.storyGraph.entryNodeId)
+          ) {
+            try {
+              snap = session.restoreSave(candidate);
+            } catch {
+              // fallback cleanly if graph schema changed
+            }
+          }
+        }
+
+        if (jumpNodeId) {
           try {
-            snap = session.restoreSave(candidate);
+            snap = session.jumpToNode(jumpNodeId, isPreviewMode);
           } catch {
-            // fallback cleanly if graph schema changed
+            // fallback to restored or entry node if target has no checkpoint
           }
         }
       }
@@ -387,6 +444,7 @@ export function ReaderPage() {
           useReaderSettingsStore.getState().directionOverride === "scroll")
       ) {
         window.setTimeout(() => {
+          if (isStale()) return;
           const maxScroll = Math.max(
             0,
             document.documentElement.scrollHeight - window.innerHeight,
@@ -400,10 +458,13 @@ export function ReaderPage() {
         }, 160);
       }
     },
-    [locale, jumpParam, persistSnapshot],
+    [locale, isPreviewMode, makeVisitKey, persistSnapshot],
   );
 
-  // Sync live locale changes into active WASM session
+  const initSessionRef = useRef(initSession);
+  initSessionRef.current = initSession;
+
+  // Sync live locale changes into active WASM session without reloading chapter
   useEffect(() => {
     if (!sessionRef.current) return;
     try {
@@ -415,9 +476,50 @@ export function ReaderPage() {
     }
   }, [locale]);
 
+  // Separate effect for user save slots (does not reset reading session on auth refresh)
+  useEffect(() => {
+    if (!user?.id) {
+      setServerSlots([]);
+      return;
+    }
+    let cancelled = false;
+    fetchSaveSlots(slug)
+      .then((s) => {
+        if (!cancelled) setServerSlots(s);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.id, slug]);
+
+  // Separate effect for chapter reactions & comments
+  useEffect(() => {
+    const pSlug = detail?.project.slug;
+    const cSlug = chapter?.slug;
+    if (!pSlug || !cSlug) return;
+    let cancelled = false;
+    fetchChapterReactions(pSlug, cSlug)
+      .then((rx) => {
+        if (!cancelled) setReactions(rx);
+      })
+      .catch(() => {});
+    fetchComments(pSlug, { chapter: cSlug })
+      .then((cms) => {
+        if (!cancelled) setChapterComments(cms);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [detail?.project.slug, chapter?.slug, user?.id]);
+
   useEffect(() => {
     if (!initialized) return;
     let cancelled = false;
+    const freshRequested = searchParams.get("fresh") === "1";
+    const jumpRequested = searchParams.get("node");
+
     setLoading(true);
     setError(null);
     firstViewTrackedRef.current = false;
@@ -448,25 +550,16 @@ export function ReaderPage() {
         }
         if (cancelled) return;
         setChapter(targetChapter);
-        await initSession(d, targetChapter, !startFresh);
-
-        fetchChapterReactions(d.project.slug, targetChapter.slug)
-          .then((rx) => {
-            if (!cancelled) setReactions(rx);
-          })
-          .catch(() => {});
-        fetchComments(d.project.slug, { chapter: targetChapter.slug })
-          .then((cms) => {
-            if (!cancelled) setChapterComments(cms);
-          })
-          .catch(() => {});
-
-        if (user) {
-          fetchSaveSlots(slug)
-            .then((s) => {
-              if (!cancelled) setServerSlots(s);
-            })
-            .catch(() => {});
+        await initSessionRef.current(d, targetChapter, {
+          resumeAllowed: !freshRequested,
+          jumpNodeId: jumpRequested,
+          isStale: () => cancelled,
+        });
+        if (!cancelled && (freshRequested || jumpRequested)) {
+          const cleaned = new URLSearchParams(searchParams);
+          cleaned.delete("fresh");
+          cleaned.delete("node");
+          setSearchParams(cleaned, { replace: true });
         }
       })
       .catch((err) => {
@@ -486,71 +579,129 @@ export function ReaderPage() {
 
     return () => {
       cancelled = true;
+      if (scrollSaveTimerRef.current) {
+        window.clearTimeout(scrollSaveTimerRef.current);
+        scrollSaveTimerRef.current = null;
+      }
+      if (achTimerRef.current) {
+        window.clearTimeout(achTimerRef.current);
+        achTimerRef.current = null;
+      }
       sessionRef.current?.dispose();
       sessionRef.current = null;
     };
-  }, [initialized, slug, chapterSlug, previewToken, startFresh, user, initSession]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialized, slug, chapterSlug, previewToken]);
 
   const handleAdvance = useCallback(() => {
     if (!sessionRef.current || !detail || !chapter) return;
-    scrollPctRef.current = 0;
-    persistSnapshot(sessionRef.current.advanceNext(), detail, chapter);
-    window.scrollTo({ top: 0, behavior: "smooth" });
-  }, [detail, chapter, persistSnapshot]);
+    try {
+      const prevNodeId = snapshot?.currentNodeId;
+      const next = sessionRef.current.advanceNext();
+      if (prevNodeId) {
+        allPreviouslyVisitedRef.current.add(
+          makeVisitKey(detail.project.slug, chapter.slug, prevNodeId),
+        );
+      }
+      scrollPctRef.current = 0;
+      persistSnapshot(next, detail, chapter);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    } catch (err) {
+      showToast(
+        err instanceof Error
+          ? err.message
+          : isEn
+            ? "Cannot advance from this scene yet."
+            : "Переход из этой сцены пока недоступен.",
+      );
+    }
+  }, [detail, chapter, snapshot?.currentNodeId, makeVisitKey, persistSnapshot, showToast, isEn]);
 
   const handleChoose = useCallback(
     (edgeId: string) => {
       if (!sessionRef.current || !detail || !chapter || !snapshot) return;
-      recordAnalyticsEvent(detail.project.slug, {
-        chapterSlug: chapter.slug,
-        sessionKey: sessionKeyRef.current,
-        eventType: "choice_pick",
-        nodeId: snapshot.currentNodeId,
-        edgeId,
-      });
-      scrollPctRef.current = 0;
-      persistSnapshot(sessionRef.current.choose(edgeId), detail, chapter);
-      window.scrollTo({ top: 0, behavior: "smooth" });
+      try {
+        const prevNodeId = snapshot.currentNodeId;
+        const next = sessionRef.current.choose(edgeId);
+        allPreviouslyVisitedRef.current.add(
+          makeVisitKey(detail.project.slug, chapter.slug, prevNodeId),
+        );
+        if (!isPreviewMode) {
+          recordAnalyticsEvent(detail.project.slug, {
+            chapterSlug: chapter.slug,
+            sessionKey: sessionKeyRef.current,
+            eventType: "choice_pick",
+            nodeId: prevNodeId,
+            edgeId,
+          });
+        }
+        scrollPctRef.current = 0;
+        persistSnapshot(next, detail, chapter);
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      } catch (err) {
+        showToast(
+          err instanceof Error
+            ? err.message
+            : isEn
+              ? "Choice is currently unavailable."
+              : "Этот вариант выбора сейчас недоступен.",
+        );
+      }
     },
-    [detail, chapter, snapshot, persistSnapshot],
+    [detail, chapter, snapshot, isPreviewMode, makeVisitKey, persistSnapshot, showToast, isEn],
   );
 
   const handleStepBack = useCallback(() => {
     if (!sessionRef.current || !detail || !chapter) return;
-    persistSnapshot(sessionRef.current.stepBack(), detail, chapter);
+    try {
+      persistSnapshot(sessionRef.current.stepBack(), detail, chapter);
+    } catch {
+      // ignore if at root
+    }
   }, [detail, chapter, persistSnapshot]);
 
   const handleJumpToNode = useCallback(
     (targetNodeId: string) => {
       if (!sessionRef.current || !detail || !chapter) return;
-      const next = sessionRef.current.jumpToNode(targetNodeId);
-      persistSnapshot(next, detail, chapter);
-      showToast(isEn ? `Jumped to: ${next.title}` : `Переход: ${next.title}`);
+      try {
+        const next = sessionRef.current.jumpToNode(
+          targetNodeId,
+          isPreviewMode,
+        );
+        persistSnapshot(next, detail, chapter);
+        showToast(isEn ? `Jumped to: ${next.title}` : `Переход: ${next.title}`);
+      } catch {
+        showToast(
+          isEn
+            ? "You can only jump to previously visited scenes."
+            : "Переход возможен только к уже открытым сценам.",
+        );
+      }
     },
-    [detail, chapter, persistSnapshot, showToast, isEn],
+    [detail, chapter, isPreviewMode, persistSnapshot, showToast, isEn],
   );
 
-  // Skip Read: fast-forwards through already-seen linear scenes, stopping at choices or new scenes
+  // Skip Read: fast-forwards strictly through scenes already read in earlier runs, stopping before unread scenes or choices
   const handleSkipRead = useCallback(() => {
     if (!sessionRef.current || !detail || !chapter) return;
     let curr = sessionRef.current.snapshot();
     let skipped = 0;
-    while (
-      curr.canAdvanceNext &&
-      curr.availableChoices.length === 0 &&
-      skipped < 32
-    ) {
-      // Peek next scene
-      const next = sessionRef.current.advanceNext();
-      skipped += 1;
-      curr = next;
-      if (
-        !allPreviouslyVisitedRef.current.has(curr.currentNodeId) ||
-        curr.availableChoices.length > 0 ||
-        curr.isEnding
+    try {
+      while (
+        curr.canAdvanceNext &&
+        curr.availableChoices.length === 0 &&
+        curr.kind !== "puzzle" &&
+        !curr.isEnding &&
+        allPreviouslyVisitedRef.current.has(
+          makeVisitKey(detail.project.slug, chapter.slug, curr.currentNodeId),
+        ) &&
+        skipped < 32
       ) {
-        break;
+        curr = sessionRef.current.advanceNext();
+        skipped += 1;
       }
+    } catch {
+      // stop cleanly on transition guard
     }
     if (skipped > 0) {
       persistSnapshot(curr, detail, chapter);
@@ -566,14 +717,18 @@ export function ReaderPage() {
           : "Впереди выбор или новая сцена.",
       );
     }
-  }, [detail, chapter, persistSnapshot, showToast, isEn]);
+  }, [detail, chapter, makeVisitKey, persistSnapshot, showToast, isEn]);
 
   const handleFireTrigger = useCallback(
     (triggerId: string) => {
       if (!sessionRef.current || !detail || !chapter) return;
-      const res = sessionRef.current.fireTrigger(triggerId);
-      if (res.fired) {
-        persistSnapshot(res.snapshot, detail, chapter);
+      try {
+        const res = sessionRef.current.fireTrigger(triggerId);
+        if (res.fired) {
+          persistSnapshot(res.snapshot, detail, chapter);
+        }
+      } catch {
+        // ignore
       }
     },
     [detail, chapter, persistSnapshot],
@@ -583,7 +738,13 @@ export function ReaderPage() {
     (passed: boolean) => {
       if (!sessionRef.current || !detail || !chapter) return;
       try {
+        const prevNodeId = snapshot?.currentNodeId;
         const nextSnap = sessionRef.current.resolvePuzzle(passed);
+        if (prevNodeId) {
+          allPreviouslyVisitedRef.current.add(
+            makeVisitKey(detail.project.slug, chapter.slug, prevNodeId),
+          );
+        }
         persistSnapshot(nextSnap, detail, chapter);
       } catch {
         showToast(
@@ -593,119 +754,172 @@ export function ReaderPage() {
         );
       }
     },
-    [detail, chapter, persistSnapshot, showToast, isEn],
+    [detail, chapter, snapshot?.currentNodeId, makeVisitKey, persistSnapshot, showToast, isEn],
   );
 
   const handleRestart = useCallback(() => {
     if (detail && chapter) {
-      initSession(detail, chapter, false);
+      void initSession(detail, chapter, { resumeAllowed: false });
       window.scrollTo({ top: 0, behavior: "smooth" });
     }
   }, [detail, chapter, initSession]);
 
   const handleBookmarkScene = async () => {
     if (!detail || !chapter || !snapshot) return;
-    addGuestSceneBookmark({
-      projectSlug: detail.project.slug,
-      chapterSlug: chapter.slug,
-      nodeId: snapshot.currentNodeId,
-      nodeTitle: snapshot.title,
-      note: "",
-    });
-    if (user) {
-      await createSceneBookmark(detail.project.slug, {
+    try {
+      if (user) {
+        await createSceneBookmark(detail.project.slug, {
+          chapterSlug: chapter.slug,
+          nodeId: snapshot.currentNodeId,
+          nodeTitle: snapshot.title,
+        });
+      }
+      addGuestSceneBookmark({
+        projectSlug: detail.project.slug,
         chapterSlug: chapter.slug,
         nodeId: snapshot.currentNodeId,
         nodeTitle: snapshot.title,
-      }).catch(() => {});
+        note: "",
+      });
+      showToast(
+        isEn
+          ? "Panel saved to profile bookmarks."
+          : "Кадр сохранён в закладки профиля.",
+      );
+    } catch (err) {
+      showToast(
+        err instanceof Error
+          ? err.message
+          : isEn
+            ? "Failed to save bookmark."
+            : "Не удалось сохранить закладку.",
+      );
     }
-    showToast(
-      isEn
-        ? "Panel saved to profile bookmarks."
-        : "Кадр сохранён в закладки профиля.",
-    );
   };
 
   const handleSaveToSlot = async (slotNumber: number) => {
     if (!sessionRef.current || !detail || !chapter || !snapshot) return;
-    const saveData = sessionRef.current.exportSave();
-    const label = `${chapter.title} · ${snapshot.title}`;
+    try {
+      const saveData = sessionRef.current.exportSave();
+      const label = `${chapter.title} · ${snapshot.title}`;
 
-    if (user) {
-      const updated = await putSaveSlot(detail.project.slug, slotNumber, {
-        label,
-        chapterSlug: chapter.slug,
-        nodeId: snapshot.currentNodeId,
-        nodeTitle: snapshot.title,
-        scrollPercent: scrollPctRef.current,
-        saveData,
-      });
-      setServerSlots(updated);
-    } else {
-      putGuestSaveSlot(detail.project.slug, {
-        id: `guest-slot-${slotNumber}`,
-        slotNumber,
-        label,
-        chapterSlug: chapter.slug,
-        nodeId: snapshot.currentNodeId,
-        nodeTitle: snapshot.title,
-        scrollPercent: scrollPctRef.current,
-        saveData,
-        updatedAt: new Date().toISOString(),
-      });
+      if (user) {
+        const updated = await putSaveSlot(detail.project.slug, slotNumber, {
+          label,
+          chapterSlug: chapter.slug,
+          nodeId: snapshot.currentNodeId,
+          nodeTitle: snapshot.title,
+          scrollPercent: scrollPctRef.current,
+          saveData,
+        });
+        setServerSlots(updated);
+      } else {
+        putGuestSaveSlot(detail.project.slug, {
+          id: `guest-slot-${slotNumber}`,
+          slotNumber,
+          label,
+          chapterSlug: chapter.slug,
+          nodeId: snapshot.currentNodeId,
+          nodeTitle: snapshot.title,
+          scrollPercent: scrollPctRef.current,
+          saveData,
+          updatedAt: new Date().toISOString(),
+        });
+      }
+      showToast(
+        isEn ? `Saved to slot 0${slotNumber}` : `Сохранено в слот 0${slotNumber}`,
+      );
+    } catch (err) {
+      showToast(
+        err instanceof Error
+          ? err.message
+          : isEn
+            ? "Failed to save slot."
+            : "Не удалось записать слот.",
+      );
     }
-    showToast(
-      isEn ? `Saved to slot 0${slotNumber}` : `Сохранено в слот 0${slotNumber}`,
-    );
   };
 
   const handleLoadSlot = async (slot: SaveSlotDto) => {
     if (!detail || !chapter || !sessionRef.current) return;
-    if (slot.chapterSlug !== chapter.slug) {
-      const otherCh = await fetchChapter(
-        detail.project.slug,
-        slot.chapterSlug,
-        previewToken,
+    try {
+      if (slot.chapterSlug !== chapter.slug) {
+        pendingSlotRef.current = slot;
+        const qs = previewToken
+          ? `?preview=${encodeURIComponent(previewToken)}`
+          : "";
+        navigate(`/read/${detail.project.slug}/${slot.chapterSlug}${qs}`);
+      } else {
+        const snap = sessionRef.current.restoreSave(slot.saveData);
+        scrollPctRef.current = slot.scrollPercent ?? 0;
+        persistSnapshot(snap, detail, chapter);
+      }
+      showToast(
+        isEn
+          ? `Loaded slot 0${slot.slotNumber}`
+          : `Загружен слот 0${slot.slotNumber}`,
       );
-      setChapter(otherCh);
-      sessionRef.current.dispose();
-      const s = await KomaRuntimeSession.create(otherCh.storyGraph, locale);
-      sessionRef.current = s;
-      const snap = s.restoreSave(slot.saveData);
-      persistSnapshot(snap, detail, otherCh);
-    } else {
-      const snap = sessionRef.current.restoreSave(slot.saveData);
-      persistSnapshot(snap, detail, chapter);
+    } catch (err) {
+      pendingSlotRef.current = null;
+      showToast(
+        err instanceof Error
+          ? err.message
+          : isEn
+            ? "Failed to load save slot."
+            : "Не удалось загрузить сохранение.",
+      );
     }
-    showToast(
-      isEn
-        ? `Loaded slot 0${slot.slotNumber}`
-        : `Загружен слот 0${slot.slotNumber}`,
-    );
   };
 
   const handleDeleteSlot = async (slotNumber: number) => {
     if (!detail) return;
-    if (user) {
-      const updated = await removeSaveSlot(detail.project.slug, slotNumber);
-      setServerSlots(updated);
-    } else {
-      removeGuestSaveSlot(detail.project.slug, slotNumber);
+    try {
+      if (user) {
+        const updated = await removeSaveSlot(detail.project.slug, slotNumber);
+        setServerSlots(updated);
+      } else {
+        removeGuestSaveSlot(detail.project.slug, slotNumber);
+      }
+    } catch (err) {
+      showToast(
+        err instanceof Error
+          ? err.message
+          : isEn
+            ? "Failed to clear slot."
+            : "Не удалось очистить слот.",
+      );
     }
   };
 
   const activeSlots = user ? serverSlots : guestSlots;
 
+  const chapterEndingNodeIds = useMemo(
+    () =>
+      new Set(
+        (chapter?.storyGraph.nodes ?? [])
+          .filter((n) => n.kind === "ending")
+          .map((n) => n.id),
+      ),
+    [chapter?.storyGraph.nodes],
+  );
+
   const discoveredEndingsCount = useMemo(() => {
-    const set = new Set<string>(Object.keys(localEndingsMap));
+    if (!chapter) return 0;
+    const set = new Set<string>();
+    for (const [nodeId, meta] of Object.entries(localEndingsMap)) {
+      if (meta.chapterSlug === chapter.slug && chapterEndingNodeIds.has(nodeId)) {
+        set.add(nodeId);
+      }
+    }
     for (const id of detail?.viewer.unlockedEndingIds ?? []) {
-      set.add(id);
+      if (chapterEndingNodeIds.has(id)) {
+        set.add(id);
+      }
     }
     return set.size;
-  }, [localEndingsMap, detail?.viewer.unlockedEndingIds]);
+  }, [chapter, chapterEndingNodeIds, localEndingsMap, detail?.viewer.unlockedEndingIds]);
 
-  const totalEndingsCount =
-    chapter?.storyGraph.nodes.filter((n) => n.kind === "ending").length ?? 1;
+  const totalEndingsCount = Math.max(1, chapterEndingNodeIds.size);
 
   const effectiveFormat =
     snapshot?.effectiveRenderMode ??
@@ -737,17 +951,29 @@ export function ReaderPage() {
       ? sortedChapters[currentChapterIdx + 1]
       : null;
 
+  const buildChapterUrl = useCallback(
+    (targetChapterSlug: string) => {
+      const p = new URLSearchParams();
+      p.set("fresh", "1");
+      if (previewToken) {
+        p.set("preview", previewToken);
+      }
+      return `/read/${slug}/${targetChapterSlug}?${p.toString()}`;
+    },
+    [slug, previewToken],
+  );
+
   const handleGoNextChapter = useCallback(() => {
     if (!nextChapter) return;
     window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
-    navigate(`/read/${slug}/${nextChapter.slug}?fresh=1`);
-  }, [nextChapter, navigate, slug]);
+    navigate(buildChapterUrl(nextChapter.slug));
+  }, [nextChapter, navigate, buildChapterUrl]);
 
   const handleGoPrevChapter = useCallback(() => {
     if (!prevChapter) return;
     window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
-    navigate(`/read/${slug}/${prevChapter.slug}?fresh=1`);
-  }, [prevChapter, navigate, slug]);
+    navigate(buildChapterUrl(prevChapter.slug));
+  }, [prevChapter, navigate, buildChapterUrl]);
 
   const isScrollMode =
     settings.directionOverride === "scroll" ||
@@ -837,7 +1063,7 @@ export function ReaderPage() {
                       <select
                         value={chapter.slug}
                         onChange={(e) =>
-                          navigate(`/read/${slug}/${e.target.value}?fresh=1`)
+                          navigate(buildChapterUrl(e.target.value))
                         }
                         className="max-w-[115px] sm:max-w-[190px] truncate rounded bg-transparent px-1 py-0.5 text-xs font-bold text-white focus:outline-none cursor-pointer"
                       >
@@ -1033,6 +1259,110 @@ export function ReaderPage() {
                 <QrCode className="h-4 w-4" />
               </button>
 
+              {/* Mobile Quick Menu (< sm) for Backlog, Save Slots, CG Gallery, Skip & Comments */}
+              <div className="relative sm:hidden">
+                <button
+                  type="button"
+                  onClick={() => setMobileToolsOpen((v) => !v)}
+                  title={isEn ? "Reader Tools" : "Меню читалки"}
+                  aria-label={isEn ? "Reader Tools" : "Меню читалки"}
+                  className={`inline-flex h-8 w-8 items-center justify-center rounded-lg transition-colors cursor-pointer ${
+                    mobileToolsOpen
+                      ? "bg-white/15 text-white"
+                      : "text-white/80 hover:bg-white/10 hover:text-white"
+                  }`}
+                >
+                  <MoreHorizontal className="h-4 w-4" />
+                </button>
+                {mobileToolsOpen && (
+                  <>
+                    <div
+                      onClick={() => setMobileToolsOpen(false)}
+                      className="fixed inset-0 z-40"
+                    />
+                    <div className="absolute right-0 top-10 z-50 w-52 rounded-xl border border-white/15 bg-[#161922] p-1.5 text-xs text-white shadow-2xl space-y-0.5">
+                      {allowAudio && (
+                        <>
+                          {snapshot?.canAdvanceNext &&
+                            snapshot.availableChoices.length === 0 && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setMobileToolsOpen(false);
+                                  handleSkipRead();
+                                }}
+                                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-white/10 cursor-pointer"
+                              >
+                                <FastForward className="h-3.5 w-3.5 text-[var(--koma-accent)]" />
+                                <span>
+                                  {isEn ? "Skip read scenes" : "Пропустить прочитанное"}
+                                </span>
+                              </button>
+                            )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMobileToolsOpen(false);
+                              setBacklogOpen(true);
+                            }}
+                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-white/10 cursor-pointer"
+                          >
+                            <History className="h-3.5 w-3.5 text-[var(--koma-accent)]" />
+                            <span>{isEn ? "Dialogue Backlog" : "История реплик"}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMobileToolsOpen(false);
+                              setSavesOpen(true);
+                            }}
+                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-white/10 cursor-pointer"
+                          >
+                            <Save className="h-3.5 w-3.5 text-[var(--koma-accent)]" />
+                            <span>{isEn ? "Save Slots" : "Слоты сохранений"}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMobileToolsOpen(false);
+                              setCgGalleryOpen(true);
+                            }}
+                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-white/10 cursor-pointer"
+                          >
+                            <Images className="h-3.5 w-3.5 text-[var(--koma-accent)]" />
+                            <span>{isEn ? "CG Gallery" : "Галерея иллюстраций"}</span>
+                          </button>
+                        </>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMobileToolsOpen(false);
+                          commentsSectionRef.current?.scrollIntoView({
+                            behavior: "smooth",
+                          });
+                        }}
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-white/10 cursor-pointer"
+                      >
+                        <MessageSquare className="h-3.5 w-3.5 text-white/75" />
+                        <span>{isEn ? "Chapter Comments" : "Комментарии"}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMobileToolsOpen(false);
+                          setQrOpen(true);
+                        }}
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-white/10 cursor-pointer"
+                      >
+                        <QrCode className="h-3.5 w-3.5 text-white/75" />
+                        <span>{isEn ? "QR Share" : "Открыть по QR"}</span>
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
+
               {/* Right Slide-Over Settings Trigger */}
               <button
                 type="button"
@@ -1123,6 +1453,18 @@ export function ReaderPage() {
               </Button>
             </Link>
           </div>
+        ) : ageGateOpen ? (
+          <div className="mx-auto flex h-[60vh] max-w-xl flex-col items-center justify-center gap-3 rounded-2xl border border-[var(--koma-border)] bg-[var(--koma-surface)] p-6 text-center text-xs text-[var(--koma-text-muted)]">
+            <Lock className="h-8 w-8 text-[var(--koma-accent)]" />
+            <div className="font-display text-xl font-bold text-[var(--koma-text)]">
+              {isEn ? "Age Confirmation Required (18+)" : "Требуется подтверждение возраста (18+)"}
+            </div>
+            <p>
+              {isEn
+                ? "Confirm your age in the dialog to load chapter illustrations and audio."
+                : "Подтвердите совершеннолетие в окне предупреждения, чтобы загрузить иллюстрации и звук главы."}
+            </p>
+          </div>
         ) : snapshot ? (
           <>
             <ReaderViewport
@@ -1153,7 +1495,7 @@ export function ReaderPage() {
               onScrollProgress={(p) => {
                 scrollPctRef.current = p;
                 setScrollProg(p);
-                if (!detail || !chapter || !sessionRef.current) return;
+                if (!detail || !chapter || !sessionRef.current || isPreviewMode) return;
                 if (scrollSaveTimerRef.current) {
                   window.clearTimeout(scrollSaveTimerRef.current);
                 }
@@ -1606,10 +1948,16 @@ export function ReaderPage() {
             </div>
           ) : (
             (() => {
-              const visitedSet = new Set([
-                ...(snapshot?.visitedNodes ?? []),
-                ...Array.from(allPreviouslyVisitedRef.current),
-              ]);
+              const chapterPrefix =
+                detail && chapter ? `${detail.project.slug}:${chapter.slug}:` : null;
+              const visitedSet = new Set<string>(snapshot?.visitedNodes ?? []);
+              if (chapterPrefix) {
+                for (const key of allPreviouslyVisitedRef.current) {
+                  if (key.startsWith(chapterPrefix)) {
+                    visitedSet.add(key.slice(chapterPrefix.length));
+                  }
+                }
+              }
               const seenUrls = new Set<string>();
               const items: Array<{
                 id: string;

@@ -14,7 +14,8 @@ pub use schema::{
     AudioChannel, BubblePreset, BubbleStyle, CharacterDef, CompareOp, Condition, DialogueBoxTheme,
     DialogueStyle, Dimensions, EdgeTrigger, EditorPosition, GraphLocalePack, GuidedFrameRect,
     HotspotRect, ImageFormat, ImageVariant, Layer, LayerContent, LocalizedChoice,
-    LocalizedDialogue, NodeAchievement, NodeKind, PuzzleClueRect, RenderMode, SceneEffect,
+    LocalizedDialogue, LocalizedPuzzle, NodeAchievement, NodeKind, PuzzleClueRect, RenderMode,
+    SceneEffect,
     SceneNode, ScenePuzzle, SceneSprite, SpriteKeyframe, StateAction, StateValue, StoryEdge,
     StoryGraph, TileSlice, TriggerEffect, ValueType, VariableDef, ViewportTrigger, WeatherParams,
 };

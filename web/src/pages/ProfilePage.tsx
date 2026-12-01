@@ -125,7 +125,7 @@ function normalizeKindTier(raw: string): KindTierRank {
 }
 
 export function ProfilePage() {
-  const { username = "kokoma" } = useParams();
+  const { username = "" } = useParams();
   const { locale, isEn, tr } = useStudioLocale();
   const me = useAuthStore((s) => s.user);
   const setUser = useAuthStore((s) => s.setUser);

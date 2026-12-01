@@ -35,12 +35,45 @@ pub enum ValueType {
     Text,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(untagged)]
 pub enum StateValue {
     Bool(bool),
     Int(i64),
     Text(String),
+}
+
+impl<'de> Deserialize<'de> for StateValue {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let raw = serde_json::Value::deserialize(deserializer)?;
+        match raw {
+            serde_json::Value::Bool(b) => Ok(StateValue::Bool(b)),
+            serde_json::Value::Number(n) => {
+                if let Some(i) = n.as_i64() {
+                    Ok(StateValue::Int(i))
+                } else if let Some(u) = n.as_u64() {
+                    Ok(StateValue::Int(u.min(i64::MAX as u64) as i64))
+                } else if let Some(f) = n.as_f64() {
+                    let safe = if f.is_finite() {
+                        f.round().clamp(i64::MIN as f64, i64::MAX as f64) as i64
+                    } else {
+                        0
+                    };
+                    Ok(StateValue::Int(safe))
+                } else {
+                    Ok(StateValue::Int(0))
+                }
+            }
+            serde_json::Value::String(s) => Ok(StateValue::Text(s)),
+            serde_json::Value::Null => Ok(StateValue::Int(0)),
+            other => Err(serde::de::Error::custom(format!(
+                "unsupported StateValue JSON payload: {other}"
+            ))),
+        }
+    }
 }
 
 impl StateValue {
@@ -153,7 +186,11 @@ pub struct BubblePreset {
     pub style: BubbleStyle,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+fn default_bg_opacity() -> f32 {
+    0.92
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct DialogueBoxTheme {
     /// "solid" | "gradient" | "glass" | "imageFrame"
@@ -163,7 +200,7 @@ pub struct DialogueBoxTheme {
     pub bg_color: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bg_color_end: Option<String>,
-    #[serde(default)]
+    #[serde(default = "default_bg_opacity")]
     pub bg_opacity: f32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frame_image_url: Option<String>,
@@ -193,6 +230,30 @@ pub struct DialogueBoxTheme {
     pub nameplate_text: String,
     #[serde(default)]
     pub bottom_offset: f32,
+}
+
+impl Default for DialogueBoxTheme {
+    fn default() -> Self {
+        Self {
+            bg_type: String::new(),
+            bg_color: String::new(),
+            bg_color_end: None,
+            bg_opacity: default_bg_opacity(),
+            frame_image_url: None,
+            border_color: String::new(),
+            border_width: 0.0,
+            border_radius: 0.0,
+            font_family: String::new(),
+            custom_font_url: None,
+            custom_font_name: None,
+            font_size: None,
+            text_color: String::new(),
+            nameplate_pos: String::new(),
+            nameplate_bg: String::new(),
+            nameplate_text: String::new(),
+            bottom_offset: 0.0,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
@@ -659,6 +720,17 @@ pub struct LocalizedChoice {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 #[serde(rename_all = "camelCase")]
+pub struct LocalizedPuzzle {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hint: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
 pub struct GraphLocalePack {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub node_titles: BTreeMap<String, String>,
@@ -666,6 +738,8 @@ pub struct GraphLocalePack {
     pub dialogues: BTreeMap<String, LocalizedDialogue>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub choices: BTreeMap<String, LocalizedChoice>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub puzzles: BTreeMap<String, LocalizedPuzzle>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
