@@ -41,6 +41,19 @@ cargo run --release -p koma-server
 
 После запуска сайт откроется на `http://localhost:3000`. Чтобы заходить с телефона в локальной сети, можно задать `HOST=0.0.0.0` и `PUBLIC_BASE_URL=http://<ваш-локальный-ip>:3000`.
 
+## Деплой в интернет (Docker / Render / Railway / VPS)
+
+В корне уже лежат `Dockerfile`, `.dockerignore` и `render.yaml` - образ сам собирает WASM, фронтенд и Rust-сервер.
+
+- **Render (бесплатный тариф)**: зайти на [render.com](https://render.com), нажать **New -> Blueprint** (или **New -> Web Service**), подключить репозиторий `a37ra/KOMA-site` - Render сам подхватит `render.yaml` и `Dockerfile` и выдаст публичную HTTPS-ссылку.
+- **Railway / Fly.io**: создать проект из репозитория `a37ra/KOMA-site`, платформа автоматически обнаружит `Dockerfile` и поднимет сервис на порту `PORT`.
+- **Свой VPS с Docker**:
+```bash
+docker build -t koma-site .
+docker run -d --name koma -p 3000:3000 -v koma_data:/app/data koma-site
+```
+Если нужен постоянный продакшен (чтобы загруженные главы и база не сбрасывались на бесплатном тарифе Render после рестарта), лучше подключить PostgreSQL (`DATABASE_URL`) и S3/R2 (`STORAGE_MODE=s3`) или смонтировать постоянный диск в `/app/data`.
+
 ## Что нужно доработать
 
 Короткий список реальных вещей, которые всплыли на тестах с ПК, планшета и телефона и требуют полировки:

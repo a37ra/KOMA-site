@@ -1,0 +1,20 @@
+services:
+  - type: web
+    name: koma-site
+    runtime: docker
+    plan: free
+    region: frankfurt
+    healthCheckPath: /api/health
+    envVars:
+      - key: HOST
+        value: 0.0.0.0
+      - key: DATABASE_URL
+        value: sqlite://data/koma.db?mode=rwc
+      - key: STORAGE_MODE
+        value: local
+      - key: LOCAL_MEDIA_DIR
+        value: ./data/media
+      - key: DEMO_MODE
+        value: "true"
+      - key: OAUTH_MOCK_MODE
+        value: "true"
