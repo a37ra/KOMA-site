@@ -264,16 +264,152 @@ html[data-reduced-motion="true"] *::after {
     linear-gradient(to bottom, var(--koma-border) 1px, transparent 1px);
 }
 
-/* Sharp graphic action tag (Persona / Japanese editorial style) */
+/* Sharp graphic action tag (Persona / Japanese editorial style, softened for lively comfort) */
 .koma-plate {
   background-color: var(--koma-ink-plate);
   color: var(--koma-ink-plate-fg);
-  transition: transform 140ms ease, background-color 140ms ease, color 140ms ease;
+  transition:
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 180ms ease,
+    color 180ms ease,
+    box-shadow 180ms ease;
 }
 
 .koma-plate:hover {
   background-color: var(--koma-accent);
   color: var(--koma-accent-fg);
+  box-shadow: 0 8px 22px -6px var(--koma-ring);
+}
+
+/* Lively card elevation for catalog, jam & shelf cards */
+.koma-live-card {
+  transition:
+    transform 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 200ms ease;
+}
+
+.koma-live-card:hover {
+  transform: translate3d(0, -4px, 0);
+  box-shadow: 0 16px 34px -12px rgba(0, 0, 0, 0.38);
+}
+
+/* ============================================================================
+   GPU-Accelerated 3-Theme Ambient Animations (Zero Main-Thread JS)
+   ============================================================================ */
+@keyframes koma-orb-drift-a {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(38px, 26px, 0) scale(1.08);
+  }
+}
+
+@keyframes koma-orb-drift-b {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(-34px, -24px, 0) scale(1.06);
+  }
+}
+
+@keyframes koma-mote-rise {
+  0% {
+    transform: translate3d(0, 24px, 0) scale(0.75);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.85;
+  }
+  80% {
+    opacity: 0.65;
+  }
+  100% {
+    transform: translate3d(26px, -260px, 0) scale(1.1);
+    opacity: 0;
+  }
+}
+
+@keyframes koma-wind-glide {
+  0% {
+    transform: translate3d(0, 0, 0);
+    opacity: 0;
+  }
+  18% {
+    opacity: 0.9;
+  }
+  82% {
+    opacity: 0.75;
+  }
+  100% {
+    transform: translate3d(165vw, -18px, 0);
+    opacity: 0;
+  }
+}
+
+@keyframes koma-leaf-fall {
+  0% {
+    transform: translate3d(0, -10px, 0) rotate(0deg);
+    opacity: 0;
+  }
+  15% {
+    opacity: 0.85;
+  }
+  85% {
+    opacity: 0.7;
+  }
+  100% {
+    transform: translate3d(90px, 88vh, 0) rotate(240deg);
+    opacity: 0;
+  }
+}
+
+@keyframes koma-firefly-float {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(0.85);
+    opacity: 0.25;
+  }
+  50% {
+    transform: translate3d(18px, -22px, 0) scale(1.25);
+    opacity: 0.95;
+  }
+}
+
+.koma-orb-a {
+  animation: koma-orb-drift-a 18s ease-in-out infinite;
+}
+
+.koma-orb-b {
+  animation: koma-orb-drift-b 22s ease-in-out infinite;
+}
+
+.koma-mote-rise {
+  animation-name: koma-mote-rise;
+  animation-timing-function: ease-in-out;
+  animation-iteration-count: infinite;
+}
+
+.koma-wind-glide {
+  animation-name: koma-wind-glide;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+}
+
+.koma-leaf-fall {
+  animation-name: koma-leaf-fall;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+}
+
+.koma-firefly-float {
+  animation-name: koma-firefly-float;
+  animation-timing-function: ease-in-out;
+  animation-iteration-count: infinite;
 }
 
 /* Mobile scroll FPS discipline: GPU-composited animations only */

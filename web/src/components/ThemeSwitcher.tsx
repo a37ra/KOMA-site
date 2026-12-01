@@ -35,7 +35,7 @@ export function ThemeSwitcher() {
           type="button"
           aria-label={t("appearanceBtn")}
           title={`${t("appearanceBtn")}: ${paletteLabel} · ${locale.toUpperCase()}`}
-          className="inline-flex h-9 w-9 md:h-8 md:w-auto items-center justify-center md:justify-start gap-1.5 rounded-lg md:rounded-[3px] border border-[var(--koma-border)] bg-[var(--koma-surface)] px-0 md:px-2 text-xs font-medium hover:border-[var(--koma-border-strong)] cursor-pointer shrink-0"
+          className="inline-flex h-9 w-9 md:h-8 md:w-auto items-center justify-center md:justify-start gap-1.5 rounded-lg border border-[var(--koma-border)] bg-[var(--koma-surface)] px-0 md:px-2.5 text-xs font-medium transition-all hover:border-[var(--koma-border-strong)] cursor-pointer shrink-0"
         >
           <SlidersHorizontal className="h-4 w-4 md:h-3.5 md:w-3.5 text-[var(--koma-text-muted)]" />
           <span className="hidden md:flex items-center gap-0.5">
@@ -54,7 +54,7 @@ export function ThemeSwitcher() {
       </PopoverTrigger>
       <PopoverContent
         align="end"
-        className="w-[calc(100vw-24px)] max-w-80 rounded-xl md:rounded-[3px] p-3.5 space-y-3.5"
+        className="w-[calc(100vw-24px)] max-w-80 rounded-2xl p-3.5 space-y-3.5"
       >
         <div className="flex items-center justify-between border-b border-[var(--koma-border)] pb-2.5">
           <span className="text-xs font-semibold uppercase tracking-wider">

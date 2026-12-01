@@ -27,6 +27,7 @@ import { useT } from "@/lib/i18n";
 import { useAuthStore } from "@/store/authStore";
 import { useReaderSettingsStore } from "@/store/readerSettingsStore";
 import { ThemeSwitcher } from "@/components/ThemeSwitcher";
+import { AmbientThemeBackdrop } from "@/components/AmbientThemeBackdrop";
 import { AuthModal } from "@/components/AuthModal";
 import { CreateProjectModal } from "@/components/CreateProjectModal";
 import { SupportCenterModal } from "@/components/SafetyAndSupportModals";
@@ -389,13 +390,14 @@ export function AppShell({
   };
 
   return (
-    <div className="min-h-dvh flex flex-col bg-[var(--koma-bg)] text-[var(--koma-text)]">
+    <div className="relative min-h-dvh flex flex-col bg-[var(--koma-bg)] text-[var(--koma-text)]">
+      <AmbientThemeBackdrop intensity={isHome ? "home" : "subtle"} />
       <header className="sticky top-0 z-40 border-b border-[var(--koma-border)] bg-[var(--koma-header-bg)] pt-safe backdrop-blur-md">
         <div className="mx-auto flex h-14 max-w-[1440px] items-center justify-between gap-1.5 md:gap-2.5 px-3 sm:px-6 xl:px-8">
           {/* Brand + Desktop Omnibox Search (`>= md`) */}
           <div className="flex items-center gap-3 sm:gap-4 min-w-0 md:flex-1 md:max-w-xl">
             <Link to="/" className="flex items-center gap-2 shrink-0 group">
-              <span className="flex h-7 w-7 items-center justify-center rounded-md bg-[var(--koma-ink-plate)] text-[var(--koma-ink-plate-fg)] font-display text-base font-bold transition-colors group-hover:bg-[var(--koma-accent)] group-hover:text-[var(--koma-accent-fg)]">
+              <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--koma-ink-plate)] text-[var(--koma-ink-plate-fg)] font-display text-base font-bold transition-all duration-200 group-hover:scale-105 group-hover:bg-[var(--koma-accent)] group-hover:text-[var(--koma-accent-fg)]">
                 駒
               </span>
               <span className="font-graphic text-xs sm:text-sm font-bold tracking-[0.14em] sm:tracking-[0.18em]">
@@ -406,7 +408,7 @@ export function AppShell({
             {/* Desktop Inline Omnibox Search (`>= md`) */}
             <div
               ref={searchWrapRef}
-              className="hidden md:block relative flex-1 max-w-[330px]"
+              className="hidden md:block relative flex-1 max-w-[350px]"
             >
               <div className="relative flex items-center">
                 <Search className="pointer-events-none absolute left-3 h-3.5 w-3.5 text-[var(--koma-text-muted)]" />
@@ -422,9 +424,9 @@ export function AppShell({
                   placeholder={
                     locale === "en"
                       ? "Search titles, creators, jams..."
-                      : "Искать всё: тайтлы, авторов, джемы..."
+                      : "Поиск тайтлов, авторов, джемов..."
                   }
-                  className="h-8.5 w-full rounded-full border border-[var(--koma-border)] bg-[var(--koma-surface)] pl-8.5 pr-12 text-xs placeholder:text-[var(--koma-text-muted)] focus:border-[var(--koma-accent)] focus:outline-none"
+                  className="h-8.5 w-full rounded-full border border-[var(--koma-border)] bg-[var(--koma-surface)]/90 pl-8.5 pr-14 text-xs placeholder:text-[var(--koma-text-muted)] transition-colors focus:border-[var(--koma-accent)] focus:outline-none"
                 />
                 {searchQuery ? (
                   <button
@@ -760,10 +762,10 @@ export function AppShell({
         </div>
       )}
 
-      <main className="flex-1 pb-24 md:pb-14">{children}</main>
+      <main className="relative z-10 flex-1 pb-24 md:pb-14">{children}</main>
 
       {/* Editorial & Legal Footer (with Support Project, Cookie Settings, DMCA, Help & Rules) */}
-      <footer className="border-t border-[var(--koma-border)] bg-[var(--koma-surface)]/75 pb-24 pt-9 md:pb-10 text-xs text-[var(--koma-text-muted)]">
+      <footer className="relative z-10 border-t border-[var(--koma-border)] bg-[var(--koma-surface)]/80 pb-24 pt-9 md:pb-10 text-xs text-[var(--koma-text-muted)] backdrop-blur-xs">
         <div className="mx-auto max-w-[1400px] px-4 sm:px-8 space-y-8">
           <div className="grid grid-cols-1 gap-8 sm:grid-cols-2 lg:grid-cols-4">
             <div className="space-y-2.5">

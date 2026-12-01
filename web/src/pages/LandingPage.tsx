@@ -212,14 +212,14 @@ function CatalogCoverCardMedia({
         setHovering(false);
         setPreviewIdx(-1);
       }}
-      className="relative aspect-[3/4] w-full overflow-hidden rounded-xl border border-[var(--koma-border)] bg-[var(--koma-surface)] shadow-sm transition-all duration-200 group-hover:border-[var(--koma-border-strong)] group-hover:shadow-lg"
+      className="koma-live-card relative aspect-[3/4] w-full overflow-hidden rounded-2xl border border-[var(--koma-border)] bg-[var(--koma-surface)] shadow-sm group-hover:border-[var(--koma-accent)]/55 group-hover:shadow-xl"
     >
       <Link to={`/title/${project.slug}`} className="block h-full w-full">
         <CoverThumbnail
           url={displayUrl}
           thumbhash={displayThumb}
           alt={project.title}
-          className={`h-full w-full transition-all duration-500 group-hover:scale-[1.03] ${
+          className={`h-full w-full transition-all duration-500 ease-out group-hover:scale-[1.05] ${
             blurMature ? "blur-xl scale-110 opacity-55" : ""
           }`}
         />
