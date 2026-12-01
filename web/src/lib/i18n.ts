@@ -169,7 +169,7 @@ const DICT = {
     footerSupportText: "Заметили ошибку, плагиат или отсутствие маркировки 18+? Напишите в поддержку или отправьте жалобу со страницы тайтла.",
     footerSupportBtn: "Написать в поддержку",
     footerCopyright: "© KOMA — библиотека авторских комиксов, манги и новелл",
-    footerAdultNote: "Материалы 18+ размыты в каталоге и защищены возрастным экраном",
+    footerAdultNote: "Материалы 18+ защищены возрастным предупреждением при переходе к тайтлу",
   },
   en: {
     navCatalog: "Catalog",
@@ -312,7 +312,7 @@ const DICT = {
     footerSupportText: "Spotted a bug, copyright issue, or missing 18+ tag? Contact support or report directly from any title page.",
     footerSupportBtn: "Contact Support",
     footerCopyright: "© KOMA — Indie Manga, Webtoon & Visual Novel Library",
-    footerAdultNote: "18+ thumbnails are blurred in public feeds and age-gated",
+    footerAdultNote: "18+ titles display a mandatory age warning gate before reading",
   },
 } as const;
 

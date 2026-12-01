@@ -1,9 +1,7 @@
-import { Check, EyeOff, Languages, Moon, SlidersHorizontal, Sun } from "lucide-react";
+import { Check, Languages, Moon, SlidersHorizontal, Sun } from "lucide-react";
 import { PALETTES, useThemeStore } from "@/store/themeStore";
-import { useReaderSettingsStore } from "@/store/readerSettingsStore";
 import { useT } from "@/lib/i18n";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/Popover";
-import { Switch } from "@/components/ui/Switch";
 
 const RU_NAMES: Record<string, string> = {
   "midnight-berry": "Индиго и Рубин",
@@ -19,8 +17,6 @@ const EN_NAMES: Record<string, string> = {
 
 export function ThemeSwitcher() {
   const { palette, mode, setPalette, setMode } = useThemeStore();
-  const showAdultThumbnails = useReaderSettingsStore((s) => s.showAdultThumbnails);
-  const setShowAdultThumbnails = useReaderSettingsStore((s) => s.setShowAdultThumbnails);
   const { locale, setLocale, t } = useT();
   const activeMeta = PALETTES.find((p) => p.id === palette) ?? PALETTES[0];
   const paletteLabel =
@@ -156,22 +152,6 @@ export function ThemeSwitcher() {
               EN
             </button>
           </div>
-        </div>
-
-        <div className="flex items-start justify-between gap-3 border-t border-[var(--koma-border)] pt-3">
-          <div className="min-w-0">
-            <div className="inline-flex items-center gap-1.5 text-xs font-medium">
-              <EyeOff className="h-3.5 w-3.5 text-[var(--koma-text-muted)] shrink-0" />
-              <span>{t("appearanceAdultThumbLabel")}</span>
-            </div>
-            <p className="mt-0.5 text-[11px] text-[var(--koma-text-muted)] leading-snug">
-              {t("appearanceAdultThumbHint")}
-            </p>
-          </div>
-          <Switch
-            checked={showAdultThumbnails}
-            onCheckedChange={setShowAdultThumbnails}
-          />
         </div>
       </PopoverContent>
     </Popover>

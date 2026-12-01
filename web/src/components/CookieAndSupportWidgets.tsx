@@ -331,155 +331,14 @@ export function SupportPlatformModal({
   );
 }
 
-export type LegalDocKind = "terms" | "rules" | "privacy" | "dmca";
+import {
+  LEGAL_DOCS_EN,
+  LEGAL_DOCS_RU,
+  SUPPORT_EMAIL,
+  type LegalDocKind,
+} from "@/lib/legalContent";
 
-interface LegalDocData {
-  title: string;
-  subtitle: string;
-  points: Array<{ heading: string; text: string }>;
-}
-
-const LEGAL_CONTENT_RU: Record<LegalDocKind, LegalDocData> = {
-  terms: {
-    title: "Пользовательское соглашение",
-    subtitle: "Условия использования платформы авторских комиксов, манги и новелл KOMA",
-    points: [
-      {
-        heading: "1. Авторские права остаются у создателей",
-        text: "Публикуя мангу, вебтун или визуальную новеллу на KOMA, автор полностью сохраняет все исключительные права на свои иллюстрации, тексты и мир. Площадка получает лишь неисключительное право отображать загруженные главы и тизер-кадры читателям.",
-      },
-      {
-        heading: "2. Запрет чужих переводов без лицензии",
-        text: "KOMA создана для оригинальных авторских историй и согласованных коллабораций. Загрузка пиратских сканлейтов коммерческих изданий без разрешения правообладателя запрещена.",
-      },
-      {
-        heading: "3. Прямая поддержка авторов",
-        text: "Ссылки Boosty, Tribute, DonationAlerts, Kaspi и Ko-fi в профилях и под главами ведут напрямую на реквизиты авторов без удержания комиссии со стороны KOMA.",
-      },
-    ],
-  },
-  rules: {
-    title: "Правила сообщества",
-    subtitle: "Здоровая среда для инди-художников, сценаристов и читателей",
-    points: [
-      {
-        heading: "1. Обязательная маркировка 18+ и предупреждений",
-        text: "Работы со сценами жестокости, психологического давления или откровенным контентом обязаны иметь рейтинг 18+. В публичном каталоге и ленте такие обложки автоматически размываются.",
-      },
-      {
-        heading: "2. Конструктивная критика и уважение к авторам",
-        text: "Запрещены травля, спам, оскорбления и слив сюжетных концовок без галочки «Спойлер» в комментариях.",
-      },
-      {
-        heading: "3. Честные анкеты на Доске коллабораций",
-        text: "В разделе /collabs указывайте реальные примеры своего лайна, покраса или логлайна, а также прозрачные условия участия (энтузиазм, 50/50 с донатов или оплата).",
-      },
-    ],
-  },
-  privacy: {
-    title: "Политика конфиденциальности",
-    subtitle: "Как хранятся аккаунты, сессии и прогресс чтения",
-    points: [
-      {
-        heading: "1. Защита паролей и сессий",
-        text: "Пароли хранятся исключительно в виде криптографических хешей Argon2id, а сессионные токены хешируются алгоритмом SHA-256 и защищены флагом HttpOnly.",
-      },
-      {
-        heading: "2. Очистка метаданных изображений",
-        text: "При загрузке страниц и аватаров Rust-пайплайн перекодирует растровые изображения в WebP, автоматически удаляя все EXIF- и геолокационные метаданные камеры или планшета.",
-      },
-      {
-        heading: "3. Управление cookie и локальным хранилищем",
-        text: "Вы в любой момент можете переключить режим «Только необходимые cookie» через ссылку «Настройки cookie» в подвале сайта.",
-      },
-    ],
-  },
-  dmca: {
-    title: "Правообладателям (DMCA)",
-    subtitle: "Порядок оперативного рассмотрения жалоб на нарушение авторских прав",
-    points: [
-      {
-        heading: "1. Как подать обращение",
-        text: "Нажмите кнопку «Пожаловаться» прямо на странице спорного произведения или отправьте обращение через форму поддержки / на почту support@koma.app с указанием ссылки на оригинал.",
-      },
-      {
-        heading: "2. Сроки реакции модерации",
-        text: "Команда модераторов рассматривает обращения правообладателей в приоритетном порядке в течение 24 часов и при подтверждении плагиата скрывает публикацию из каталога.",
-      },
-    ],
-  },
-};
-
-const LEGAL_CONTENT_EN: Record<LegalDocKind, LegalDocData> = {
-  terms: {
-    title: "Terms of Service",
-    subtitle: "Terms of use for the KOMA indie manga, webtoon, and visual novel platform",
-    points: [
-      {
-        heading: "1. Creators Retain 100% Ownership",
-        text: "When publishing manga, webtoons, or visual novels on KOMA, creators keep all exclusive rights to their artwork, writing, and worldbuilding. KOMA only receives a non-exclusive license to display uploaded chapters and teaser frames to readers.",
-      },
-      {
-        heading: "2. Original Works & Authorized Collaborations Only",
-        text: "KOMA is built for original indie stories and authorized collaborations. Uploading unlicensed scanlations of commercial publications without copyright permission is prohibited.",
-      },
-      {
-        heading: "3. Direct Creator Support",
-        text: "Boosty, Tribute, DonationAlerts, Kaspi, Patreon, and Ko-fi links on profiles and beneath chapters point directly to creators with 0% commission taken by KOMA.",
-      },
-    ],
-  },
-  rules: {
-    title: "Community Rules",
-    subtitle: "A welcoming space for indie artists, writers, and readers",
-    points: [
-      {
-        heading: "1. Mandatory 18+ Rating & Content Warnings",
-        text: "Works depicting graphic violence, psychological distress, or explicit adult scenes must carry an 18+ rating. Their covers are automatically blurred in public feeds unless opted in.",
-      },
-      {
-        heading: "2. Constructive Feedback & Spoiler Etiquette",
-        text: "Harassment, spam, personal attacks, and posting unmarked ending spoilers in comments are strictly prohibited.",
-      },
-      {
-        heading: "3. Transparent Collaboration Listings",
-        text: "On the /collabs board, share authentic samples of your linework, coloring, or script pitch and clearly state compensation terms (passion project, 50/50 revshare, or paid).",
-      },
-    ],
-  },
-  privacy: {
-    title: "Privacy Policy",
-    subtitle: "How accounts, sessions, and reading progress are protected",
-    points: [
-      {
-        heading: "1. Password & Session Security",
-        text: "Passwords are stored exclusively as Argon2id cryptographic hashes, and session tokens are SHA-256 hashed and protected with HttpOnly cookies.",
-      },
-      {
-        heading: "2. Automatic Image EXIF Stripping",
-        text: "When pages or avatars are uploaded, the Rust media pipeline re-encodes raster images to WebP/AVIF and strips camera/tablet EXIF and GPS metadata.",
-      },
-      {
-        heading: "3. Cookie & Local Storage Controls",
-        text: "You can switch to 'Essential Cookies Only' at any time via the Cookie Settings link in the footer.",
-      },
-    ],
-  },
-  dmca: {
-    title: "Copyright & DMCA",
-    subtitle: "Priority takedown procedure for copyright holders",
-    points: [
-      {
-        heading: "1. Submitting a Notice",
-        text: "Click 'Report' on the disputed title page or contact support@koma.app with a link to the original work and proof of authorship.",
-      },
-      {
-        heading: "2. Response Timeframe",
-        text: "Our moderation team reviews copyright notices within 24 hours and removes confirmed unauthorized uploads from the catalog.",
-      },
-    ],
-  },
-};
+export type { LegalDocKind };
 
 export function LegalDocModal({
   doc,
@@ -492,7 +351,7 @@ export function LegalDocModal({
 }) {
   const { isEn, tr } = useStudioLocale();
   if (!doc) return null;
-  const meta = isEn ? LEGAL_CONTENT_EN[doc] : LEGAL_CONTENT_RU[doc];
+  const meta = isEn ? LEGAL_DOCS_EN[doc] : LEGAL_DOCS_RU[doc];
 
   return (
     <Dialog
@@ -501,7 +360,7 @@ export function LegalDocModal({
         if (!v) onClose();
       }}
     >
-      <DialogContent className="max-w-xl max-h-[85vh] overflow-y-auto">
+      <DialogContent className="max-w-2xl max-h-[86vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 font-display text-2xl">
             {doc === "rules" ? (
@@ -515,23 +374,49 @@ export function LegalDocModal({
         </DialogHeader>
 
         <div className="mt-2 space-y-3 text-xs">
-          {meta.points.map((pt) => (
+          {meta.sections.map((sec) => (
             <div
-              key={pt.heading}
-              className="rounded-xl border border-[var(--koma-border)] bg-[var(--koma-bg)] p-3.5 space-y-1.5"
+              key={sec.badge}
+              className="rounded-xl border border-[var(--koma-border)] bg-[var(--koma-bg)] p-3.5 space-y-2"
             >
-              <div className="font-bold text-[var(--koma-text)]">{pt.heading}</div>
-              <p className="leading-relaxed text-[var(--koma-text-muted)]">
-                {pt.text}
-              </p>
+              <div className="flex items-center gap-2">
+                <span className="font-mono-tech text-[10px] uppercase tracking-wider text-[var(--koma-accent)]">
+                  {sec.badge}
+                </span>
+                <div className="font-bold text-[var(--koma-text)]">
+                  {sec.heading}
+                </div>
+              </div>
+              <ul className="space-y-1.5 leading-relaxed text-[var(--koma-text-muted)]">
+                {sec.points.map((pt, idx) => (
+                  <li key={idx} className="flex items-start gap-2">
+                    <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--koma-accent)]" />
+                    <span>{pt}</span>
+                  </li>
+                ))}
+              </ul>
             </div>
           ))}
 
+          {meta.kzSummary && (
+            <div className="rounded-xl border border-sky-500/35 bg-sky-500/5 p-3.5 space-y-1.5">
+              <div className="font-bold text-sky-300">{meta.kzSummary.title}</div>
+              <ul className="space-y-1 leading-relaxed text-[var(--koma-text-muted)]">
+                {meta.kzSummary.points.map((pt, idx) => (
+                  <li key={idx}>• {pt}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--koma-border)] pt-3">
-            <span className="text-[11px] text-[var(--koma-text-muted)]">
-              {tr("Почта редакции и модерации:", "Moderation & editorial email:")}{" "}
-              <strong>support@koma.app</strong>
-            </span>
+            <div className="space-y-0.5 text-[11px] text-[var(--koma-text-muted)]">
+              <div>
+                {tr("Почта редакции и модерации:", "Moderation & legal email:")}{" "}
+                <strong className="text-[var(--koma-text)]">{SUPPORT_EMAIL}</strong>
+              </div>
+              <div className="text-[10px] opacity-80">{meta.updatedAt}</div>
+            </div>
             <div className="flex items-center gap-2">
               <Button
                 size="sm"

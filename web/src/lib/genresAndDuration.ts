@@ -453,3 +453,11 @@ export function formatReadingDuration(
   }
   return `${hrs} ч ${rem} мин`;
 }
+
+/**
+ * Reading duration slider & badge are shown only for interactive formats
+ * (Visual Novels and Interactive Hybrid Comics), NOT Manga, Comics, Manhwa, or Light Novels.
+ */
+export function formatShowsReadingDuration(mode: RenderMode): boolean {
+  return mode === "visualNovel" || mode === "hybridComic";
+}

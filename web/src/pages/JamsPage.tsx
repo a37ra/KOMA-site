@@ -20,7 +20,10 @@ import {
   submitProjectToJamApi,
   toggleJamSubmissionVoteApi,
 } from "@/lib/api";
-import { formatReadingDuration } from "@/lib/genresAndDuration";
+import {
+  formatReadingDuration,
+  formatShowsReadingDuration,
+} from "@/lib/genresAndDuration";
 import { useT } from "@/lib/i18n";
 import { renderModeLabelLocalized, useStudioLocale } from "@/lib/studioI18n";
 import { useAuthStore } from "@/store/authStore";
@@ -593,13 +596,15 @@ export function JamsPage() {
                                 false,
                               )}
                             </span>
-                            <span className="inline-flex items-center gap-0.5 text-[10px] text-[var(--koma-text-muted)]">
-                              <Clock className="h-2.5 w-2.5 shrink-0" />~
-                              {formatReadingDuration(
-                                sub.estimatedMinutes,
-                                locale,
-                              )}
-                            </span>
+                            {formatShowsReadingDuration(sub.primaryFormat) && (
+                              <span className="inline-flex items-center gap-0.5 text-[10px] text-[var(--koma-text-muted)]">
+                                <Clock className="h-2.5 w-2.5 shrink-0" />~
+                                {formatReadingDuration(
+                                  sub.estimatedMinutes,
+                                  locale,
+                                )}
+                              </span>
+                            )}
                           </div>
 
                           <Link

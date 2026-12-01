@@ -7,6 +7,7 @@ import {
   formatContentWarning,
   formatGenreTag,
   formatReadingDuration,
+  formatShowsReadingDuration,
   getContentWarningsForFormat,
 } from "@/lib/genresAndDuration";
 import { renderModeLabelLocalized, useStudioLocale } from "@/lib/studioI18n";
@@ -369,6 +370,7 @@ export function CreateProjectModal({
                   className="w-full rounded-md border border-[var(--koma-border)] bg-[var(--koma-bg)] px-2 py-1.5 text-xs"
                 >
                   <option value="0+">0+</option>
+                  <option value="6+">6+</option>
                   <option value="12+">12+</option>
                   <option value="16+">16+</option>
                   <option value="18+">18+</option>
@@ -381,8 +383,8 @@ export function CreateProjectModal({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-semibold">
                     {tr(
-                      "Формат выпуска: по главам",
-                      "Release format: serialized chapters",
+                      "Формат выпуска: по главам и томам",
+                      "Release format: volumes & chapters",
                     )}
                   </span>
                   {releaseStatus === "ongoing" && (
@@ -415,6 +417,7 @@ export function CreateProjectModal({
               </div>
             )}
 
+            {formatShowsReadingDuration(primaryFormat) && (
             <div className="rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)]/70 p-2.5 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="font-semibold">
@@ -476,6 +479,7 @@ export function CreateProjectModal({
                 />
               )}
             </div>
+            )}
 
             <div className="space-y-1.5">
               <div className="flex items-center justify-between gap-2">

@@ -6,6 +6,7 @@ import {
   formatReaderRank,
   formatReadingDuration,
   formatReleaseStatus,
+  formatShowsReadingDuration,
 } from "@/lib/genresAndDuration";
 import { renderModeLabelLocalized } from "@/lib/studioI18n";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
@@ -1019,13 +1020,17 @@ export function LandingPage({
                                 <Eye className="h-3 w-3 text-white/65" />
                                 {activeHero.viewsCount}
                               </span>
-                              <span className="inline-flex items-center gap-0.5">
-                                <Clock className="h-3 w-3 text-white/65" />~
-                                {formatReadingDuration(
-                                  activeHero.estimatedMinutes,
-                                  locale,
-                                )}
-                              </span>
+                              {formatShowsReadingDuration(
+                                activeHero.primaryFormat,
+                              ) && (
+                                <span className="inline-flex items-center gap-0.5">
+                                  <Clock className="h-3 w-3 text-white/65" />~
+                                  {formatReadingDuration(
+                                    activeHero.estimatedMinutes,
+                                    locale,
+                                  )}
+                                </span>
+                              )}
                             </div>
                           </div>
                         </div>
@@ -1178,13 +1183,17 @@ export function LandingPage({
                             <Eye className="h-3.5 w-3.5 text-white/65" />
                             {activeHero.viewsCount}
                           </span>
-                          <span className="inline-flex items-center gap-1">
-                            <Clock className="h-3.5 w-3.5 text-white/65" />~
-                            {formatReadingDuration(
-                              activeHero.estimatedMinutes,
-                              locale,
-                            )}
-                          </span>
+                          {formatShowsReadingDuration(
+                            activeHero.primaryFormat,
+                          ) && (
+                            <span className="inline-flex items-center gap-1">
+                              <Clock className="h-3.5 w-3.5 text-white/65" />~
+                              {formatReadingDuration(
+                                activeHero.estimatedMinutes,
+                                locale,
+                              )}
+                            </span>
+                          )}
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2.5 pt-1">
@@ -2473,10 +2482,12 @@ export function LandingPage({
                           <Eye className="h-3 w-3" />
                           {proj.viewsCount}
                         </span>
-                        <span className="inline-flex items-center gap-1">
-                          <Clock className="h-3 w-3" />~
-                          {formatReadingDuration(proj.estimatedMinutes, locale)}
-                        </span>
+                        {formatShowsReadingDuration(proj.primaryFormat) && (
+                          <span className="inline-flex items-center gap-1">
+                            <Clock className="h-3 w-3" />~
+                            {formatReadingDuration(proj.estimatedMinutes, locale)}
+                          </span>
+                        )}
                       </div>
 
                       <div className="flex items-center gap-2">

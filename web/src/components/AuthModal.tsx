@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import { Eye, EyeOff, KeyRound, Lock, UserPlus } from "lucide-react";
 import {
   Dialog,
@@ -28,11 +29,21 @@ export function AuthModal() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+  const [acceptedLegal, setAcceptedLegal] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (tab === "register" && !acceptedLegal) {
+      setError(
+        tr(
+          "Подтвердите согласие с Пользовательским соглашением и Политикой конфиденциальности.",
+          "Please accept the Terms of Service and Privacy Policy to continue.",
+        ),
+      );
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
@@ -268,6 +279,39 @@ export function AuthModal() {
             </div>
           </div>
 
+          {tab === "register" && (
+            <label className="flex items-start gap-2.5 rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)]/70 p-2.5 text-[11px] leading-snug text-[var(--koma-text-muted)] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={acceptedLegal}
+                onChange={(e) => setAcceptedLegal(e.target.checked)}
+                className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--koma-accent)] cursor-pointer"
+              />
+              <span>
+                {tr("Я принимаю ", "I accept the ")}
+                <Link
+                  to="/help?topic=terms"
+                  onClick={() => setOpen(false)}
+                  className="font-semibold text-[var(--koma-accent)] hover:underline"
+                >
+                  {tr("Пользовательское соглашение", "Terms of Service")}
+                </Link>
+                {tr(
+                  " и даю согласие на обработку персональных данных в соответствии с ",
+                  " and consent to personal data processing under the ",
+                )}
+                <Link
+                  to="/help?topic=privacy"
+                  onClick={() => setOpen(false)}
+                  className="font-semibold text-[var(--koma-accent)] hover:underline"
+                >
+                  {tr("Политикой конфиденциальности", "Privacy Policy")}
+                </Link>
+                .
+              </span>
+            </label>
+          )}
+
           {error && (
             <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
               {error}
@@ -279,7 +323,7 @@ export function AuthModal() {
             variant="plate"
             size="md"
             className="w-full rounded-lg"
-            disabled={busy}
+            disabled={busy || (tab === "register" && !acceptedLegal)}
           >
             {tab === "login" ? (
               <>

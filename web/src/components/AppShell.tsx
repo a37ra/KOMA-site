@@ -870,10 +870,10 @@ export function AppShell({
                 ? "For copyright inquiries, please contact "
                 : "В случаях нарушения авторских прав — обращайтесь на почту "}
               <a
-                href="mailto:support@koma.app"
+                href="mailto:support_koma@proton.me"
                 className="underline underline-offset-2 hover:text-[var(--koma-text)]"
               >
-                support@koma.app
+                support_koma@proton.me
               </a>
             </p>
 
@@ -961,11 +961,11 @@ export function AppShell({
                 {locale === "en" ? "Help" : "Помощь"}
               </Link>
               <a
-                href="mailto:support@koma.app"
+                href="mailto:support_koma@proton.me"
                 className="inline-flex items-center gap-1.5 hover:text-[var(--koma-accent)]"
               >
                 <Mail className="h-3.5 w-3.5" />
-                support@koma.app
+                support_koma@proton.me
               </a>
             </div>
           </div>

@@ -28,6 +28,7 @@ import {
 } from "lucide-react";
 import {
   changeMyPassword,
+  deleteMyAccountApi,
   deleteSceneBookmark,
   fetchMyTelegramSub,
   fetchProfile,
@@ -2505,6 +2506,49 @@ export function ProfilePage() {
                         "Sign Out on All Other Devices",
                       )}
                     </Button>
+
+                    {!me?.isRoot && (
+                      <div className="border-t border-rose-500/25 pt-3 space-y-2">
+                        <div className="text-[11px] font-semibold text-rose-300">
+                          {tr("Удаление аккаунта и данных", "Delete Account & Data")}
+                        </div>
+                        <p className="text-[11px] leading-relaxed text-[var(--koma-text-muted)]">
+                          {tr(
+                            "Личные данные (email, пароль, сессии), черновики и комментарии будут безвозвратно удалены. Перед удалением вы можете скачать свои работы в JSON/ZIP.",
+                            "Personal data (email, password, sessions), drafts, and comments will be permanently deleted. Export your works to JSON/ZIP first if needed.",
+                          )}
+                        </p>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="danger"
+                          className="w-full"
+                          onClick={async () => {
+                            const ok = window.confirm(
+                              tr(
+                                "Вы уверены, что хотите безвозвратно удалить свой аккаунт и все данные профиля?",
+                                "Are you sure you want to permanently delete your account and all profile data?",
+                              ),
+                            );
+                            if (!ok) return;
+                            try {
+                              await deleteMyAccountApi();
+                              await logout();
+                              window.location.assign("/");
+                            } catch (err) {
+                              showNotice(
+                                err instanceof Error
+                                  ? err.message
+                                  : tr("Не удалось удалить аккаунт", "Failed to delete account"),
+                              );
+                            }
+                          }}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          {tr("Удалить аккаунт навсегда", "Delete Account Permanently")}
+                        </Button>
+                      </div>
+                    )}
                   </div>
                 </div>
               </div>
