@@ -101,6 +101,15 @@ export function runTypographerOnGraph(
             },
           };
         }
+        if (layer.content.type === "systemBox") {
+          return {
+            ...layer,
+            content: {
+              ...layer.content,
+              text: runRanobeTypographer(layer.content.text, locale),
+            },
+          };
+        }
         return layer;
       }),
     })),
@@ -112,7 +121,14 @@ export function runTypographerOnGraph(
 // ============================================================================
 
 export interface ExtractedBookBlock {
-  kind: "paragraph" | "heading" | "image" | "portraitQuote" | "chatThread";
+  kind:
+    | "paragraph"
+    | "heading"
+    | "image"
+    | "portraitQuote"
+    | "chatThread"
+    | "systemBox"
+    | "sceneBreak";
   text?: string;
   speaker?: string;
   imageUrl?: string;
@@ -161,6 +177,19 @@ export function extractChapterBlocks(graph: StoryGraph): ExtractedBookBlock[] {
             })),
           });
         }
+      } else if (c.type === "systemBox") {
+        if (c.text.trim()) {
+          blocks.push({
+            kind: "systemBox",
+            speaker: c.title?.trim() || "СИСТЕМА",
+            text: c.text.trim(),
+          });
+        }
+      } else if (c.type === "sceneBreak") {
+        blocks.push({
+          kind: "sceneBreak",
+          text: c.symbol?.trim() || "* * *",
+        });
       } else if (c.type === "tiledImage" && c.tiles.length > 0) {
         const tile = c.tiles[0];
         const best =
@@ -262,6 +291,10 @@ export function buildChapterPlainText(ch: ChapterRecord): string {
         );
       }
       lines.push("");
+    } else if (b.kind === "systemBox" && b.text) {
+      lines.push(`[${b.speaker || "СИСТЕМА"}]`, stripInlineMd(b.text), "");
+    } else if (b.kind === "sceneBreak") {
+      lines.push("", `        ${b.text || "* * *"}`, "");
     }
   }
   return lines.join("\n").replace(/\n{3,}/g, "\n\n").trim() + "\n";
@@ -342,6 +375,19 @@ export function buildDocxBlob(
               : `**${m.sender || "Чат"}:** ${m.text}`;
           pXml.push(renderDocxParagraphXml(line, false));
         }
+      } else if (b.kind === "systemBox" && b.text) {
+        pXml.push(
+          renderDocxParagraphXml(`**[${b.speaker || "СИСТЕМА"}]**`, false),
+        );
+        for (const line of b.text.split("\n")) {
+          if (line.trim()) {
+            pXml.push(renderDocxParagraphXml(line.trim(), false));
+          }
+        }
+      } else if (b.kind === "sceneBreak") {
+        pXml.push(
+          `<w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="180" w:after="180"/></w:pPr><w:r><w:t>${escapeXml(b.text || "* * *")}</w:t></w:r></w:p>`,
+        );
       }
     }
   }
@@ -584,6 +630,18 @@ img{max-width:100%;height:auto;display:block;margin:1em auto;}`,
           )
           .join("");
         bodyParts.push(`<div class="chat">${inner}</div>`);
+      } else if (b.kind === "systemBox" && b.text) {
+        const innerLines = b.text
+          .split("\n")
+          .map((l) => `<p>${inlineMarkdownToXhtml(l)}</p>`)
+          .join("");
+        bodyParts.push(
+          `<div class="chat"><p><strong>[${escapeXml(b.speaker || "СИСТЕМА")}]</strong></p>${innerLines}</div>`,
+        );
+      } else if (b.kind === "sceneBreak") {
+        bodyParts.push(
+          `<p style="text-align:center;text-indent:0;letter-spacing:0.35em;margin:1.4em 0;">${escapeXml(b.text || "* * *")}</p>`,
+        );
       } else if (b.kind === "image" && b.imageUrl) {
         const img = await registerImage(b.imageUrl, "ill");
         if (img) {
@@ -724,6 +782,15 @@ export async function buildFb2Blob(
             `<p><strong>${escapeXml(m.side === "system" ? "СИСТЕМА" : m.sender || "Чат")}:</strong> ${inlineMarkdownToFb2(m.text)}</p>`,
           );
         }
+      } else if (b.kind === "systemBox" && b.text) {
+        parts.push(`<subtitle>[${escapeXml(b.speaker || "СИСТЕМА")}]</subtitle>`);
+        for (const line of b.text.split("\n")) {
+          if (line.trim()) {
+            parts.push(`<p>${inlineMarkdownToFb2(line.trim())}</p>`);
+          }
+        }
+      } else if (b.kind === "sceneBreak") {
+        parts.push(`<subtitle>${escapeXml(b.text || "* * *")}</subtitle>`);
       } else if (b.kind === "image" && b.imageUrl) {
         const bid = await registerBin(b.imageUrl, "ill");
         if (bid) parts.push(`<image l:href="#${bid}"/>`);

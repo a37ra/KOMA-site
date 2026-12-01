@@ -168,6 +168,16 @@ export type LayerContent =
       endSec?: number;
     }
   | {
+      type: "systemBox";
+      title?: string;
+      tone?: "cyan" | "emerald" | "amber" | "crimson";
+      text: string;
+    }
+  | {
+      type: "sceneBreak";
+      symbol?: string;
+    }
+  | {
       type: "choiceOverlay";
       prompt?: string;
     };

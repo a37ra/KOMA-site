@@ -58,6 +58,7 @@ import {
   Sliders,
   Smartphone,
   Sparkles,
+  TerminalSquare,
   Trash2,
   Undo2,
   Wand2,
@@ -911,7 +912,21 @@ function StudioWorkspace() {
         sn.layers.some((l) => l.content.type === "tiledImage"),
       );
       const g: StoryGraph =
-        isLinear && !hasArt
+        rawG.renderMode === "lightNovel"
+          ? {
+              ...rawG,
+              nodes: rawG.nodes.map((sn) => ({
+                ...sn,
+                layers: sn.layers.map((ly) =>
+                  ly.content.type === "dialogue" &&
+                  (ly.content.text.trim() === "Начните писать текст главы..." ||
+                    ly.content.text.trim() === "Start writing chapter text...")
+                    ? { ...ly, content: { ...ly.content, text: "" } }
+                    : ly,
+                ),
+              })),
+            }
+          : isLinear && !hasArt
           ? {
               ...rawG,
               nodes: rawG.nodes.map((sn, idx) => ({
@@ -2663,6 +2678,8 @@ function StudioWorkspace() {
               l.content.type === "tiledImage" ||
               (l.content.type === "proseHeading" &&
                 l.content.text.trim().length > 0) ||
+              (l.content.type === "systemBox" &&
+                l.content.text.trim().length > 0) ||
               (l.content.type === "portraitQuote" &&
                 l.content.text.trim().length > 0) ||
               (l.content.type === "chatThread" &&
@@ -3532,7 +3549,87 @@ function StudioWorkspace() {
           />
         </label>
 
-        {/* Square Thumbnail Cropper from First Strip/Page */}
+        {/* Chapter Thumbnail: Illustration Picker for Light Novel, 1:1 Cropper for Visual Formats */}
+        {isLightNovel ? (
+          <div className="rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)] p-2.5 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-semibold">
+                {tr("Обложка главы (из иллюстраций)", "Chapter cover (from illustrations)")}
+              </span>
+              {chapterThumbUrl && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    pushHistoryBeforeMutation();
+                    setChapterThumbUrl(undefined);
+                  }}
+                  className="text-[10px] text-rose-400 hover:underline cursor-pointer"
+                >
+                  {tr("Сброс", "Reset")}
+                </button>
+              )}
+            </div>
+            {(() => {
+              const chapterIllUrls = nodes.flatMap((fn) =>
+                fn.data.sceneNode.layers
+                  .filter(
+                    (
+                      l,
+                    ): l is Layer & {
+                      content: Extract<Layer["content"], { type: "tiledImage" }>;
+                    } => l.content.type === "tiledImage" && l.content.tiles.length > 0,
+                  )
+                  .map((l) => pickBestUrl(l.content.tiles[0], 480))
+                  .filter(Boolean),
+              );
+              if (chapterIllUrls.length === 0) {
+                return (
+                  <p className="text-[10px] leading-relaxed text-[var(--koma-text-muted)]">
+                    {tr(
+                      "Добавьте иллюстрацию в текст главы — и здесь можно будет выбрать её обложкой главы в 1 клик.",
+                      "Add an illustration to the chapter prose to pick it as the chapter cover here.",
+                    )}
+                  </p>
+                );
+              }
+              return (
+                <div className="grid grid-cols-4 gap-1.5">
+                  {chapterIllUrls.map((u, idx) => {
+                    const active = chapterThumbUrl === u;
+                    return (
+                      <button
+                        key={`${u}-${idx}`}
+                        type="button"
+                        onClick={() => {
+                          pushHistoryBeforeMutation();
+                          setChapterThumbUrl(u);
+                          showMessage(
+                            "ok",
+                            tr(
+                              "Иллюстрация выбрана обложкой главы!",
+                              "Illustration selected as chapter cover!",
+                            ),
+                          );
+                        }}
+                        className={`relative aspect-square overflow-hidden rounded-md border-2 transition-all cursor-pointer ${
+                          active
+                            ? "border-[var(--koma-accent)] ring-1 ring-[var(--koma-accent)]"
+                            : "border-[var(--koma-border)] hover:border-[var(--koma-accent)]/70"
+                        }`}
+                      >
+                        <img
+                          src={u}
+                          alt={`Illustration ${idx + 1}`}
+                          className="h-full w-full object-cover"
+                        />
+                      </button>
+                    );
+                  })}
+                </div>
+              );
+            })()}
+          </div>
+        ) : (
         <div className="rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)] p-2.5 space-y-2">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11px] font-semibold">
@@ -3628,6 +3725,7 @@ function StudioWorkspace() {
             </div>
           </div>
         </div>
+        )}
 
         {/* Author Afterword Block */}
         <div className="rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)] p-2.5 space-y-2">
@@ -4777,10 +4875,20 @@ function StudioWorkspace() {
     let totalWords = 0;
     let totalChars = 0;
     for (const l of sortedLayers) {
-      if (
-        l.content.type === "dialogue" ||
+      if (l.content.type === "dialogue") {
+        const t = l.content.text.trim();
+        if (
+          t &&
+          t !== "Начните писать текст главы..." &&
+          t !== "Start writing chapter text..."
+        ) {
+          totalWords += t.split(/\s+/).filter(Boolean).length;
+          totalChars += l.content.text.length;
+        }
+      } else if (
         l.content.type === "portraitQuote" ||
-        l.content.type === "proseHeading"
+        l.content.type === "proseHeading" ||
+        l.content.type === "systemBox"
       ) {
         totalWords += l.content.text.trim().split(/\s+/).filter(Boolean).length;
         totalChars += l.content.text.length;
@@ -5036,6 +5144,46 @@ function StudioWorkspace() {
                   <span>{tr("Переписка / Чат", "Chat Thread")}</span>
                 </button>
 
+                <button
+                  type="button"
+                  onClick={() =>
+                    appendBlock({
+                      id: `sys-${Math.random().toString(36).slice(2, 7)}`,
+                      zIndex: 1,
+                      content: {
+                        type: "systemBox",
+                        title: tr("[ СИСТЕМА ]", "[ SYSTEM ]"),
+                        tone: "cyan",
+                        text: "",
+                      },
+                    })
+                  }
+                  className="inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)] px-2.5 font-semibold hover:border-sky-400 cursor-pointer"
+                >
+                  <TerminalSquare className="h-3.5 w-3.5 text-sky-400" />
+                  <span>{tr("Системное окно", "System Box")}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    appendBlock({
+                      id: `brk-${Math.random().toString(36).slice(2, 7)}`,
+                      zIndex: 1,
+                      content: {
+                        type: "sceneBreak",
+                        symbol: "* * *",
+                      },
+                    })
+                  }
+                  className="inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)] px-2.5 font-semibold hover:border-[var(--koma-accent)] cursor-pointer"
+                >
+                  <span className="font-mono-tech text-[11px] text-[var(--koma-accent)]">
+                    * * *
+                  </span>
+                  <span>{tr("Разделитель", "Scene Break")}</span>
+                </button>
+
                 <label className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)] px-2.5 font-semibold hover:border-[var(--koma-accent)]">
                   <ImagePlus className="h-3.5 w-3.5 text-[var(--koma-accent)]" />
                   <span>{tr("Иллюстрация", "Illustration")}</span>
@@ -5183,6 +5331,162 @@ function StudioWorkspace() {
                           }
                           placeholder={tr("Например: Часть II. Ночной поезд", "e.g. Part II. Night Train")}
                           className="w-full bg-transparent font-display text-xl font-bold focus:outline-none"
+                        />
+                      </div>
+                    );
+                  }
+
+                  if (layer.content.type === "sceneBreak") {
+                    const currentSym = layer.content.symbol || "* * *";
+                    return (
+                      <div
+                        key={layer.id}
+                        className="rounded-xl border border-dashed border-[var(--koma-border)] bg-[var(--koma-bg)]/60 px-3.5 py-2.5 space-y-2"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                          <span className="font-semibold text-[var(--koma-text-muted)]">
+                            {tr("Разделитель сцены", "Scene Break")}
+                          </span>
+                          <div className="flex items-center gap-1">
+                            {["* * *", "— ✦ —", "❖ ❖ ❖", "───"].map((sym) => (
+                              <button
+                                key={sym}
+                                type="button"
+                                onClick={() =>
+                                  updateSceneNode(activeChapterNode.id, (sn) => ({
+                                    ...sn,
+                                    layers: sn.layers.map((x) =>
+                                      x.id === layer.id &&
+                                      x.content.type === "sceneBreak"
+                                        ? {
+                                            ...x,
+                                            content: {
+                                              ...x.content,
+                                              symbol: sym,
+                                            },
+                                          }
+                                        : x,
+                                    ),
+                                  }))
+                                }
+                                className={`rounded px-2 py-0.5 font-mono-tech text-[11px] cursor-pointer ${
+                                  currentSym === sym
+                                    ? "bg-[var(--koma-accent)] text-white"
+                                    : "bg-[var(--koma-surface)] text-[var(--koma-text-muted)] hover:text-[var(--koma-text)]"
+                                }`}
+                              >
+                                {sym}
+                              </button>
+                            ))}
+                            {controls}
+                          </div>
+                        </div>
+                        <div className="py-1 text-center font-mono-tech text-sm tracking-[0.45em] text-[var(--koma-text-muted)] select-none">
+                          {currentSym}
+                        </div>
+                      </div>
+                    );
+                  }
+
+                  if (layer.content.type === "systemBox") {
+                    const sb = layer.content;
+                    const toneColors: Record<string, string> = {
+                      cyan: "border-sky-400/50 bg-sky-500/8",
+                      emerald: "border-emerald-400/50 bg-emerald-500/8",
+                      amber: "border-amber-400/50 bg-amber-500/8",
+                      crimson: "border-rose-400/50 bg-rose-500/8",
+                    };
+                    return (
+                      <div
+                        key={layer.id}
+                        className={`rounded-xl border-2 p-3.5 space-y-2.5 font-mono-tech ${
+                          toneColors[sb.tone ?? "cyan"] ?? toneColors.cyan
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                          <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
+                            <TerminalSquare className="h-3.5 w-3.5 text-sky-400 shrink-0" />
+                            <input
+                              type="text"
+                              value={sb.title ?? ""}
+                              onChange={(e) =>
+                                updateSceneNode(activeChapterNode.id, (sn) => ({
+                                  ...sn,
+                                  layers: sn.layers.map((x) =>
+                                    x.id === layer.id &&
+                                    x.content.type === "systemBox"
+                                      ? {
+                                          ...x,
+                                          content: {
+                                            ...x.content,
+                                            title: e.target.value || undefined,
+                                          },
+                                        }
+                                      : x,
+                                  ),
+                                }))
+                              }
+                              placeholder={tr("[ СИСТЕМА / СТАТУС ]", "[ SYSTEM / STATUS ]")}
+                              className="h-7 min-w-[140px] flex-1 rounded border border-[var(--koma-border)] bg-[var(--koma-surface)] px-2 text-xs font-bold uppercase tracking-wider"
+                            />
+                            <select
+                              value={sb.tone ?? "cyan"}
+                              onChange={(e) =>
+                                updateSceneNode(activeChapterNode.id, (sn) => ({
+                                  ...sn,
+                                  layers: sn.layers.map((x) =>
+                                    x.id === layer.id &&
+                                    x.content.type === "systemBox"
+                                      ? {
+                                          ...x,
+                                          content: {
+                                            ...x.content,
+                                            tone: e.target.value as
+                                              | "cyan"
+                                              | "emerald"
+                                              | "amber"
+                                              | "crimson",
+                                          },
+                                        }
+                                      : x,
+                                  ),
+                                }))
+                              }
+                              className="h-7 rounded border border-[var(--koma-border)] bg-[var(--koma-surface)] px-2 text-[11px] font-sans font-semibold"
+                            >
+                              <option value="cyan">{tr("Голубой", "Cyan")}</option>
+                              <option value="emerald">{tr("Изумруд", "Emerald")}</option>
+                              <option value="amber">{tr("Золото", "Gold")}</option>
+                              <option value="crimson">{tr("Тревога", "Crimson")}</option>
+                            </select>
+                          </div>
+                          {controls}
+                        </div>
+                        <textarea
+                          rows={4}
+                          value={sb.text}
+                          onChange={(e) =>
+                            updateSceneNode(activeChapterNode.id, (sn) => ({
+                              ...sn,
+                              layers: sn.layers.map((x) =>
+                                x.id === layer.id &&
+                                x.content.type === "systemBox"
+                                  ? {
+                                      ...x,
+                                      content: {
+                                        ...x.content,
+                                        text: e.target.value,
+                                      },
+                                    }
+                                  : x,
+                              ),
+                            }))
+                          }
+                          placeholder={tr(
+                            "Уровень повышен! Получен навык «Пламя пепла» (Ранг B).\nСила: 14 -> 17\nВыносливость: 12 -> 15",
+                            "Level Up! Acquired Skill [Ash Flame] (Rank B).\nSTR: 14 -> 17\nVIT: 12 -> 15",
+                          )}
+                          className="w-full resize-y rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)]/80 p-2.5 text-xs leading-relaxed focus:border-sky-400 focus:outline-none"
                         />
                       </div>
                     );
@@ -6161,32 +6465,20 @@ function StudioWorkspace() {
               >
                 <FolderOpen className="h-3.5 w-3.5" />
               </Button>
-              {!isLinearFormat && (
+              {!isLinearFormat && !isLightNovel && (
                 <Button
                   size="sm"
                   variant="outline"
                   className="h-8 px-2.5 text-xs hidden sm:inline-flex"
-                  onClick={() => {
-                    if (isLightNovel) setRanobeToolsTab("export");
-                    setProdModalOpen(true);
-                  }}
-                  title={
-                    isLightNovel
-                      ? tr(
-                          "Экспорт (.zip / .docx / .epub / .fb2), импорт рукописи и автотипограф",
-                          "Book export (.zip / .docx / .epub / .fb2), import & auto-typographer",
-                        )
-                      : tr(
-                          "Экспорт HTML5 / Ren'Py, CSV-локализация, массовая замена и откат версий",
-                          "HTML5 / Ren'Py export, CSV localization, mass replace & version history",
-                        )
-                  }
+                  onClick={() => setProdModalOpen(true)}
+                  title={tr(
+                    "Экспорт HTML5 / Ren'Py, CSV-локализация, массовая замена и откат версий",
+                    "HTML5 / Ren'Py export, CSV localization, mass replace & version history",
+                  )}
                 >
                   <Archive className="h-3.5 w-3.5 text-[var(--koma-accent)]" />
                   <span className="hidden lg:inline">
-                    {isLightNovel
-                      ? tr("Экспорт / Импорт", "Export / Import")
-                      : tr("Экспорт / Тулзы", "Export / Tools")}
+                    {tr("Экспорт / Тулзы", "Export / Tools")}
                   </span>
                 </Button>
               )}

@@ -1883,7 +1883,7 @@ fn build_starter_graph(format: RenderMode) -> StoryGraph {
                     visible_if: None,
                     content: koma_core::LayerContent::Dialogue {
                         speaker: None,
-                        text: "Начните писать текст главы...".to_string(),
+                        text: String::new(),
                         style: koma_core::DialogueStyle::NarrationBox,
                         anchor_x: 0.5,
                         anchor_y: 0.5,

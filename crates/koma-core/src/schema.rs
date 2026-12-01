@@ -382,6 +382,19 @@ pub enum LayerContent {
         level: u8,
     },
     #[serde(rename_all = "camelCase")]
+    SystemBox {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tone: Option<String>,
+        text: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    SceneBreak {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        symbol: Option<String>,
+    },
+    #[serde(rename_all = "camelCase")]
     Audio {
         url: String,
         channel: AudioChannel,

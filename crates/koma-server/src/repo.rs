@@ -128,6 +128,9 @@ pub fn inspect_story_graph_artwork(graph: &StoryGraph) -> (usize, bool) {
                 koma_core::LayerContent::ProseHeading { text, .. } if is_prose_or_vn => {
                     !text.trim().is_empty()
                 }
+                koma_core::LayerContent::SystemBox { text, .. } if is_prose_or_vn => {
+                    !text.trim().is_empty()
+                }
                 _ => false,
             })
     });

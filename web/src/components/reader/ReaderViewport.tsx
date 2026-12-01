@@ -2120,7 +2120,9 @@ export function ReaderViewport({
                   l.content.type === "tiledImage" ||
                   l.content.type === "proseHeading" ||
                   l.content.type === "portraitQuote" ||
-                  l.content.type === "chatThread",
+                  l.content.type === "chatThread" ||
+                  l.content.type === "systemBox" ||
+                  l.content.type === "sceneBreak",
               );
               return (
                 <section key={ep.id} className="space-y-5">
@@ -2169,6 +2171,75 @@ export function ReaderViewport({
                           >
                             {renderInlineRuns(ly.content.text)}
                           </h2>
+                        );
+                      }
+
+                      if (ly.content.type === "sceneBreak") {
+                        return (
+                          <div
+                            key={ly.id}
+                            style={{ color: pTheme.muted }}
+                            className="my-6 py-2 text-center font-mono-tech text-sm tracking-[0.45em] select-none"
+                          >
+                            {ly.content.symbol?.trim() || "* * *"}
+                          </div>
+                        );
+                      }
+
+                      if (ly.content.type === "systemBox") {
+                        if (!ly.content.text.trim() && !ly.content.title?.trim())
+                          return null;
+                        const toneMap: Record<
+                          string,
+                          { border: string; bg: string; header: string }
+                        > = {
+                          cyan: {
+                            border: "rgba(56,189,248,0.55)",
+                            bg: "rgba(14,165,233,0.10)",
+                            header: "#38bdf8",
+                          },
+                          emerald: {
+                            border: "rgba(52,211,153,0.55)",
+                            bg: "rgba(16,185,129,0.10)",
+                            header: "#34d399",
+                          },
+                          amber: {
+                            border: "rgba(251,191,36,0.55)",
+                            bg: "rgba(245,158,11,0.10)",
+                            header: "#fbbf24",
+                          },
+                          crimson: {
+                            border: "rgba(251,113,133,0.55)",
+                            bg: "rgba(244,63,94,0.10)",
+                            header: "#fb7185",
+                          },
+                        };
+                        const tStyle =
+                          toneMap[ly.content.tone ?? "cyan"] ?? toneMap.cyan;
+                        return (
+                          <div
+                            key={ly.id}
+                            style={{
+                              borderColor: tStyle.border,
+                              backgroundColor: tStyle.bg,
+                            }}
+                            className="my-5 rounded-xl border-2 p-4 sm:p-5 text-left font-mono-tech shadow-md space-y-2"
+                          >
+                            {ly.content.title?.trim() && (
+                              <div
+                                style={{
+                                  color: tStyle.header,
+                                  borderColor: tStyle.border,
+                                }}
+                                className="border-b pb-1.5 text-xs font-bold uppercase tracking-widest"
+                              >
+                                {ly.content.title}
+                              </div>
+                            )}
+                            <div className="whitespace-pre-line text-[0.9em] leading-relaxed">
+                              {renderInlineRuns(ly.content.text)}
+                            </div>
+                          </div>
                         );
                       }
 
