@@ -914,18 +914,15 @@ export function ProfilePage() {
                     <div>
                       <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[var(--koma-accent)]">
                         <Sparkles className="h-3.5 w-3.5" />
-                        {tr("Витрина любимого", "Favorites Showcase")}
+                        {tr("Избранное читателя", "Reader Picks")}
                       </div>
                       <h2 className="font-display text-2xl sm:text-3xl font-bold">
-                        {tr(
-                          "Истории, которыми горжусь в коллекции",
-                          "Highlights of My Reading Collection",
-                        )}
+                        {tr("Фавориты", "Favorites")}
                       </h2>
                       <p className="text-xs text-[var(--koma-text-muted)]">
                         {tr(
-                          "До 6 главных произведений профиля с личной заметкой читателя",
-                          "Up to 6 signature works featured on this profile with a personal note",
+                          "До 6 любимых произведений с личной заметкой",
+                          "Up to 6 favorite works featured on this profile with a personal note",
                         )}
                       </p>
                     </div>
@@ -937,7 +934,7 @@ export function ProfilePage() {
                         onClick={handleOpenEditShowcase}
                       >
                         <Pencil className="h-3.5 w-3.5" />
-                        {tr("Оформить витрину", "Customize Showcase")}
+                        {tr("Настроить фавориты", "Edit Favorites")}
                       </Button>
                     )}
                   </div>
@@ -947,8 +944,8 @@ export function ProfilePage() {
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="font-bold">
                           {tr(
-                            `Настройка витрины любимого (${showcaseDraft.length}/6)`,
-                            `Customize Favorites Showcase (${showcaseDraft.length}/6)`,
+                            `Настройка фаворитов (${showcaseDraft.length}/6)`,
+                            `Edit Favorites (${showcaseDraft.length}/6)`,
                           )}
                         </span>
                         <div className="flex items-center gap-2">
@@ -1094,8 +1091,8 @@ export function ProfilePage() {
                     <div className="rounded-2xl border border-dashed border-[var(--koma-border)] bg-[var(--koma-surface)]/50 p-7 text-center space-y-2.5 text-xs text-[var(--koma-text-muted)]">
                       <p>
                         {tr(
-                          "Витрина любимых работ пока пуста.",
-                          "Favorites showcase is currently empty.",
+                          "Список фаворитов пока пуст.",
+                          "Favorites list is currently empty.",
                         )}
                       </p>
                       {isOwnProfile && (
@@ -1105,7 +1102,7 @@ export function ProfilePage() {
                           onClick={handleOpenEditShowcase}
                         >
                           <Sparkles className="h-3.5 w-3.5" />
-                          {tr("Выбрать любимые обложки", "Pick Favorite Covers")}
+                          {tr("Добавить фавориты", "Pick Favorites")}
                         </Button>
                       )}
                     </div>

@@ -3,7 +3,8 @@ export type RenderMode =
   | "comicPagedLtr"
   | "manhwaScroll"
   | "visualNovel"
-  | "hybridComic";
+  | "hybridComic"
+  | "lightNovel";
 
 export type NodeKind = "scene" | "choiceHub" | "puzzle" | "checkpoint" | "ending";
 
@@ -326,6 +327,15 @@ export interface ScenePuzzle {
   rewardVar?: string;
 }
 
+export interface ReviewPin {
+  id: string;
+  x: number;
+  y: number;
+  author: string;
+  text: string;
+  resolved: boolean;
+}
+
 export interface SceneNode {
   id: string;
   title: string;
@@ -347,6 +357,10 @@ export interface SceneNode {
   voiceBlipUrl?: string;
   bgFit?: "cover" | "containBlur" | "contain" | string;
   stripBgColor?: string;
+  spacerHeightPx?: number;
+  spacerBgEnd?: string;
+  animatedLoopUrl?: string;
+  reviewPins?: ReviewPin[];
   progressiveReveal?: boolean;
   editorPos: EditorPosition;
   dimensions?: Dimensions;
@@ -404,6 +418,11 @@ export interface StoryGraph {
   stageAspect?: "16:9" | "16:10" | "4:3" | string;
   coverSpreadOffset?: boolean;
   screentoneCrisp?: boolean;
+  afterwordTitle?: string;
+  afterwordText?: string;
+  afterwordImageUrl?: string;
+  chapterThumbUrl?: string;
+  protectArtwork?: boolean;
   variables: Record<string, VariableDef>;
   characters?: CharacterDef[];
   dialogueTheme?: DialogueBoxTheme;
@@ -501,11 +520,18 @@ export interface RuntimeSnapshot {
   voiceBlipUrl?: string;
   bgFit?: "cover" | "containBlur" | "contain" | string;
   stripBgColor?: string;
+  spacerHeightPx?: number;
+  spacerBgEnd?: string;
+  animatedLoopUrl?: string;
   progressiveReveal?: boolean;
   comicSubmode?: "paged" | "carousel" | string;
   stageAspect?: "16:9" | "16:10" | "4:3" | string;
   coverSpreadOffset?: boolean;
   screentoneCrisp?: boolean;
+  afterwordTitle?: string;
+  afterwordText?: string;
+  afterwordImageUrl?: string;
+  protectArtwork?: boolean;
   dimensions?: Dimensions;
   visibleLayers: Layer[];
   viewportTriggers: ViewportTriggerStatus[];
@@ -1194,6 +1220,7 @@ export const RENDER_MODE_LABELS: Record<RenderMode, string> = {
   manhwaScroll: "Манхва",
   visualNovel: "Новелла",
   hybridComic: "Интерактив",
+  lightNovel: "Ранобэ",
 };
 
 export const RENDER_MODE_FULL_LABELS: Record<RenderMode, string> = {
@@ -1202,6 +1229,7 @@ export const RENDER_MODE_FULL_LABELS: Record<RenderMode, string> = {
   manhwaScroll: "Вебтун / Манхва",
   visualNovel: "Визуальная новелла",
   hybridComic: "Интерактивный комикс",
+  lightNovel: "Ранобэ / Текстовая новелла",
 };
 
 export const RELEASE_STATUS_LABELS: Record<string, string> = {

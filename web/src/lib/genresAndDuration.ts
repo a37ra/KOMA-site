@@ -6,29 +6,40 @@ export const EXHAUSTIVE_GENRE_TAGS = [
   "Драма",
   "Фэнтези",
   "Тёмное фэнтези",
+  "Боевое фэнтези",
+  "Академия магии",
   "Славянское фэнтези",
   "Городское фэнтези",
+  "Исекай / Попаданцы",
+  "Регрессия / Реинкарнация",
+  "ЛитРПГ / Система",
+  "Культивация / Уся",
+  "Отомэ / Вилланесса",
   "Научная фантастика (Sci-Fi)",
   "Киберпанк",
   "Стимпанк",
   "Космоопера",
   "Постапокалипсис",
   "Антиутопия",
-  "Исекай / Попаданцы",
-  "ЛитРПГ / Система",
   "Мистика",
   "Хоррор",
   "Триллер",
+  "Детективный триллер",
   "Психология",
   "Детектив",
   "Нуар",
   "Экшен",
+  "Комедийный боевик",
   "Приключения",
   "Повседневность",
   "Комедия",
   "Сверхъестественное",
   "Школа / Студенчество",
   "Историческое",
+  "Сёнэн",
+  "Сёдзё",
+  "Сэйнэн",
+  "Дзёсэй",
   "Меха",
   "Музыка",
   "Спорт",
@@ -36,6 +47,7 @@ export const EXHAUSTIVE_GENRE_TAGS = [
   "Фольклор",
   "Атмосфера",
   "Тайна",
+  "Фанфик / Додзинси",
   "Ваншот",
 ] as const;
 
@@ -44,6 +56,8 @@ const GENRE_EN_MAP: Record<string, string> = {
   "Драма": "Drama",
   "Фэнтези": "Fantasy",
   "Тёмное фэнтези": "Dark Fantasy",
+  "Боевое фэнтези": "Action Fantasy",
+  "Академия магии": "Magic Academy",
   "Славянское фэнтези": "Slavic Fantasy",
   "Фольклор": "Folklore",
   "Городское фэнтези": "Urban Fantasy",
@@ -57,19 +71,24 @@ const GENRE_EN_MAP: Record<string, string> = {
   "Антиутопия": "Dystopia",
   "Исекай / Попаданцы": "Isekai / Portal",
   "Исекай": "Isekai",
+  "Регрессия / Реинкарнация": "Regression / Reincarnation",
   "ЛитРПГ / Система": "LitRPG / System",
   "ЛитРПГ": "LitRPG",
+  "Культивация / Уся": "Cultivation / Wuxia",
+  "Отомэ / Вилланесса": "Otome / Villainess",
   "Мистика": "Mysticism",
   "Тайна": "Mystery",
   "Атмосфера": "Atmospheric",
   "Хоррор": "Horror",
   "Ужасы": "Horror",
   "Триллер": "Thriller",
+  "Детективный триллер": "Mystery Thriller",
   "Психология": "Psychological",
   "Детектив": "Detective",
   "Нуар": "Noir",
   "Экшен": "Action",
   "Боевик": "Action",
+  "Комедийный боевик": "Action Comedy",
   "Приключения": "Adventure",
   "Повседневность": "Slice of Life",
   "Комедия": "Comedy",
@@ -83,10 +102,13 @@ const GENRE_EN_MAP: Record<string, string> = {
   "Музыка": "Music",
   "Спорт": "Sports",
   "Трагедия": "Tragedy",
+  "Фанфик / Додзинси": "Fanwork / Doujinshi",
   "Ваншот": "Oneshot",
   "Сёнен": "Shonen",
+  "Сёнэн": "Shonen",
   "Сёдзё": "Shojo",
   "Сэйнэн": "Seinen",
+  "Дзёсэй": "Josei",
 };
 
 const GENRE_EN_LOWER: Record<string, string> = Object.fromEntries(
@@ -128,7 +150,8 @@ export function getContentWarningsForFormat(mode?: RenderMode): string[] {
   const isLinear =
     mode === "mangaPagedRtl" ||
     mode === "comicPagedLtr" ||
-    mode === "manhwaScroll";
+    mode === "manhwaScroll" ||
+    mode === "lightNovel";
   if (isLinear) {
     return [
       "Жестокость",
@@ -212,10 +235,14 @@ export function formatShelfLabel(
 
 const RANK_EN_MAP: Record<string, string> = {
   "Новый читатель": "New Reader",
-  "Искатель историй": "Story Seeker",
-  "Хранитель томов": "Tome Keeper",
-  "Магистр свитков": "Scroll Master",
-  "Архивариус миров": "World Archivist",
+  "Любитель историй": "Story Fan",
+  "Постоянный читатель": "Regular Reader",
+  "Книголюб": "Bookworm",
+  "Хранитель библиотеки": "Library Keeper",
+  "Искатель историй": "Story Fan",
+  "Хранитель томов": "Regular Reader",
+  "Магистр свитков": "Bookworm",
+  "Архивариус миров": "Library Keeper",
   "Легенда KOMA": "KOMA Legend",
 };
 
@@ -235,43 +262,43 @@ const PLATFORM_ACHIEVEMENT_EN: Record<
   { title: string; description: string }
 > = {
   read_1: {
-    title: "First Story Read",
+    title: "First Chapter",
     description: "Open and start reading your first work on KOMA.",
   },
   read_3: {
-    title: "Archive Trilogy",
-    description: "Read 3 different manga, manhwa, or visual novels.",
+    title: "Personal Shelf",
+    description: "Read 3 different manga, manhwa, light novels, or visual novels.",
   },
   read_5: {
-    title: "Reading Hall",
-    description: "Explore 5 works from the KOMA catalog.",
+    title: "Regular Reader",
+    description: "Read 5 works from the KOMA catalog.",
   },
   read_10: {
-    title: "Archivist of Ten Worlds",
-    description: "Read 10 distinct stories on the platform.",
+    title: "Story Collector",
+    description: "Read 10 distinct works on the platform.",
   },
   streak_3: {
-    title: "Spark of Consistency · 3 Days",
-    description: "Visit and read stories 3 days in a row without a break.",
+    title: "Ongoing Rhythm · 3 Days",
+    description: "Read works 3 days in a row without a break.",
   },
   streak_7: {
-    title: "Undying Flame · 7 Days",
+    title: "Weekly Streak · 7 Days",
     description: "Maintain your daily reading streak for a full week.",
   },
   patron_heart: {
-    title: "Creator's Patron",
-    description: "Support an indie work with your first heart.",
+    title: "Author Support",
+    description: "Support an indie work with your first like.",
   },
   curator: {
-    title: "Shelf Curator",
+    title: "Library Keeper",
     description: "Add at least 3 works to your personal library.",
   },
   ending_hunter: {
-    title: "Ending Hunter",
+    title: "All Branches",
     description: "Unlock 3 story endings across interactive works.",
   },
   frame_keeper: {
-    title: "Frame Keeper",
+    title: "Saved Moment",
     description: "Save a favorite scene or panel bookmark.",
   },
 };

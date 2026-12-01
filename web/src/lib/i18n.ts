@@ -40,7 +40,7 @@ const DICT = {
     navNewTitle: "Новый тайтл",
     navCreateShort: "Создать",
     navSignIn: "Войти",
-    footerTagline: "Манга, вебтуны и интерактивные визуальные новеллы",
+    footerTagline: "Манга, вебтуны, ранобэ и интерактивные визуальные новеллы",
     footerEdition: "KOMA · 2026",
 
     heroBadge: "Выбор редакции недели",
@@ -93,6 +93,7 @@ const DICT = {
     filterComic: "Комиксы",
     filterManhwa: "Манхва",
     filterNovel: "Новеллы",
+    filterLightNovel: "Ранобэ",
     filterHybrid: "Интерактив",
     filterFiltersBtn: "Жанры и фильтры",
     filterStatusAll: "Все статусы",
@@ -181,7 +182,7 @@ const DICT = {
     navNewTitle: "New Title",
     navCreateShort: "Create",
     navSignIn: "Sign In",
-    footerTagline: "Manga, webtoons, and interactive visual novels",
+    footerTagline: "Manga, webtoons, light novels, and interactive visual novels",
     footerEdition: "KOMA · 2026",
 
     heroBadge: "Editorial Pick of the Week",
@@ -234,6 +235,7 @@ const DICT = {
     filterComic: "Comics",
     filterManhwa: "Manhwa",
     filterNovel: "Novels",
+    filterLightNovel: "Light Novels",
     filterHybrid: "Interactive",
     filterFiltersBtn: "Genres & Filters",
     filterStatusAll: "All Statuses",

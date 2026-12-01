@@ -30,6 +30,8 @@ export function renderModeLabelLocalized(
         return full ? "Visual Novel" : "Novel";
       case "hybridComic":
         return full ? "Interactive Comic" : "Interactive";
+      case "lightNovel":
+        return full ? "Light Novel / Prose" : "Light Novel";
     }
   }
   switch (mode) {
@@ -43,5 +45,7 @@ export function renderModeLabelLocalized(
       return full ? "Визуальная новелла" : "Новелла";
     case "hybridComic":
       return full ? "Интерактивный комикс" : "Интерактив";
+    case "lightNovel":
+      return full ? "Ранобэ / Текстовая новелла" : "Ранобэ";
   }
 }

@@ -90,8 +90,7 @@ export const useThemeStore = create<ThemeState>((set, get) => ({
   palette: initial.palette,
   mode: initial.mode,
   setPalette: (palette, mode) => {
-    const meta = PALETTES.find((p) => p.id === palette);
-    const nextMode = mode ?? meta?.recommendedMode ?? get().mode;
+    const nextMode = mode ?? get().mode;
     applyDomTheme(palette, nextMode);
     try {
       window.localStorage.setItem(
