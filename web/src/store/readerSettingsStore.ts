@@ -6,8 +6,16 @@ export type PageFitMode = "width" | "height";
 export type ReaderThemeMode = "site" | "dark" | "light" | "oled";
 export type TapZoneScope = "image" | "screen";
 export type VnTextSpeedPreset = "instant" | "fast" | "normal" | "slow";
-export type LnFontFamily = "serif" | "sans" | "mono";
-export type LnPaperTheme = "dark" | "paper" | "sepia" | "oled";
+export type LnFontFamily = "default" | "serif" | "georgia" | "sans" | "mono";
+export type LnPaperTheme =
+  | "white"
+  | "sage"
+  | "paper"
+  | "sepia"
+  | "dark"
+  | "oled"
+  | "custom";
+export type LnTextAlign = "left" | "justify";
 
 interface ReaderSettingsState {
   directionOverride: DirectionOverride;
@@ -32,10 +40,19 @@ interface ReaderSettingsState {
   vnAutoDelaySec: number;
   vnBoxOpacity: number;
 
-  // Light Novel / Ranobe dedicated preferences
+  // Light Novel / Ranobe dedicated preferences (RanobeLib-inspired)
   lnFontFamily: LnFontFamily;
+  lnFontSize: number;
   lnLineHeight: number;
   lnPaperTheme: LnPaperTheme;
+  lnCustomBg: string;
+  lnCustomText: string;
+  lnTextIndent: boolean;
+  lnTextAlign: LnTextAlign;
+  lnHideImages: boolean;
+  lnHideChapterHeader: boolean;
+  lnParagraphGap: number;
+  lnContainerWidthPct: number;
 
   setDirectionOverride: (v: DirectionOverride) => void;
   setPageFit: (v: PageFitMode) => void;
@@ -59,8 +76,17 @@ interface ReaderSettingsState {
   setVnBoxOpacity: (pct: number) => void;
 
   setLnFontFamily: (v: LnFontFamily) => void;
+  setLnFontSize: (px: number) => void;
   setLnLineHeight: (v: number) => void;
   setLnPaperTheme: (v: LnPaperTheme) => void;
+  setLnCustomBg: (hex: string) => void;
+  setLnCustomText: (hex: string) => void;
+  setLnTextIndent: (v: boolean) => void;
+  setLnTextAlign: (v: LnTextAlign) => void;
+  setLnHideImages: (v: boolean) => void;
+  setLnHideChapterHeader: (v: boolean) => void;
+  setLnParagraphGap: (px: number) => void;
+  setLnContainerWidthPct: (pct: number) => void;
 }
 
 export const useReaderSettingsStore = create<ReaderSettingsState>()(
@@ -80,16 +106,25 @@ export const useReaderSettingsStore = create<ReaderSettingsState>()(
       isMuted: false,
       ambientVolume: 0.65,
       sfxVolume: 0.75,
-      showAdultThumbnails: false,
+      showAdultThumbnails: true,
 
       vnTextSpeed: "normal",
       vnAutoPlay: false,
       vnAutoDelaySec: 2.5,
       vnBoxOpacity: 92,
 
-      lnFontFamily: "serif",
-      lnLineHeight: 1.8,
+      lnFontFamily: "default",
+      lnFontSize: 16,
+      lnLineHeight: 1.6,
       lnPaperTheme: "dark",
+      lnCustomBg: "#0f1219",
+      lnCustomText: "#e5e7eb",
+      lnTextIndent: true,
+      lnTextAlign: "left",
+      lnHideImages: false,
+      lnHideChapterHeader: false,
+      lnParagraphGap: 10,
+      lnContainerWidthPct: 52,
 
       setDirectionOverride: (directionOverride) => set({ directionOverride }),
       setPageFit: (pageFit) => set({ pageFit }),
@@ -122,7 +157,7 @@ export const useReaderSettingsStore = create<ReaderSettingsState>()(
       toggleMute: () => set({ isMuted: !get().isMuted }),
       setAmbientVolume: (ambientVolume) => set({ ambientVolume }),
       setSfxVolume: (sfxVolume) => set({ sfxVolume }),
-      setShowAdultThumbnails: (showAdultThumbnails) => set({ showAdultThumbnails }),
+      setShowAdultThumbnails: () => set({ showAdultThumbnails: true }),
 
       setVnTextSpeed: (vnTextSpeed) => set({ vnTextSpeed }),
       setVnAutoPlay: (vnAutoPlay) => set({ vnAutoPlay }),
@@ -132,11 +167,42 @@ export const useReaderSettingsStore = create<ReaderSettingsState>()(
         set({ vnBoxOpacity: Math.max(35, Math.min(100, Math.round(pct))) }),
 
       setLnFontFamily: (lnFontFamily) => set({ lnFontFamily }),
-      setLnLineHeight: (lnLineHeight) => set({ lnLineHeight }),
-      setLnPaperTheme: (lnPaperTheme) => set({ lnPaperTheme }),
+      setLnFontSize: (px) =>
+        set({ lnFontSize: Math.max(13, Math.min(28, Math.round(px))) }),
+      setLnLineHeight: (v) =>
+        set({ lnLineHeight: Math.max(1.2, Math.min(2.2, Number(v.toFixed(1)))) }),
+      setLnPaperTheme: (lnPaperTheme) => {
+        const presetHex: Record<string, [string, string]> = {
+          white: ["#ffffff", "#18191c"],
+          sage: ["#dce5e2", "#182420"],
+          paper: ["#f5efe0", "#2a241b"],
+          sepia: ["#dfcba0", "#2b2013"],
+          dark: ["#161922", "#e9ecf5"],
+          oled: ["#090a0d", "#eceef4"],
+        };
+        const pair = presetHex[lnPaperTheme];
+        if (pair) {
+          set({ lnPaperTheme, lnCustomBg: pair[0], lnCustomText: pair[1] });
+        } else {
+          set({ lnPaperTheme });
+        }
+      },
+      setLnCustomBg: (lnCustomBg) =>
+        set({ lnCustomBg, lnPaperTheme: "custom" }),
+      setLnCustomText: (lnCustomText) =>
+        set({ lnCustomText, lnPaperTheme: "custom" }),
+      setLnTextIndent: (lnTextIndent) => set({ lnTextIndent }),
+      setLnTextAlign: (lnTextAlign) => set({ lnTextAlign }),
+      setLnHideImages: (lnHideImages) => set({ lnHideImages }),
+      setLnHideChapterHeader: (lnHideChapterHeader) =>
+        set({ lnHideChapterHeader }),
+      setLnParagraphGap: (px) =>
+        set({ lnParagraphGap: Math.max(0, Math.min(32, Math.round(px))) }),
+      setLnContainerWidthPct: (pct) =>
+        set({ lnContainerWidthPct: Math.max(35, Math.min(95, Math.round(pct))) }),
     }),
     {
-      name: "koma-reader-settings-v6",
+      name: "koma-reader-settings-v7",
       onRehydrateStorage: () => (state) => {
         if (state?.reducedMotion) {
           document.documentElement.dataset.reducedMotion = "true";

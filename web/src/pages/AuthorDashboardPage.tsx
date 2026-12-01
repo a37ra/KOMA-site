@@ -66,6 +66,7 @@ import {
   formatGenreTag,
   formatReadingDuration,
   formatReleaseStatus,
+  formatShowsReadingDuration,
   getContentWarningsForFormat,
 } from "@/lib/genresAndDuration";
 import { renderModeLabelLocalized, useStudioLocale } from "@/lib/studioI18n";
@@ -155,10 +156,10 @@ function unitPluralLocalized(
     return `${count} полос`;
   }
   if (mode === "lightNovel") {
-    if (n > 10 && n < 20) return `${count} эпизодов`;
-    if (n1 === 1) return `${count} эпизод`;
-    if (n1 >= 2 && n1 <= 4) return `${count} эпизода`;
-    return `${count} эпизодов`;
+    if (n > 10 && n < 20) return `${count} блоков`;
+    if (n1 === 1) return `${count} блок`;
+    if (n1 >= 2 && n1 <= 4) return `${count} блока`;
+    return `${count} блоков`;
   }
   if (mode === "comicPagedLtr" || mode === "hybridComic") {
     if (n > 10 && n < 20) return `${count} кадров`;
@@ -182,7 +183,7 @@ function funnelTitleForFormat(mode: RenderMode, isEn: boolean): string {
       case "manhwaScroll":
         return "Scroll Strip Retention";
       case "lightNovel":
-        return "Light Novel Episode Read-Through";
+        return "Light Novel Chapter Read-Through";
       default:
         return "Scene Retention Funnel";
     }
@@ -195,7 +196,7 @@ function funnelTitleForFormat(mode: RenderMode, isEn: boolean): string {
     case "manhwaScroll":
       return "Дочитываемость по полосам скролла";
     case "lightNovel":
-      return "Дочитываемость эпизодов ранобэ";
+      return "Дочитываемость глав ранобэ";
     default:
       return "Воронка удержания по сценам";
   }
@@ -705,6 +706,27 @@ export function AuthorDashboardPage() {
         err instanceof Error
           ? err.message
           : tr("Не удалось переименовать главу.", "Failed to rename chapter."),
+        "err",
+      );
+    }
+  };
+
+  const handleChangeChapterVolume = async (
+    chSlug: string,
+    volumeNumber: number,
+  ) => {
+    if (!detail) return;
+    try {
+      await patchChapterApi(detail.project.slug, chSlug, { volumeNumber });
+      await refreshDetailAndList(detail.project.slug);
+      showNotice(
+        tr(`Глава перенесена в Том ${volumeNumber}.`, `Chapter moved to Volume ${volumeNumber}.`),
+      );
+    } catch (err) {
+      showNotice(
+        err instanceof Error
+          ? err.message
+          : tr("Не удалось изменить том.", "Failed to update chapter volume."),
         "err",
       );
     }
@@ -1598,6 +1620,7 @@ export function AuthorDashboardPage() {
                                 className="h-9 w-full rounded-lg border border-[var(--koma-border)] bg-[var(--koma-surface)] px-2.5 text-xs"
                               >
                                 <option value="0+">0+</option>
+                                <option value="6+">6+</option>
                                 <option value="12+">12+</option>
                                 <option value="16+">16+</option>
                                 <option value="18+">
@@ -1608,6 +1631,9 @@ export function AuthorDashboardPage() {
                                 </option>
                               </select>
                             </label>
+                            {formatShowsReadingDuration(
+                              detail.project.primaryFormat,
+                            ) && (
                             <div className="space-y-1.5">
                               <div className="flex items-center justify-between gap-2">
                                 <span className="text-[11px] font-semibold text-[var(--koma-text-muted)]">
@@ -1676,6 +1702,7 @@ export function AuthorDashboardPage() {
                                 </select>
                               )}
                             </div>
+                            )}
                           </div>
 
                           <label className="block space-y-1">
@@ -2162,8 +2189,27 @@ export function AuthorDashboardPage() {
                                 </div>
                               ) : (
                                 <div className="flex flex-wrap items-center gap-2">
+                                  <select
+                                    value={ch.volumeNumber ?? 1}
+                                    onChange={(e) =>
+                                      handleChangeChapterVolume(
+                                        ch.slug,
+                                        Number(e.target.value),
+                                      )
+                                    }
+                                    title={tr("Номер тома", "Volume number")}
+                                    className="h-6 rounded border border-[var(--koma-border-strong)] bg-[var(--koma-surface)] px-1.5 font-mono-tech text-[11px] font-semibold text-[var(--koma-accent)] cursor-pointer focus:border-[var(--koma-accent)] focus:outline-none"
+                                  >
+                                    {Array.from({ length: 30 }, (_, i) => i + 1).map(
+                                      (v) => (
+                                        <option key={v} value={v}>
+                                          {tr(`Том ${v}`, `Vol. ${v}`)}
+                                        </option>
+                                      ),
+                                    )}
+                                  </select>
                                   <span className="font-bold text-sm text-[var(--koma-text)]">
-                                    #{ch.chapterNumber} · {ch.title}
+                                    {tr("Гл.", "Ch.")} {ch.chapterNumber} · {ch.title}
                                   </span>
                                   <button
                                     type="button"

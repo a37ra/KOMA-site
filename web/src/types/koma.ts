@@ -139,6 +139,24 @@ export type LayerContent =
       bubbleStyle?: BubbleStyle;
     }
   | {
+      type: "portraitQuote";
+      characterId?: string;
+      speaker: string;
+      emotion?: string;
+      avatarUrl?: string;
+      text: string;
+    }
+  | {
+      type: "chatThread";
+      title?: string;
+      messages: ChatMessageItem[];
+    }
+  | {
+      type: "proseHeading";
+      text: string;
+      level?: number;
+    }
+  | {
       type: "audio";
       url: string;
       channel: AudioChannel;
@@ -410,6 +428,22 @@ export interface GraphLocalePack {
   puzzles?: Record<string, LocalizedPuzzle>;
 }
 
+export interface ChatMessageItem {
+  id: string;
+  sender: string;
+  side: "left" | "right" | "system" | string;
+  text: string;
+  avatarUrl?: string;
+  timestamp?: string;
+}
+
+export interface GlossaryEntry {
+  id: string;
+  term: string;
+  category: string;
+  description: string;
+}
+
 export interface StoryGraph {
   schemaVersion: number;
   entryNodeId: string;
@@ -425,6 +459,7 @@ export interface StoryGraph {
   protectArtwork?: boolean;
   variables: Record<string, VariableDef>;
   characters?: CharacterDef[];
+  glossary?: GlossaryEntry[];
   dialogueTheme?: DialogueBoxTheme;
   bubblePresets?: BubblePreset[];
   nodes: SceneNode[];
@@ -722,6 +757,7 @@ export interface ChapterSummary {
   projectId: string;
   slug: string;
   title: string;
+  volumeNumber?: number;
   chapterNumber: number;
   releaseStatus: ChapterReleaseStatus;
   publishAt?: string | null;
@@ -737,6 +773,7 @@ export interface ChapterRecord {
   projectId: string;
   slug: string;
   title: string;
+  volumeNumber?: number;
   chapterNumber: number;
   storyGraph: StoryGraph;
   draftStoryGraph?: StoryGraph | null;

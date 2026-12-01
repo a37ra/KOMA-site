@@ -1498,6 +1498,182 @@ export function SceneInspector({
   );
 
   // ==========================================================================
+  // LIGHT NOVEL / RANOBE DEDICATED CHAPTER INSPECTOR
+  // Zero VN tools (no sprites, no logic, no 16:9 canvas, no weather, no branches)!
+  // Keeps Chapter Achievement & optional BGM as requested.
+  // ==========================================================================
+  if (isLightNovel) {
+    const bgmLayer = audioLayers.find((l) => l.content.channel === "bgm");
+    let wordCount = 0;
+    let charCount = 0;
+    let imageCount = 0;
+    let chatCount = 0;
+    let portraitCount = 0;
+    for (const ly of node.layers) {
+      if (ly.content.type === "dialogue") {
+        wordCount += ly.content.text.trim().split(/\s+/).filter(Boolean).length;
+        charCount += ly.content.text.length;
+      } else if (ly.content.type === "portraitQuote") {
+        portraitCount++;
+        wordCount += ly.content.text.trim().split(/\s+/).filter(Boolean).length;
+        charCount += ly.content.text.length;
+      } else if (ly.content.type === "chatThread") {
+        chatCount++;
+        for (const m of ly.content.messages) {
+          wordCount += m.text.trim().split(/\s+/).filter(Boolean).length;
+          charCount += m.text.length;
+        }
+      } else if (ly.content.type === "proseHeading") {
+        wordCount += ly.content.text.trim().split(/\s+/).filter(Boolean).length;
+        charCount += ly.content.text.length;
+      } else if (ly.content.type === "tiledImage") {
+        imageCount++;
+      }
+    }
+
+    return (
+      <div className="divide-y divide-[var(--koma-border)] text-xs">
+        <div className="p-4 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 font-bold text-sm text-[var(--koma-text)]">
+              <BookOpen className="h-4 w-4 text-[var(--koma-accent)]" />
+              {tr("Параметры главы", "Chapter Settings")}
+            </span>
+            <div className="flex items-center gap-1">
+              <Button size="sm" variant="outline" onClick={onPlayFromHere}>
+                <Play className="h-3.5 w-3.5" />
+                {tr("Предпросмотр", "Preview")}
+              </Button>
+              <button
+                type="button"
+                onClick={onCloseMobile}
+                className="lg:hidden rounded border border-[var(--koma-border)] px-2 py-1 text-[11px]"
+              >
+                {tr("Назад", "Back")}
+              </button>
+            </div>
+          </div>
+
+          {/* Clean Literary Stats (no reading time estimate) */}
+          <div className="grid grid-cols-2 gap-2">
+            <div className="rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)] p-2.5">
+              <div className="text-[10px] text-[var(--koma-text-muted)]">
+                {tr("Слов в главе", "Words")}
+              </div>
+              <div className="font-mono-tech text-base font-bold">
+                {wordCount.toLocaleString(isEn ? "en-US" : "ru-RU")}
+              </div>
+            </div>
+            <div className="rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)] p-2.5">
+              <div className="text-[10px] text-[var(--koma-text-muted)]">
+                {tr("Знаков", "Characters")}
+              </div>
+              <div className="font-mono-tech text-base font-bold">
+                {charCount.toLocaleString(isEn ? "en-US" : "ru-RU")}
+              </div>
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-1.5 text-[10px] text-[var(--koma-text-muted)]">
+            <span className="rounded bg-[var(--koma-bg)] px-2 py-0.5">
+              {tr(`Блоков: ${node.layers.length}`, `Blocks: ${node.layers.length}`)}
+            </span>
+            {imageCount > 0 && (
+              <span className="rounded bg-[var(--koma-bg)] px-2 py-0.5">
+                {tr(`Иллюстраций: ${imageCount}`, `Illustrations: ${imageCount}`)}
+              </span>
+            )}
+            {portraitCount > 0 && (
+              <span className="rounded bg-[var(--koma-bg)] px-2 py-0.5">
+                {tr(`Портретных реплик: ${portraitCount}`, `Portrait quotes: ${portraitCount}`)}
+              </span>
+            )}
+            {chatCount > 0 && (
+              <span className="rounded bg-[var(--koma-bg)] px-2 py-0.5">
+                {tr(`Переписок: ${chatCount}`, `Chats: ${chatCount}`)}
+              </span>
+            )}
+          </div>
+        </div>
+
+        {/* Chapter Achievement (Explicitly kept!) */}
+        <div className="p-4">{renderAchievementSection()}</div>
+
+        {/* Optional Chapter BGM */}
+        {onUploadAudioDirect && (
+          <div className="p-4 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 font-semibold text-xs text-[var(--koma-text)]">
+                <Music className="h-3.5 w-3.5 text-[var(--koma-accent)]" />
+                {tr("Фоновая музыка главы (необязательно)", "Chapter BGM (optional)")}
+              </span>
+              {bgmLayer && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onChange({
+                      ...node,
+                      layers: node.layers.filter((l) => l.id !== bgmLayer.id),
+                    })
+                  }
+                  className="text-[11px] text-rose-400 hover:underline cursor-pointer"
+                >
+                  {tr("Убрать", "Remove")}
+                </button>
+              )}
+            </div>
+
+            {bgmLayer ? (
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)] px-3 py-2">
+                <span className="truncate text-[11px] font-medium">
+                  {bgmLayer.content.url.split("/").pop() ||
+                    tr("Фоновый трек", "BGM Track")}
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    readerAudio.toggleStudioPreview(
+                      bgmLayer.content.url,
+                      bgmLayer.content.volume ?? 0.65,
+                      true,
+                    )
+                  }
+                  className="inline-flex h-7 items-center gap-1 rounded border border-[var(--koma-border-strong)] bg-[var(--koma-surface)] px-2 text-[11px] font-semibold cursor-pointer"
+                >
+                  {previewPlayingUrl === bgmLayer.content.url ? (
+                    <VolumeX className="h-3 w-3 text-rose-400" />
+                  ) : (
+                    <Volume2 className="h-3 w-3 text-[var(--koma-accent)]" />
+                  )}
+                  <span>
+                    {previewPlayingUrl === bgmLayer.content.url
+                      ? tr("Стоп", "Stop")
+                      : tr("Слушать", "Play")}
+                  </span>
+                </button>
+              </div>
+            ) : (
+              <label className="flex cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-dashed border-[var(--koma-border-strong)] bg-[var(--koma-bg)] py-2.5 text-[11px] font-semibold text-[var(--koma-text-muted)] hover:border-[var(--koma-accent)] hover:text-[var(--koma-text)]">
+                <Upload className="h-3.5 w-3.5" />
+                <span>{tr("Загрузить MP3 / OGG / WAV", "Upload MP3 / OGG / WAV")}</span>
+                <input
+                  type="file"
+                  accept="audio/mpeg,audio/ogg,audio/wav,audio/mp4"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    e.target.value = "";
+                    if (f) onUploadAudioDirect(f, "bgm");
+                  }}
+                />
+              </label>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // ==========================================================================
   // LINEAR COMICS (MANGA / COMIC STRIP / MANHWA) STREAMLINED INSPECTOR
   // Zero speech bubbles / typeset blocks & zero audio controls!
   // ==========================================================================

@@ -397,14 +397,36 @@ export async function fetchChapter(
   );
 }
 
+export async function fetchPublicBook(slug: string): Promise<ProjectExportBundle> {
+  return requestJson(`/api/v1/projects/${encodeURIComponent(slug)}/book`);
+}
+
+export async function deleteMyAccountApi(): Promise<void> {
+  await requestJson("/api/v1/me", { method: "DELETE" });
+}
+
 export async function createChapter(
   slug: string,
-  payload: { title: string; slug?: string },
+  payload: { title: string; slug?: string; volumeNumber?: number },
 ): Promise<ChapterRecord> {
   return requestJson(`/api/v1/projects/${encodeURIComponent(slug)}/chapters`, {
     method: "POST",
     body: JSON.stringify(payload),
   });
+}
+
+export async function bulkCreateChapters(
+  slug: string,
+  chapters: Array<{ title: string; volumeNumber?: number; storyGraph: StoryGraph }>,
+): Promise<ChapterSummary[]> {
+  const res = await requestJson<{ created: ChapterSummary[] }>(
+    `/api/v1/projects/${encodeURIComponent(slug)}/chapters/bulk`,
+    {
+      method: "POST",
+      body: JSON.stringify({ chapters }),
+    },
+  );
+  return res.created;
 }
 
 export async function saveChapterGraph(
@@ -439,7 +461,7 @@ export async function publishChapter(
 export async function patchChapterApi(
   slug: string,
   chapterSlug: string,
-  payload: { title?: string; moveDirection?: -1 | 1 },
+  payload: { title?: string; moveDirection?: -1 | 1; volumeNumber?: number },
 ): Promise<ChapterSummary> {
   return requestJson(
     `/api/v1/projects/${encodeURIComponent(slug)}/chapters/${encodeURIComponent(chapterSlug)}`,

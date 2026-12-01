@@ -51,6 +51,7 @@ import { useLocaleStore } from "@/lib/i18n";
 import { useAuthStore } from "@/store/authStore";
 import { useReaderSettingsStore } from "@/store/readerSettingsStore";
 import { useReadingProgressStore } from "@/store/readingProgressStore";
+import { RanobeDownloadMenu } from "@/components/RanobeDownloadMenu";
 import {
   type BranchMapSnapshot,
   type ChapterReactionKey,
@@ -940,16 +941,19 @@ export function ReaderPage() {
     effectiveFormat === "lightNovel" ||
     hasChapterAudio;
   const isInteractiveHud =
-    effectiveFormat === "visualNovel" ||
-    effectiveFormat === "hybridComic" ||
-    Boolean(
-      chapter?.storyGraph.edges.some((e) => e.trigger.type === "choice"),
-    );
+    effectiveFormat !== "lightNovel" &&
+    (effectiveFormat === "visualNovel" ||
+      effectiveFormat === "hybridComic" ||
+      Boolean(
+        chapter?.storyGraph.edges.some((e) => e.trigger.type === "choice"),
+      ));
 
   const sortedChapters = useMemo(
     () =>
       [...(detail?.chapters ?? [])].sort(
-        (a, b) => a.chapterNumber - b.chapterNumber,
+        (a, b) =>
+          (a.volumeNumber ?? 1) - (b.volumeNumber ?? 1) ||
+          a.chapterNumber - b.chapterNumber,
       ),
     [detail?.chapters],
   );
@@ -1091,8 +1095,10 @@ export function ReaderPage() {
                             value={ch.slug}
                             className="bg-[#16181f] text-white"
                           >
-                            #{ch.chapterNumber.toString().padStart(2, "0")} ·{" "}
-                            {ch.title}
+                            {isEn ? "V." : "Т."}
+                            {ch.volumeNumber ?? 1} ·{" "}
+                            {isEn ? "Ch." : "Гл."}
+                            {ch.chapterNumber} · {ch.title}
                           </option>
                         ))}
                       </select>
@@ -1129,6 +1135,13 @@ export function ReaderPage() {
 
             {/* Right: Clean Reader Action Icons */}
             <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
+              {detail && effectiveFormat === "lightNovel" && (
+                <RanobeDownloadMenu
+                  compact
+                  slug={detail.project.slug}
+                  title={detail.project.title}
+                />
+              )}
               {allowAudio && (
                 <button
                   type="button"

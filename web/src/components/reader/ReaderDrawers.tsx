@@ -650,173 +650,313 @@ export function ReaderSettingsModal({
               )}
 
               {/* ============================================================
-                  B. LIGHT NOVEL / RANOBE DEDICATED SETTINGS
+                  B. LIGHT NOVEL / RANOBE DEDICATED SETTINGS (RanobeLib-style)
                   ============================================================ */}
               {isLightNovel && (
                 <>
-                  {/* LN 1. Paper Theme */}
-                  <div className="space-y-1.5">
-                    <span className="block font-semibold text-white/85">
-                      {tr("Цвет книжного листа", "Page Paper Theme")}
+                  {/* LN 1. Color Theme Circles (6 presets + custom HEX pickers) */}
+                  <div className="space-y-3 rounded-xl bg-[#20232d] p-3">
+                    <span className="block font-semibold text-white/90">
+                      {tr("Цветовая схема", "Color Scheme")}
                     </span>
-                    <div className="grid grid-cols-4 gap-1 rounded-xl bg-[#20232d] p-1">
+                    <div className="grid grid-cols-6 gap-2">
                       {(
                         [
-                          ["dark", tr("Ночь", "Dark")],
-                          ["paper", tr("Бумага", "Paper")],
-                          ["sepia", tr("Сепия", "Sepia")],
-                          ["oled", "OLED"],
-                        ] as [LnPaperTheme, string][]
-                      ).map(([pId, lbl]) => {
-                        const active = settings.lnPaperTheme === pId;
+                          { id: "white" as LnPaperTheme, bg: "#ffffff", fg: "#18191c", title: tr("Белый", "White") },
+                          { id: "sage" as LnPaperTheme, bg: "#dce5e2", fg: "#182420", title: tr("Мята", "Sage") },
+                          { id: "paper" as LnPaperTheme, bg: "#f5efe0", fg: "#2a241b", title: tr("Бумага", "Paper") },
+                          { id: "sepia" as LnPaperTheme, bg: "#dfcba0", fg: "#2b2013", title: tr("Сепия", "Sepia") },
+                          { id: "dark" as LnPaperTheme, bg: "#363940", fg: "#eceef4", title: tr("Тёмная", "Dark") },
+                          { id: "oled" as LnPaperTheme, bg: "#0c0d10", fg: "#e5e7eb", title: "OLED" },
+                        ] as const
+                      ).map((preset) => {
+                        const active = settings.lnPaperTheme === preset.id;
                         return (
                           <button
-                            key={pId}
+                            key={preset.id}
                             type="button"
-                            onClick={() => settings.setLnPaperTheme(pId)}
-                            className={`rounded-lg py-2 px-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+                            title={preset.title}
+                            onClick={() => settings.setLnPaperTheme(preset.id)}
+                            style={{ backgroundColor: preset.bg, color: preset.fg }}
+                            className={`flex h-9 w-9 mx-auto items-center justify-center rounded-full text-sm font-bold transition-transform cursor-pointer ${
                               active
-                                ? "bg-[#353a4a] text-white shadow-xs"
-                                : "text-white/65 hover:text-white"
+                                ? "ring-2 ring-amber-400 ring-offset-2 ring-offset-[#20232d] scale-105"
+                                : "border border-white/15 hover:scale-105"
                             }`}
                           >
-                            {lbl}
+                            A
                           </button>
                         );
                       })}
                     </div>
+
+                    {/* Custom Background & Text HEX Pickers */}
+                    <div className="grid grid-cols-2 gap-2 pt-1">
+                      <label className="space-y-1">
+                        <span className="block text-[11px] text-white/65">
+                          {tr("Цвет фона", "Background")}
+                        </span>
+                        <div className="flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#16181f] px-2 py-1">
+                          <input
+                            type="color"
+                            value={settings.lnCustomBg}
+                            onChange={(e) => settings.setLnCustomBg(e.target.value)}
+                            className="h-5 w-5 shrink-0 rounded border-0 bg-transparent cursor-pointer"
+                          />
+                          <input
+                            type="text"
+                            value={settings.lnCustomBg}
+                            onChange={(e) => settings.setLnCustomBg(e.target.value)}
+                            className="w-full bg-transparent font-mono-tech text-[11px] text-white focus:outline-none"
+                          />
+                        </div>
+                      </label>
+                      <label className="space-y-1">
+                        <span className="block text-[11px] text-white/65">
+                          {tr("Цвет текста", "Text Color")}
+                        </span>
+                        <div className="flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#16181f] px-2 py-1">
+                          <input
+                            type="color"
+                            value={settings.lnCustomText}
+                            onChange={(e) => settings.setLnCustomText(e.target.value)}
+                            className="h-5 w-5 shrink-0 rounded border-0 bg-transparent cursor-pointer"
+                          />
+                          <input
+                            type="text"
+                            value={settings.lnCustomText}
+                            onChange={(e) => settings.setLnCustomText(e.target.value)}
+                            className="w-full bg-transparent font-mono-tech text-[11px] text-white focus:outline-none"
+                          />
+                        </div>
+                      </label>
+                    </div>
                   </div>
 
-                  {/* LN 2. Book Font Family */}
+                  {/* LN 2. Paragraph First-Line Indent */}
                   <div className="space-y-1.5">
                     <span className="block font-semibold text-white/85">
-                      {tr("Шрифт текста", "Book Font Family")}
+                      {tr("Отступ (красная строка)", "First-Line Indent")}
                     </span>
-                    <div className="grid grid-cols-3 gap-1 rounded-xl bg-[#20232d] p-1">
-                      {(
-                        [
-                          ["serif", tr("Антиква", "Serif")],
-                          ["sans", tr("Гротеск", "Sans")],
-                          ["mono", tr("Моно", "Mono")],
-                        ] as [LnFontFamily, string][]
-                      ).map(([fId, lbl]) => {
-                        const active = settings.lnFontFamily === fId;
-                        return (
-                          <button
-                            key={fId}
-                            type="button"
-                            onClick={() => settings.setLnFontFamily(fId)}
-                            className={`rounded-lg py-2 px-1 text-[11px] font-semibold transition-colors cursor-pointer ${
-                              active
-                                ? "bg-[#353a4a] text-white shadow-xs"
-                                : "text-white/65 hover:text-white"
-                            }`}
-                          >
-                            {lbl}
-                          </button>
-                        );
-                      })}
+                    <div className="grid grid-cols-2 gap-1 rounded-xl bg-[#20232d] p-1">
+                      <button
+                        type="button"
+                        onClick={() => settings.setLnTextIndent(true)}
+                        className={`rounded-lg py-2 text-[11px] font-semibold transition-colors cursor-pointer ${
+                          settings.lnTextIndent
+                            ? "bg-[#353a4a] text-white"
+                            : "text-white/65 hover:text-white"
+                        }`}
+                      >
+                        {tr("Включён", "Enabled")}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => settings.setLnTextIndent(false)}
+                        className={`rounded-lg py-2 text-[11px] font-semibold transition-colors cursor-pointer ${
+                          !settings.lnTextIndent
+                            ? "bg-[#353a4a] text-white"
+                            : "text-white/65 hover:text-white"
+                        }`}
+                      >
+                        {tr("Выключен", "Disabled")}
+                      </button>
                     </div>
                   </div>
 
-                  {/* LN 3. Font Size & Line Height */}
-                  <div className="rounded-xl bg-[#20232d] p-3 space-y-3">
-                    <div>
-                      <div className="font-semibold mb-1.5">
-                        {tr(
-                          `Размер шрифта (${settings.fontSize}px)`,
-                          `Font Size (${settings.fontSize}px)`,
-                        )}
-                      </div>
-                      <div className="grid grid-cols-5 gap-1">
-                        {[15, 17, 19, 22, 25].map((sz) => (
-                          <button
-                            key={sz}
-                            type="button"
-                            onClick={() => settings.setFontSize(sz)}
-                            className={`rounded-lg py-1.5 font-semibold cursor-pointer ${
-                              settings.fontSize === sz
-                                ? "bg-[var(--koma-accent)] text-white"
-                                : "bg-[#16181f] text-white/70"
-                            }`}
-                          >
-                            {sz}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    <div className="border-t border-white/10 pt-2.5">
-                      <div className="font-semibold mb-1.5">
-                        {tr("Межстрочный интервал", "Line Spacing")}
-                      </div>
-                      <div className="grid grid-cols-3 gap-1">
-                        {(
-                          [
-                            [1.55, tr("Плотно", "Compact")],
-                            [1.8, tr("Комфорт", "Comfort")],
-                            [2.05, tr("Воздух", "Airy")],
-                          ] as [number, string][]
-                        ).map(([lh, lbl]) => (
-                          <button
-                            key={lh}
-                            type="button"
-                            onClick={() => settings.setLnLineHeight(lh)}
-                            className={`rounded-lg py-1.5 font-semibold cursor-pointer ${
-                              Math.abs(settings.lnLineHeight - lh) < 0.05
-                                ? "bg-[#353a4a] text-white"
-                                : "bg-[#16181f] text-white/70"
-                            }`}
-                          >
-                            {lbl}
-                          </button>
-                        ))}
-                      </div>
+                  {/* LN 3. Text Alignment */}
+                  <div className="space-y-1.5">
+                    <span className="block font-semibold text-white/85">
+                      {tr("Выравнивание текста", "Text Alignment")}
+                    </span>
+                    <div className="grid grid-cols-2 gap-1 rounded-xl bg-[#20232d] p-1">
+                      <button
+                        type="button"
+                        onClick={() => settings.setLnTextAlign("left")}
+                        className={`rounded-lg py-2 text-[11px] font-semibold transition-colors cursor-pointer ${
+                          settings.lnTextAlign === "left"
+                            ? "bg-[#353a4a] text-white"
+                            : "text-white/65 hover:text-white"
+                        }`}
+                      >
+                        {tr("По левому краю", "Left")}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => settings.setLnTextAlign("justify")}
+                        className={`rounded-lg py-2 text-[11px] font-semibold transition-colors cursor-pointer ${
+                          settings.lnTextAlign === "justify"
+                            ? "bg-[#353a4a] text-white"
+                            : "text-white/65 hover:text-white"
+                        }`}
+                      >
+                        {tr("По ширине", "Justify")}
+                      </button>
                     </div>
                   </div>
 
-                  {/* LN 4. Column Width & Brightness */}
-                  <div className="rounded-xl bg-[#20232d] p-3 space-y-2">
-                    <div className="flex items-center justify-between font-semibold">
-                      <span>
+                  {/* LN 4. Book Font Dropdown */}
+                  <div className="space-y-1.5">
+                    <span className="block font-semibold text-white/85">
+                      {tr("Шрифт", "Font")}
+                    </span>
+                    <select
+                      value={settings.lnFontFamily}
+                      onChange={(e) =>
+                        settings.setLnFontFamily(e.target.value as LnFontFamily)
+                      }
+                      className="h-10 w-full rounded-xl border border-white/10 bg-[#20232d] px-3 text-xs font-semibold text-white cursor-pointer focus:border-amber-400 focus:outline-none"
+                    >
+                      <option value="default" className="bg-[#16181f]">
+                        {tr("По умолчанию (книжный)", "Default (Book)")}
+                      </option>
+                      <option value="serif" className="bg-[#16181f]">
+                        {tr("Антиква (Times / PT Serif)", "Classic Serif")}
+                      </option>
+                      <option value="georgia" className="bg-[#16181f]">
+                        Georgia
+                      </option>
+                      <option value="sans" className="bg-[#16181f]">
+                        {tr("Без засечек (Sans)", "Sans-serif")}
+                      </option>
+                      <option value="mono" className="bg-[#16181f]">
+                        {tr("Моноширинный (Mono)", "Monospace")}
+                      </option>
+                    </select>
+                  </div>
+
+                  {/* LN 5. Reading Toggles */}
+                  <div className="space-y-2">
+                    <label className="flex items-center justify-between gap-2 rounded-xl bg-[#20232d] px-3.5 py-2.5 text-[11px] font-semibold cursor-pointer">
+                      <span className="text-white/85">
                         {tr(
-                          `Ширина колонки (${Math.min(980, Math.max(560, settings.maxStripWidth))}px)`,
-                          `Column Width (${Math.min(980, Math.max(560, settings.maxStripWidth))}px)`,
+                          "Отключить изображения для экономии трафика",
+                          "Disable images to save data",
                         )}
                       </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={560}
-                      max={980}
-                      step={20}
-                      value={Math.min(980, Math.max(560, settings.maxStripWidth))}
-                      onChange={(e) =>
-                        settings.setMaxStripWidth(Number(e.target.value))
-                      }
-                      className="w-full accent-amber-500 cursor-pointer"
-                    />
-                  </div>
-
-                  <div className="rounded-xl bg-[#20232d] p-3 space-y-2">
-                    <div className="flex items-center justify-between font-semibold">
-                      <span>
+                      <input
+                        type="checkbox"
+                        checked={settings.lnHideImages}
+                        onChange={(e) => settings.setLnHideImages(e.target.checked)}
+                        className="h-4 w-4 shrink-0 accent-amber-500 cursor-pointer"
+                      />
+                    </label>
+                    <label className="flex items-center justify-between gap-2 rounded-xl bg-[#20232d] px-3.5 py-2.5 text-[11px] font-semibold cursor-pointer">
+                      <span className="text-white/85">
                         {tr(
-                          `Яркость ${settings.brightness}%`,
-                          `Brightness ${settings.brightness}%`,
+                          "Отключить номер и название главы",
+                          "Hide chapter number and title",
                         )}
                       </span>
+                      <input
+                        type="checkbox"
+                        checked={settings.lnHideChapterHeader}
+                        onChange={(e) =>
+                          settings.setLnHideChapterHeader(e.target.checked)
+                        }
+                        className="h-4 w-4 shrink-0 accent-amber-500 cursor-pointer"
+                      />
+                    </label>
+                  </div>
+
+                  {/* LN 6. Typography & Layout Sliders */}
+                  <div className="rounded-xl bg-[#20232d] p-3 space-y-3.5">
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between font-semibold">
+                        <span>{tr("Размер шрифта", "Font Size")}</span>
+                        <span className="font-mono-tech text-amber-400">
+                          {settings.lnFontSize}px
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={13}
+                        max={28}
+                        step={1}
+                        value={settings.lnFontSize}
+                        onChange={(e) => settings.setLnFontSize(Number(e.target.value))}
+                        className="w-full accent-amber-500 cursor-pointer"
+                      />
                     </div>
-                    <input
-                      type="range"
-                      min={35}
-                      max={100}
-                      value={settings.brightness}
-                      onChange={(e) =>
-                        settings.setBrightness(Number(e.target.value))
-                      }
-                      className="w-full accent-amber-500 cursor-pointer"
-                    />
+
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between font-semibold">
+                        <span>{tr("Высота строк", "Line Height")}</span>
+                        <span className="font-mono-tech text-amber-400">
+                          {settings.lnLineHeight.toFixed(1)}
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={1.2}
+                        max={2.2}
+                        step={0.1}
+                        value={settings.lnLineHeight}
+                        onChange={(e) =>
+                          settings.setLnLineHeight(Number(e.target.value))
+                        }
+                        className="w-full accent-amber-500 cursor-pointer"
+                      />
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between font-semibold">
+                        <span>{tr("Отступ между абзацами", "Paragraph Gap")}</span>
+                        <span className="font-mono-tech text-amber-400">
+                          {settings.lnParagraphGap}px
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={32}
+                        step={2}
+                        value={settings.lnParagraphGap}
+                        onChange={(e) =>
+                          settings.setLnParagraphGap(Number(e.target.value))
+                        }
+                        className="w-full accent-amber-500 cursor-pointer"
+                      />
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between font-semibold">
+                        <span>{tr("Ширина контейнера", "Container Width")}</span>
+                        <span className="font-mono-tech text-amber-400">
+                          {settings.lnContainerWidthPct}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={35}
+                        max={95}
+                        step={1}
+                        value={settings.lnContainerWidthPct}
+                        onChange={(e) =>
+                          settings.setLnContainerWidthPct(Number(e.target.value))
+                        }
+                        className="w-full accent-amber-500 cursor-pointer"
+                      />
+                    </div>
+
+                    <div className="space-y-1.5 border-t border-white/10 pt-2.5">
+                      <div className="flex items-center justify-between font-semibold">
+                        <span>{tr("Яркость", "Brightness")}</span>
+                        <span className="font-mono-tech text-amber-400">
+                          {settings.brightness}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={35}
+                        max={100}
+                        value={settings.brightness}
+                        onChange={(e) =>
+                          settings.setBrightness(Number(e.target.value))
+                        }
+                        className="w-full accent-amber-500 cursor-pointer"
+                      />
+                    </div>
                   </div>
                 </>
               )}

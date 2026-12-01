@@ -39,6 +39,7 @@ import {
   formatReadingDuration,
   formatReleaseStatus,
   formatShelfLabel,
+  formatShowsReadingDuration,
 } from "@/lib/genresAndDuration";
 import { renderModeLabelLocalized, useStudioLocale } from "@/lib/studioI18n";
 import { useAuthStore } from "@/store/authStore";
@@ -58,6 +59,7 @@ import {
 import { CoverThumbnail } from "@/components/TiledArtwork";
 import { UserAvatar } from "@/components/UserAvatar";
 import { QrShareModal } from "@/components/QrShareModal";
+import { RanobeDownloadMenu } from "@/components/RanobeDownloadMenu";
 import {
   AgeWarningModal,
   isMatureConfirmedForSlug,
@@ -103,14 +105,14 @@ function formatUnitCount(
   if (isEn) {
     if (mode === "mangaPagedRtl") return `${count} p.`;
     if (mode === "manhwaScroll") return `${count} strips`;
-    if (mode === "lightNovel") return `${count} ep.`;
+    if (mode === "lightNovel") return null;
     if (mode === "comicPagedLtr" || mode === "hybridComic")
       return `${count} panels`;
     return `${count} scenes`;
   }
   if (mode === "mangaPagedRtl") return `${count} стр.`;
   if (mode === "manhwaScroll") return `${count} полос`;
-  if (mode === "lightNovel") return `${count} эп.`;
+  if (mode === "lightNovel") return null;
   if (mode === "comicPagedLtr" || mode === "hybridComic") return `${count} кадр.`;
   return `${count} сцен`;
 }
@@ -553,10 +555,14 @@ export function TitlePage() {
                         tr("Возрастной рейтинг", "Age Rating"),
                         detail.project.ageRating,
                       ],
-                      [
-                        tr("Время чтения", "Est. Reading Time"),
-                        `~${formatReadingDuration(detail.project.estimatedMinutes, locale)}`,
-                      ],
+                      ...(formatShowsReadingDuration(detail.project.primaryFormat)
+                        ? [
+                            [
+                              tr("Время чтения", "Est. Reading Time"),
+                              `~${formatReadingDuration(detail.project.estimatedMinutes, locale)}`,
+                            ] as [string, string],
+                          ]
+                        : []),
                     ].map(([lbl, val]) => (
                       <div key={lbl} className="space-y-0.5">
                         <div className="text-[11px] text-[var(--koma-text-muted)]">
@@ -620,14 +626,18 @@ export function TitlePage() {
                         `Chapters: ${detail.chapters.length}`,
                       )}
                     </span>
-                    <span>·</span>
-                    <span className="inline-flex items-center gap-1">
-                      <Clock className="h-3.5 w-3.5" />~
-                      {formatReadingDuration(
-                        detail.project.estimatedMinutes,
-                        locale,
-                      )}
-                    </span>
+                    {formatShowsReadingDuration(detail.project.primaryFormat) && (
+                      <>
+                        <span>·</span>
+                        <span className="inline-flex items-center gap-1">
+                          <Clock className="h-3.5 w-3.5" />~
+                          {formatReadingDuration(
+                            detail.project.estimatedMinutes,
+                            locale,
+                          )}
+                        </span>
+                      </>
+                    )}
                   </div>
 
                   {/* 2. Title & Subtitle */}
@@ -736,6 +746,13 @@ export function TitlePage() {
                           <BookOpen className="h-4 w-4" />
                           {tr("Читать с 1-й главы", "Read from Chapter 1")}
                         </Button>
+                      )}
+
+                      {detail.project.primaryFormat === "lightNovel" && (
+                        <RanobeDownloadMenu
+                          slug={detail.project.slug}
+                          title={detail.project.title}
+                        />
                       )}
 
                       <Button
@@ -948,108 +965,128 @@ export function TitlePage() {
                   </div>
 
                   <div className="overflow-hidden rounded-xl divide-y divide-[var(--koma-border)] border border-[var(--koma-border)] bg-[var(--koma-bg)]">
-                    {(detail.chapters.length > 10 && !chaptersExpanded
-                      ? detail.chapters.slice(0, 10)
-                      : detail.chapters
-                    ).map((ch) => {
-                      const isCurrentResume = resumeInfo?.chapterSlug === ch.slug;
-                      const isCompletedSingle =
-                        unlockedCount > 0 && detail.chapters.length === 1;
-                      const unitLabel = formatUnitCount(
-                        ch.pageCount,
-                        detail.project.primaryFormat,
-                        isEn,
-                      );
+                    {(() => {
+                      const visibleChapters =
+                        detail.chapters.length > 10 && !chaptersExpanded
+                          ? detail.chapters.slice(0, 10)
+                          : detail.chapters;
+                      const showVolumes =
+                        detail.project.primaryFormat === "lightNovel" ||
+                        detail.project.primaryFormat === "mangaPagedRtl" ||
+                        visibleChapters.some((c) => (c.volumeNumber ?? 1) > 1);
+                      let lastVol: number | null = null;
 
-                      return (
-                        <div
-                          key={ch.id}
-                          onClick={() =>
-                            startReading(
-                              `/read/${detail.project.slug}/${ch.slug}`,
-                            )
-                          }
-                          className="flex flex-wrap items-center justify-between gap-3 px-3.5 sm:px-4 py-3.5 hover:bg-[var(--koma-surface-elevated)]/60 transition-colors cursor-pointer"
-                        >
-                          <div className="flex flex-wrap items-center gap-2.5 sm:gap-3 min-w-0">
-                            <span className="font-mono-tech text-xs font-semibold text-[var(--koma-text-muted)]">
-                              #{ch.chapterNumber.toString().padStart(2, "0")}
-                            </span>
-                            <span className="text-sm font-semibold text-[var(--koma-text)]">
-                              {ch.title}
-                            </span>
+                      return visibleChapters.map((ch) => {
+                        const vol = ch.volumeNumber ?? 1;
+                        const renderVolHeader = showVolumes && vol !== lastVol;
+                        lastVol = vol;
 
-                            {ch.releaseStatus !== "published" && (
-                              <span className="rounded border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[10px] font-semibold uppercase text-amber-300">
-                                {ch.releaseStatus === "scheduled"
-                                  ? tr("По таймеру", "Scheduled")
-                                  : tr("Черновик", "Draft")}
-                              </span>
+                        const isCurrentResume = resumeInfo?.chapterSlug === ch.slug;
+                        const isCompletedSingle =
+                          unlockedCount > 0 && detail.chapters.length === 1;
+                        const unitLabel = formatUnitCount(
+                          ch.pageCount,
+                          detail.project.primaryFormat,
+                          isEn,
+                        );
+
+                        return (
+                          <div key={ch.id}>
+                            {renderVolHeader && (
+                              <div className="bg-[var(--koma-surface)]/80 px-4 py-2 font-mono-tech text-[11px] font-bold uppercase tracking-wider text-[var(--koma-accent)] border-b border-[var(--koma-border)]">
+                                {tr(`Том ${vol}`, `Volume ${vol}`)}
+                              </div>
                             )}
-
-                            {isCompletedSingle ? (
-                              <span className="rounded bg-emerald-500/15 px-2 py-0.5 text-[11px] font-semibold text-emerald-400">
-                                {tr("Прочитано ✓", "Completed ✓")}
-                              </span>
-                            ) : isCurrentResume ? (
-                              <span className="rounded bg-[var(--koma-accent)]/15 px-2 py-0.5 text-[11px] font-semibold text-[var(--koma-accent-soft)]">
-                                {tr("Вы остановились здесь", "Last read here")}
-                              </span>
-                            ) : null}
-                          </div>
-
-                          <div className="flex items-center gap-3 ml-auto text-xs text-[var(--koma-text-muted)]">
-                            {unitLabel && <span>{unitLabel}</span>}
-                            <span>
-                              {new Date(ch.updatedAt).toLocaleDateString(
-                                isEn ? "en-US" : "ru-RU",
-                                {
-                                  day: "2-digit",
-                                  month: "short",
-                                  year: "numeric",
-                                },
-                              )}
-                            </span>
-                            <Button
-                              size="sm"
-                              variant={isCurrentResume ? "plate" : "secondary"}
-                              onClick={(e) => {
-                                e.stopPropagation();
+                            <div
+                              onClick={() =>
                                 startReading(
                                   `/read/${detail.project.slug}/${ch.slug}`,
-                                );
-                              }}
+                                )
+                              }
+                              className="flex flex-wrap items-center justify-between gap-3 px-3.5 sm:px-4 py-3.5 hover:bg-[var(--koma-surface-elevated)]/60 transition-colors cursor-pointer"
                             >
-                              {isCurrentResume
-                                ? tr("Продолжить", "Resume")
-                                : tr("Читать", "Read")}
-                            </Button>
-                            {user?.isAdmin && (
-                              <button
-                                type="button"
-                                title={tr(
-                                  "Удалить главу (модерация с причиной)",
-                                  "Delete chapter (admin with reason)",
+                              <div className="flex flex-wrap items-center gap-2.5 sm:gap-3 min-w-0">
+                                <span className="font-mono-tech text-xs font-semibold text-[var(--koma-text-muted)]">
+                                  {tr("Гл.", "Ch.")}{" "}
+                                  {ch.chapterNumber.toString().padStart(2, "0")}
+                                </span>
+                                <span className="text-sm font-semibold text-[var(--koma-text)]">
+                                  {ch.title}
+                                </span>
+
+                                {ch.releaseStatus !== "published" && (
+                                  <span className="rounded border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[10px] font-semibold uppercase text-amber-300">
+                                    {ch.releaseStatus === "scheduled"
+                                      ? tr("По таймеру", "Scheduled")
+                                      : tr("Черновик", "Draft")}
+                                  </span>
                                 )}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setAdminDeleteReason("");
-                                  setAdminDeleteTarget({
-                                    kind: "chapter",
-                                    chapterSlug: ch.slug,
-                                    chapterTitle: ch.title,
-                                    chapterNumber: ch.chapterNumber,
-                                  });
-                                }}
-                                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-rose-500/35 bg-rose-500/10 text-rose-300 hover:bg-rose-600 hover:text-white transition-colors cursor-pointer"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </button>
-                            )}
+
+                                {isCompletedSingle ? (
+                                  <span className="rounded bg-emerald-500/15 px-2 py-0.5 text-[11px] font-semibold text-emerald-400">
+                                    {tr("Прочитано ✓", "Completed ✓")}
+                                  </span>
+                                ) : isCurrentResume ? (
+                                  <span className="rounded bg-[var(--koma-accent)]/15 px-2 py-0.5 text-[11px] font-semibold text-[var(--koma-accent-soft)]">
+                                    {tr("Вы остановились здесь", "Last read here")}
+                                  </span>
+                                ) : null}
+                              </div>
+
+                              <div className="flex items-center gap-3 ml-auto text-xs text-[var(--koma-text-muted)]">
+                                {unitLabel && <span>{unitLabel}</span>}
+                                <span>
+                                  {new Date(ch.updatedAt).toLocaleDateString(
+                                    isEn ? "en-US" : "ru-RU",
+                                    {
+                                      day: "2-digit",
+                                      month: "short",
+                                      year: "numeric",
+                                    },
+                                  )}
+                                </span>
+                                <Button
+                                  size="sm"
+                                  variant={isCurrentResume ? "plate" : "secondary"}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    startReading(
+                                      `/read/${detail.project.slug}/${ch.slug}`,
+                                    );
+                                  }}
+                                >
+                                  {isCurrentResume
+                                    ? tr("Продолжить", "Resume")
+                                    : tr("Читать", "Read")}
+                                </Button>
+                                {user?.isAdmin && (
+                                  <button
+                                    type="button"
+                                    title={tr(
+                                      "Удалить главу (модерация с причиной)",
+                                      "Delete chapter (admin with reason)",
+                                    )}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setAdminDeleteReason("");
+                                      setAdminDeleteTarget({
+                                        kind: "chapter",
+                                        chapterSlug: ch.slug,
+                                        chapterTitle: ch.title,
+                                        chapterNumber: ch.chapterNumber,
+                                      });
+                                    }}
+                                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-rose-500/35 bg-rose-500/10 text-rose-300 hover:bg-rose-600 hover:text-white transition-colors cursor-pointer"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                )}
+                              </div>
+                            </div>
                           </div>
-                        </div>
-                      );
-                    })}
+                        );
+                      });
+                    })()}
                   </div>
 
                   {detail.chapters.length > 10 && (

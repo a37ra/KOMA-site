@@ -41,6 +41,7 @@ import {
   StyledSpeechBubbleContent,
 } from "@/lib/stageRenderer";
 import { preloadUpcomingStoryAssets } from "@/lib/vnGraphPreloader";
+import { parseInlineMarkdownRuns } from "@/lib/ranobeBookTools";
 import {
   useReaderSettingsStore,
   type DirectionOverride,
@@ -1980,31 +1981,56 @@ export function ReaderViewport({
 
     const paperStyles: Record<
       string,
-      { bg: string; text: string; muted: string; border: string }
+      { bg: string; text: string; muted: string; border: string; cardBg: string }
     > = {
+      white: {
+        bg: "#ffffff",
+        text: "#18191c",
+        muted: "#656973",
+        border: "rgba(24,25,28,0.12)",
+        cardBg: "rgba(24,25,28,0.04)",
+      },
+      sage: {
+        bg: "#dce5e2",
+        text: "#182420",
+        muted: "#4d615a",
+        border: "rgba(24,36,32,0.14)",
+        cardBg: "rgba(24,36,32,0.05)",
+      },
       paper: {
-        bg: "#fbfaf6",
-        text: "#1c1b18",
-        muted: "#6e6a61",
-        border: "rgba(28,27,24,0.12)",
+        bg: "#f5efe0",
+        text: "#2a241b",
+        muted: "#6e6251",
+        border: "rgba(42,36,27,0.14)",
+        cardBg: "rgba(42,36,27,0.05)",
       },
       sepia: {
-        bg: "#f4ecd8",
-        text: "#2c2216",
-        muted: "#75634b",
-        border: "rgba(44,34,22,0.14)",
+        bg: "#dfcba0",
+        text: "#2b2013",
+        muted: "#634c33",
+        border: "rgba(43,32,19,0.16)",
+        cardBg: "rgba(43,32,19,0.06)",
+      },
+      dark: {
+        bg: "#161922",
+        text: "#e9ecf5",
+        muted: "#9199ad",
+        border: "rgba(255,255,255,0.11)",
+        cardBg: "rgba(255,255,255,0.04)",
       },
       oled: {
-        bg: "#000000",
+        bg: "#090a0d",
         text: "#eceef4",
         muted: "#8c93a4",
         border: "rgba(255,255,255,0.12)",
+        cardBg: "rgba(255,255,255,0.05)",
       },
-      dark: {
-        bg: "#12151e",
-        text: "#e9ecf5",
-        muted: "#9199ad",
-        border: "rgba(255,255,255,0.1)",
+      custom: {
+        bg: settings.lnCustomBg || "#161922",
+        text: settings.lnCustomText || "#e9ecf5",
+        muted: "color-mix(in srgb, currentColor 60%, transparent)",
+        border: "color-mix(in srgb, currentColor 16%, transparent)",
+        cardBg: "color-mix(in srgb, currentColor 6%, transparent)",
       },
     };
     const pTheme =
@@ -2015,33 +2041,35 @@ export function ReaderViewport({
         ? "var(--font-sans, ui-sans-serif, system-ui, sans-serif)"
         : settings.lnFontFamily === "mono"
           ? "var(--font-mono, ui-monospace, monospace)"
-          : "'Georgia', 'Cambria', 'Times New Roman', serif";
+          : settings.lnFontFamily === "georgia"
+            ? "'Georgia', serif"
+            : settings.lnFontFamily === "serif"
+              ? "'PT Serif', 'Times New Roman', Times, serif"
+              : "'Georgia', 'Cambria', 'Times New Roman', serif";
 
-    const totalWords = episodesToRender.reduce((acc, ep) => {
-      for (const ly of ep.layers) {
-        if (ly.content.type === "dialogue") {
-          const w = ly.content.text.trim().split(/\s+/).filter(Boolean).length;
-          acc += w;
-        }
-      }
-      return acc;
-    }, 0);
-    const estMinutes = Math.max(1, Math.round(totalWords / 200));
+    const renderInlineRuns = (raw: string) =>
+      parseInlineMarkdownRuns(raw).map((run, idx) => {
+        if (run.bold) return <strong key={idx}>{run.text}</strong>;
+        if (run.italic) return <em key={idx}>{run.text}</em>;
+        return <span key={idx}>{run.text}</span>;
+      });
+
+    const containerWidthStyle = embedded
+      ? undefined
+      : {
+          maxWidth: `min(100%, max(520px, ${settings.lnContainerWidthPct}vw))`,
+          filter:
+            settings.brightness < 100
+              ? `brightness(${settings.brightness}%)`
+              : undefined,
+        };
 
     return (
       <div
         onContextMenu={(e) => {
           if (isArtworkProtected) e.preventDefault();
         }}
-        style={{
-          maxWidth: embedded
-            ? undefined
-            : `${Math.min(980, Math.max(560, settings.maxStripWidth))}px`,
-          filter:
-            !embedded && settings.brightness < 100
-              ? `brightness(${settings.brightness}%)`
-              : undefined,
-        }}
+        style={containerWidthStyle}
         className={`mx-auto w-full space-y-5 ${
           isArtworkProtected ? "select-none" : ""
         }`}
@@ -2054,37 +2082,33 @@ export function ReaderViewport({
           }}
           className="rounded-2xl border px-5 py-7 sm:px-10 sm:py-11 shadow-2xl transition-colors"
         >
-          {/* Literary Chapter Header */}
-          <header
-            style={{ borderColor: pTheme.border }}
-            className="mb-8 border-b pb-5 space-y-2"
-          >
-            <div
-              style={{ color: pTheme.muted }}
-              className="flex flex-wrap items-center justify-between gap-2 font-mono-tech text-[11px] uppercase tracking-wider"
+          {/* Literary Chapter Header (toggleable via lnHideChapterHeader) */}
+          {!settings.lnHideChapterHeader && (
+            <header
+              style={{ borderColor: pTheme.border }}
+              className="mb-8 border-b pb-5 space-y-2"
             >
-              <span>{isEn ? "Light Novel · Prose" : "Ранобэ · Текстовая глава"}</span>
-              <span>
-                {totalWords > 0
-                  ? isEn
-                    ? `${totalWords.toLocaleString()} words · ~${estMinutes} min`
-                    : `${totalWords.toLocaleString("ru-RU")} слов · ~${estMinutes} мин`
-                  : ""}
-              </span>
-            </div>
-            <h1 className="font-display text-2xl sm:text-4xl font-bold leading-tight">
-              {chapterTitle || snapshot.title}
-            </h1>
-          </header>
+              <div
+                style={{ color: pTheme.muted }}
+                className="font-mono-tech text-[11px] uppercase tracking-wider"
+              >
+                {isEn ? "Light Novel · Chapter" : "Ранобэ · Глава"}
+              </div>
+              <h1 className="font-display text-2xl sm:text-4xl font-bold leading-tight">
+                {chapterTitle || snapshot.title}
+              </h1>
+            </header>
+          )}
 
-          {/* Prose & Inline Illustrations */}
+          {/* Prose, Portrait Quotes, Chat Threads & Inline Illustrations */}
           <div
             style={{
               fontFamily: fontStack,
-              fontSize: `${Math.max(14, settings.fontSize)}px`,
+              fontSize: `${Math.max(13, settings.lnFontSize)}px`,
               lineHeight: settings.lnLineHeight,
+              textAlign: settings.lnTextAlign,
             }}
-            className="space-y-7"
+            className="space-y-6"
           >
             {episodesToRender.map((ep, epIdx) => {
               const sortedLayers = [...ep.layers].sort(
@@ -2093,7 +2117,10 @@ export function ReaderViewport({
               const hasRenderable = sortedLayers.some(
                 (l) =>
                   l.content.type === "dialogue" ||
-                  l.content.type === "tiledImage",
+                  l.content.type === "tiledImage" ||
+                  l.content.type === "proseHeading" ||
+                  l.content.type === "portraitQuote" ||
+                  l.content.type === "chatThread",
               );
               return (
                 <section key={ep.id} className="space-y-5">
@@ -2114,6 +2141,7 @@ export function ReaderViewport({
                   ) : (
                     sortedLayers.map((ly) => {
                       if (ly.content.type === "tiledImage") {
+                        if (settings.lnHideImages) return null;
                         const tile = ly.content.tiles[0];
                         if (!tile) return null;
                         return (
@@ -2130,6 +2158,160 @@ export function ReaderViewport({
                           </figure>
                         );
                       }
+
+                      if (ly.content.type === "proseHeading") {
+                        if (!ly.content.text.trim()) return null;
+                        return (
+                          <h2
+                            key={ly.id}
+                            style={{ borderColor: pTheme.border }}
+                            className="pt-4 pb-1 font-display text-xl sm:text-2xl font-bold tracking-tight text-left"
+                          >
+                            {renderInlineRuns(ly.content.text)}
+                          </h2>
+                        );
+                      }
+
+                      if (ly.content.type === "portraitQuote") {
+                        const charDef = ly.content.characterId
+                          ? findCharacterDef(
+                              chapterGraph?.characters,
+                              ly.content.characterId,
+                            )
+                          : undefined;
+                        const avatar =
+                          ly.content.avatarUrl ||
+                          (charDef
+                            ? (ly.content.emotion &&
+                                charDef.emotions[ly.content.emotion]) ||
+                              Object.values(charDef.emotions)[0]
+                            : undefined);
+                        const accentColor =
+                          charDef?.color || "var(--koma-accent)";
+                        return (
+                          <div
+                            key={ly.id}
+                            style={{
+                              backgroundColor: pTheme.cardBg,
+                              borderColor: pTheme.border,
+                            }}
+                            className="my-4 flex items-start gap-3.5 rounded-xl border p-3.5 sm:p-4 text-left"
+                          >
+                            {!settings.lnHideImages && (
+                              <div
+                                style={{ borderColor: accentColor }}
+                                className="h-12 w-12 sm:h-14 sm:w-14 shrink-0 overflow-hidden rounded-full border-2 bg-black/15 flex items-center justify-center font-sans text-sm font-bold"
+                              >
+                                {avatar ? (
+                                  <img
+                                    src={avatar}
+                                    alt={ly.content.speaker}
+                                    className="h-full w-full object-cover object-top"
+                                  />
+                                ) : (
+                                  <span>
+                                    {(ly.content.speaker || "?")
+                                      .slice(0, 2)
+                                      .toUpperCase()}
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                            <div className="min-w-0 flex-1 space-y-1">
+                              {ly.content.speaker.trim() && (
+                                <div
+                                  style={{ color: accentColor }}
+                                  className="font-sans text-xs font-bold uppercase tracking-wider"
+                                >
+                                  {ly.content.speaker}
+                                </div>
+                              )}
+                              <p className="whitespace-pre-line">
+                                {renderInlineRuns(ly.content.text)}
+                              </p>
+                            </div>
+                          </div>
+                        );
+                      }
+
+                      if (ly.content.type === "chatThread") {
+                        const msgs = ly.content.messages.filter((m) =>
+                          m.text.trim(),
+                        );
+                        if (msgs.length === 0) return null;
+                        return (
+                          <div
+                            key={ly.id}
+                            style={{
+                              backgroundColor: pTheme.cardBg,
+                              borderColor: pTheme.border,
+                            }}
+                            className="my-5 rounded-2xl border p-3.5 sm:p-4 font-sans text-left space-y-2.5"
+                          >
+                            {ly.content.title?.trim() && (
+                              <div
+                                style={{
+                                  color: pTheme.muted,
+                                  borderColor: pTheme.border,
+                                }}
+                                className="border-b pb-2 text-center text-[11px] font-bold uppercase tracking-wider"
+                              >
+                                {ly.content.title}
+                              </div>
+                            )}
+                            <div className="space-y-2">
+                              {msgs.map((m) => {
+                                if (m.side === "system") {
+                                  return (
+                                    <div
+                                      key={m.id}
+                                      className="mx-auto max-w-[90%] rounded-lg border border-sky-400/35 bg-sky-500/12 px-3 py-1.5 text-center font-mono-tech text-xs"
+                                    >
+                                      {renderInlineRuns(m.text)}
+                                    </div>
+                                  );
+                                }
+                                const isRight = m.side === "right";
+                                return (
+                                  <div
+                                    key={m.id}
+                                    className={`flex flex-col ${
+                                      isRight ? "items-end" : "items-start"
+                                    }`}
+                                  >
+                                    {m.sender.trim() && (
+                                      <span
+                                        style={{ color: pTheme.muted }}
+                                        className="mb-0.5 px-1 text-[10px] font-bold uppercase tracking-wider"
+                                      >
+                                        {m.sender}
+                                      </span>
+                                    )}
+                                    <div
+                                      style={
+                                        isRight
+                                          ? undefined
+                                          : {
+                                              backgroundColor: pTheme.bg,
+                                              borderColor: pTheme.border,
+                                            }
+                                      }
+                                      className={`max-w-[85%] rounded-2xl px-3.5 py-2 text-[0.92em] leading-snug whitespace-pre-line ${
+                                        isRight
+                                          ? "bg-[var(--koma-accent)] text-white rounded-br-sm"
+                                          : "border rounded-bl-sm"
+                                      }`}
+                                    >
+                                      {renderInlineRuns(m.text)}
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        );
+                      }
+
                       if (ly.content.type === "dialogue") {
                         const spk = ly.content.speaker?.trim();
                         const paragraphs = ly.content.text
@@ -2138,7 +2320,14 @@ export function ReaderViewport({
                           .filter(Boolean);
                         if (paragraphs.length === 0) return null;
                         return (
-                          <div key={ly.id} className="space-y-4">
+                          <div
+                            key={ly.id}
+                            style={{
+                              display: "flex",
+                              flexDirection: "column",
+                              gap: `${settings.lnParagraphGap}px`,
+                            }}
+                          >
                             {spk ? (
                               <div className="pl-3 sm:pl-4 border-l-2 border-[var(--koma-accent)]/65 space-y-1.5">
                                 <div className="font-sans text-xs font-bold uppercase tracking-wider text-[var(--koma-accent)]">
@@ -2149,7 +2338,7 @@ export function ReaderViewport({
                                     key={pIdx}
                                     className="whitespace-pre-line"
                                   >
-                                    {para}
+                                    {renderInlineRuns(para)}
                                   </p>
                                 ))}
                               </div>
@@ -2157,9 +2346,13 @@ export function ReaderViewport({
                               paragraphs.map((para, pIdx) => (
                                 <p
                                   key={pIdx}
-                                  className="whitespace-pre-line indent-6 sm:indent-8"
+                                  className={`whitespace-pre-line ${
+                                    settings.lnTextIndent
+                                      ? "indent-6 sm:indent-8"
+                                      : ""
+                                  }`}
                                 >
-                                  {para}
+                                  {renderInlineRuns(para)}
                                 </p>
                               ))
                             )}
