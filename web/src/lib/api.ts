@@ -12,6 +12,8 @@ import type {
   CommentDto,
   ContentReportDto,
   FeedFrameDto,
+  FeedPostCommentDto,
+  FeedPostDto,
   GlobalSearchResponseDto,
   HomeDigestDto,
   LibraryShelf,
@@ -497,13 +499,21 @@ export async function fetchProjectMedia(slug: string): Promise<MediaAssetRecord[
 
 export async function uploadMediaInstant(
   file: File,
-  opts?: { projectId?: string; maxTileHeight?: number; webpQuality?: number },
+  opts?: {
+    projectId?: string;
+    maxTileHeight?: number;
+    webpQuality?: number;
+    autoTrim?: boolean;
+    autoLevels?: boolean;
+  },
 ): Promise<MediaJobEvent> {
   const form = new FormData();
   form.append("file", file);
   if (opts?.projectId) form.append("projectId", opts.projectId);
   if (opts?.maxTileHeight) form.append("maxTileHeight", String(opts.maxTileHeight));
   if (opts?.webpQuality) form.append("webpQuality", String(opts.webpQuality));
+  if (opts?.autoTrim) form.append("autoTrim", "true");
+  if (opts?.autoLevels) form.append("autoLevels", "true");
   return requestJson("/api/v1/media/upload?wait=true", {
     method: "POST",
     body: form,
@@ -863,6 +873,82 @@ export async function fetchFeedFrames(params?: {
     `/api/v1/feed/frames${suffix}`,
   );
   return res.frames;
+}
+
+export async function fetchFeedPosts(params?: {
+  format?: "all" | RenderMode;
+}): Promise<FeedPostDto[]> {
+  const qs = new URLSearchParams();
+  if (params?.format && params.format !== "all") {
+    qs.set("format", params.format);
+  }
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  const res = await requestJson<{ posts: FeedPostDto[] }>(
+    `/api/v1/feed/posts${suffix}`,
+  );
+  return res.posts;
+}
+
+export async function createFeedPostApi(payload: {
+  projectSlug: string;
+  chapterSlug: string;
+  chapterTitle?: string;
+  nodeId?: string;
+  authorQuote?: string;
+  excerptText?: string;
+  previewImageUrl?: string | null;
+  isAdult?: boolean;
+}): Promise<FeedPostDto[]> {
+  const res = await requestJson<{ posts: FeedPostDto[] }>("/api/v1/feed/posts", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+  return res.posts;
+}
+
+export async function deleteFeedPostApi(postId: string): Promise<void> {
+  await requestJson(`/api/v1/feed/posts/${encodeURIComponent(postId)}`, {
+    method: "DELETE",
+  });
+}
+
+export async function toggleFeedPostLikeApi(
+  postId: string,
+): Promise<{ liked: boolean; likesCount: number }> {
+  return requestJson(
+    `/api/v1/feed/posts/${encodeURIComponent(postId)}/like`,
+    { method: "POST" },
+  );
+}
+
+export async function trackFeedPostClickApi(postId: string): Promise<void> {
+  await requestJson(
+    `/api/v1/feed/posts/${encodeURIComponent(postId)}/click`,
+    { method: "POST", keepalive: true },
+  ).catch(() => {});
+}
+
+export async function fetchFeedPostComments(
+  postId: string,
+): Promise<FeedPostCommentDto[]> {
+  const res = await requestJson<{ comments: FeedPostCommentDto[] }>(
+    `/api/v1/feed/posts/${encodeURIComponent(postId)}/comments`,
+  );
+  return res.comments;
+}
+
+export async function createFeedPostCommentApi(
+  postId: string,
+  body: string,
+): Promise<FeedPostCommentDto[]> {
+  const res = await requestJson<{ comments: FeedPostCommentDto[] }>(
+    `/api/v1/feed/posts/${encodeURIComponent(postId)}/comments`,
+    {
+      method: "POST",
+      body: JSON.stringify({ body }),
+    },
+  );
+  return res.comments;
 }
 
 export async function fetchComicJams(): Promise<ComicJamDto[]> {

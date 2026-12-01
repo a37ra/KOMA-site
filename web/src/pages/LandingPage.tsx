@@ -388,6 +388,9 @@ export function LandingPage({
   const [heroIdx, setHeroIdx] = useState(0);
   const [heroPaused, setHeroPaused] = useState(false);
   const [savedSlugs, setSavedSlugs] = useState<Record<string, boolean>>({});
+  const [rouletteScope, setRouletteScope] = useState<
+    "all" | "text" | "graphic" | "interactive"
+  >("all");
 
   // Catalog Filters synced with URL query params
   const urlFormat = searchParams.get("format") as FormatFilter | null;
@@ -639,31 +642,13 @@ export function LandingPage({
         ),
       },
       {
-        id: "mystic",
-        title:
-          locale === "en"
-            ? "Drama & Mystery Manga"
-            : "Драма и остросюжетная манга",
-        subtitle:
-          locale === "en"
-            ? "Crisp black-and-white linework & tension"
-            : "Чёрно-белый лайн, мистика и напряжение",
-        to: "/catalog?tag=%D0%94%D1%80%D0%B0%D0%BC%D0%B0",
-        bg: "bg-gradient-to-br from-[#2b2333] to-[#1a1520] text-white border-[#4a3b59]",
-        accentText: "text-purple-200/95",
-        covers: coversByFilter(
-          (p) =>
-            p.primaryFormat === "mangaPagedRtl" || p.tags.includes("Мистика"),
-        ),
-      },
-      {
         id: "ranobe",
         title:
-          locale === "en" ? "Light Novels & Prose" : "Ранобэ и новеллы",
+          locale === "en" ? "Atmospheric Light Novels" : "Атмосферные ранобэ",
         subtitle:
           locale === "en"
-            ? "Book typography, sepia paper & chapter art"
-            : "Книжная вёрстка, сепия и иллюстрации",
+            ? "Book typography, illustrations & chats"
+            : "Книжная вёрстка, иллюстрации и чаты",
         to: "/catalog?format=lightNovel",
         bg: "bg-gradient-to-br from-[#352b22] to-[#1d1712] text-white border-[#5e4d3c]",
         accentText: "text-orange-200/95",
@@ -675,12 +660,28 @@ export function LandingPage({
         ),
       },
       {
-        id: "jams",
-        title: locale === "en" ? "KOMA Comic Jams" : "Комикс-джемы KOMA",
+        id: "manga",
+        title: locale === "en" ? "Indie Manga" : "Авторская манга",
         subtitle:
           locale === "en"
-            ? "Top oneshot entries by indie creators"
-            : "Лучшие конкурсные работы инди-авторов",
+            ? "B&W linework, spreads & oneshots"
+            : "Ч/б лайн, развороты и ваншоты",
+        to: "/catalog?format=mangaPagedRtl",
+        bg: "bg-gradient-to-br from-[#2b2333] to-[#1a1520] text-white border-[#4a3b59]",
+        accentText: "text-purple-200/95",
+        covers: coversByFilter(
+          (p) =>
+            p.primaryFormat === "mangaPagedRtl" ||
+            p.primaryFormat === "comicPagedLtr",
+        ),
+      },
+      {
+        id: "jams",
+        title: locale === "en" ? "KOMA Story Jams" : "Стори-джемы KOMA",
+        subtitle:
+          locale === "en"
+            ? "Short contest stories across all formats"
+            : "Короткие конкурсные истории",
         to: "/jams",
         bg: "bg-gradient-to-br from-[#223831] to-[#15241f] text-white border-[#395e52]",
         accentText: "text-emerald-200/95",
@@ -688,6 +689,35 @@ export function LandingPage({
       },
     ];
   }, [safeProjects, locale]);
+
+  const lightNovelShelf = useMemo(
+    () => safeProjects.filter((p) => p.primaryFormat === "lightNovel").slice(0, 6),
+    [safeProjects],
+  );
+
+  const quoteOfDay = useMemo(() => {
+    const lnFrame = teaserFrames.find(
+      (f) => f.primaryFormat === "lightNovel" && f.hookText?.trim(),
+    );
+    if (lnFrame && lnFrame.hookText) {
+      return {
+        text: lnFrame.hookText.slice(0, 180),
+        title: lnFrame.projectTitle,
+        chapterTitle: lnFrame.chapterTitle,
+        to: `/read/${lnFrame.projectSlug}/${lnFrame.chapterSlug}`,
+      };
+    }
+    const lnProj = lightNovelShelf[0] ?? safeProjects[0];
+    if (lnProj?.synopsis?.trim()) {
+      return {
+        text: lnProj.synopsis.slice(0, 180),
+        title: lnProj.title,
+        chapterTitle: "",
+        to: `/title/${lnProj.slug}`,
+      };
+    }
+    return null;
+  }, [teaserFrames, lightNovelShelf, safeProjects]);
 
   const availableTags = useMemo(() => {
     const dynamic = new Set<string>(ALL_CATALOG_TAGS);
@@ -703,11 +733,26 @@ export function LandingPage({
   }, [allProjects, tagSearch]);
 
   const handleRandomPick = () => {
-    if (safeProjects.length === 0) return;
+    const scopedPool = safeProjects.filter((p) => {
+      if (rouletteScope === "text") return p.primaryFormat === "lightNovel";
+      if (rouletteScope === "graphic")
+        return (
+          p.primaryFormat === "mangaPagedRtl" ||
+          p.primaryFormat === "manhwaScroll" ||
+          p.primaryFormat === "comicPagedLtr"
+        );
+      if (rouletteScope === "interactive")
+        return (
+          p.primaryFormat === "visualNovel" || p.primaryFormat === "hybridComic"
+        );
+      return true;
+    });
+    const activePool = scopedPool.length > 0 ? scopedPool : safeProjects;
+    if (activePool.length === 0) return;
     const candidates =
-      safeProjects.length > 1 && activeHero
-        ? safeProjects.filter((p) => p.slug !== activeHero.slug)
-        : safeProjects;
+      activePool.length > 1 && activeHero
+        ? activePool.filter((p) => p.slug !== activeHero.slug)
+        : activePool;
     const picked =
       candidates[Math.floor(Math.random() * candidates.length)] ??
       safeProjects[0];
@@ -845,7 +890,34 @@ export function LandingPage({
       {!catalogOnly && (
         <>
           {/* 1. 12-COLUMN BENTO HERO GRID */}
-          <section className="mx-auto max-w-[1400px] px-4 pt-5 sm:px-8 sm:pt-7">
+          <section className="mx-auto max-w-[1400px] px-4 pt-5 sm:px-8 sm:pt-7 space-y-3.5">
+            {/* Compact 4-format quick navigation ribbon (always visible above hero) */}
+            <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[var(--koma-border)] bg-[var(--koma-surface)]/80 px-3.5 py-2">
+              <p className="text-[11px] sm:text-xs font-medium text-[var(--koma-text-muted)]">
+                {locale === "en"
+                  ? "Indie platform for manga, webtoons, visual novels, and light novels"
+                  : "Инди-платформа для манги, вебтунов, визуальных новелл и ранобэ"}
+              </p>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(
+                  [
+                    ["manhwaScroll", locale === "en" ? "Webtoons" : "Вебтуны"],
+                    ["mangaPagedRtl", locale === "en" ? "Manga" : "Манга"],
+                    ["visualNovel", locale === "en" ? "Visual Novels" : "Новеллы"],
+                    ["lightNovel", locale === "en" ? "Light Novels" : "Ранобэ"],
+                  ] as const
+                ).map(([fmt, lbl]) => (
+                  <Link
+                    key={fmt}
+                    to={`/catalog?format=${fmt}`}
+                    className="inline-flex items-center rounded-full border border-[var(--koma-border)] bg-[var(--koma-bg)]/80 px-2.5 py-0.5 text-[11px] font-semibold text-[var(--koma-text)] hover:border-[var(--koma-accent)] hover:text-[var(--koma-accent)] transition-colors"
+                  >
+                    {lbl}
+                  </Link>
+                ))}
+              </div>
+            </div>
+
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-stretch">
               {/* LEFT 8 COLS: MULTI-SLIDE FEATURED SHOWCASE */}
               <div
@@ -866,34 +938,54 @@ export function LandingPage({
                         </span>
                         <h1 className="font-display text-3xl sm:text-5xl font-bold leading-tight text-[var(--koma-text)]">
                           {locale === "en"
-                            ? "Publish the first manga, webtoon, or visual novel on KOMA"
-                            : "Загрузите первое произведение в каталог KOMA"}
+                            ? "Publish manga, webtoons, visual novels & light novels on KOMA"
+                            : "Публикуйте мангу, вебтуны, визуальные новеллы и ранобэ"}
                         </h1>
                         <p className="text-xs sm:text-sm leading-relaxed text-[var(--koma-text-muted)]">
                           {locale === "en"
-                            ? "All demo placeholders have been cleared. Upload your real manga pages, vertical webtoon strips, or interactive chapters in Author Studio - they will immediately take center stage here."
-                            : "Тестовые тайтлы очищены. Загрузите реальные главы манги, манхвы или визуальной новеллы через Кабинет автора - опубликованные работы сразу появятся на главной витрине."}
+                            ? "Upload manga pages, vertical webtoon strips, branching visual novels, and light novels in Author Studio — published works immediately take center stage here."
+                            : "Загружайте мангу, вебтуны, визуальные новеллы и ранобэ через Кабинет автора — опубликованные работы сразу появятся на главной витрине."}
                         </p>
                       </div>
-                      <div className="relative z-10 flex flex-wrap items-center gap-3 pt-4">
-                        <Link
-                          to="/author"
-                          className="inline-flex h-11 items-center gap-2 rounded-full bg-[var(--koma-accent)] px-6 text-xs font-bold text-white shadow-lg transition-transform hover:scale-[1.02] hover:brightness-110"
-                        >
-                          <Sparkles className="h-3.5 w-3.5" />
-                          <span>
-                            {locale === "en" ? "Open Author Hub" : "Открыть кабинет автора"}
-                          </span>
-                        </Link>
-                        <Link
-                          to="/help"
-                          className="inline-flex h-11 items-center gap-2 rounded-full border border-[var(--koma-border-strong)] bg-[var(--koma-bg)]/80 px-5 text-xs font-semibold text-[var(--koma-text)] hover:border-[var(--koma-accent)] transition-colors"
-                        >
-                          <span>
-                            {locale === "en" ? "Community Rules" : "Правила публикации"}
-                          </span>
-                          <ArrowRight className="h-3.5 w-3.5" />
-                        </Link>
+                      <div className="relative z-10 space-y-3 pt-4">
+                        <div className="flex flex-wrap items-center gap-3">
+                          <Link
+                            to="/author"
+                            className="inline-flex h-11 items-center gap-2 rounded-full bg-[var(--koma-accent)] px-6 text-xs font-bold text-white shadow-lg transition-transform hover:scale-[1.02] hover:brightness-110"
+                          >
+                            <Sparkles className="h-3.5 w-3.5" />
+                            <span>
+                              {locale === "en" ? "Open Author Hub" : "Открыть кабинет автора"}
+                            </span>
+                          </Link>
+                          <Link
+                            to="/help"
+                            className="inline-flex h-11 items-center gap-2 rounded-full border border-[var(--koma-border-strong)] bg-[var(--koma-bg)]/80 px-5 text-xs font-semibold text-[var(--koma-text)] hover:border-[var(--koma-accent)] transition-colors"
+                          >
+                            <span>
+                              {locale === "en" ? "Community Rules" : "Правила публикации"}
+                            </span>
+                            <ArrowRight className="h-3.5 w-3.5" />
+                          </Link>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {(
+                            [
+                              ["manhwaScroll", locale === "en" ? "Webtoons" : "Вебтуны"],
+                              ["mangaPagedRtl", locale === "en" ? "Manga" : "Манга"],
+                              ["visualNovel", locale === "en" ? "Visual Novels" : "Новеллы"],
+                              ["lightNovel", locale === "en" ? "Light Novels" : "Ранобэ"],
+                            ] as const
+                          ).map(([fmt, lbl]) => (
+                            <Link
+                              key={fmt}
+                              to={`/catalog?format=${fmt}`}
+                              className="inline-flex items-center rounded-full border border-[var(--koma-border)] bg-[var(--koma-bg)]/70 px-3 py-1 text-[11px] font-semibold text-[var(--koma-text-muted)] hover:border-[var(--koma-accent)] hover:text-[var(--koma-text)] transition-colors"
+                            >
+                              {lbl}
+                            </Link>
+                          ))}
+                        </div>
                       </div>
                     </div>
                   )
@@ -1391,9 +1483,9 @@ export function LandingPage({
 
               {/* RIGHT 4 COLS: RANDOM PICKER + CONTINUE / START READING */}
               <div className="lg:col-span-4 flex flex-col gap-4">
-                {/* Top Card: Random Title Discovery */}
+                {/* Top Card: Random Title Discovery with Format Scope Switcher */}
                 <div
-                  className="relative overflow-hidden rounded-2xl border border-[var(--koma-border-strong)] bg-[var(--koma-surface)] p-5 shadow-sm"
+                  className="relative overflow-hidden rounded-2xl border border-[var(--koma-border-strong)] bg-[var(--koma-surface)] p-5 shadow-sm space-y-3"
                   style={{
                     backgroundImage:
                       "radial-gradient(rgba(140, 160, 150, 0.14) 1px, transparent 1px)",
@@ -1425,10 +1517,35 @@ export function LandingPage({
                       />
                     </div>
                   </div>
+
+                  {/* Mini Roulette Scope Switcher: All / Text / Graphic / Interactive */}
+                  <div className="grid grid-cols-4 gap-1 rounded-xl border border-[var(--koma-border)] bg-[var(--koma-bg)]/85 p-1 text-[10px] font-semibold">
+                    {(
+                      [
+                        ["all", locale === "en" ? "All" : "Всё"],
+                        ["text", locale === "en" ? "Prose" : "Ранобэ"],
+                        ["graphic", locale === "en" ? "Art" : "Графика"],
+                        ["interactive", locale === "en" ? "VN" : "Новеллы"],
+                      ] as const
+                    ).map(([sc, lbl]) => (
+                      <button
+                        key={sc}
+                        type="button"
+                        onClick={() => setRouletteScope(sc)}
+                        className={`rounded-lg py-1 px-1 transition-colors cursor-pointer ${
+                          rouletteScope === sc
+                            ? "bg-[var(--koma-ink-plate)] text-[var(--koma-ink-plate-fg)] shadow-xs"
+                            : "text-[var(--koma-text-muted)] hover:text-[var(--koma-text)]"
+                        }`}
+                      >
+                        {lbl}
+                      </button>
+                    ))}
+                  </div>
                 </div>
 
-                {/* Bottom Card: Continue Reading OR Starter Picks */}
-                <div className="flex flex-1 flex-col justify-between rounded-2xl border border-[var(--koma-border)] bg-[var(--koma-surface)] p-5 shadow-sm">
+                {/* Bottom Card: Continue Reading / Starter Picks / Quote of the Day (zero empty gap!) */}
+                <div className="flex flex-col rounded-2xl border border-[var(--koma-border)] bg-[var(--koma-surface)] p-5 shadow-sm space-y-3.5">
                   <div className="space-y-3">
                     <div>
                       <h2 className="font-bold text-sm">
@@ -1443,69 +1560,93 @@ export function LandingPage({
                       </p>
                     </div>
 
-                    <div className="space-y-2">
-                      {recentBookmarks.length > 0
-                        ? recentBookmarks.slice(0, 3).map((b) => (
-                            <Link
-                              key={b.slug}
-                              to={`/read/${b.slug}/${b.chapterSlug}`}
-                              className="group flex items-center gap-3 rounded-xl border border-transparent bg-[var(--koma-bg)]/70 p-2 transition-colors hover:border-[var(--koma-border-strong)]"
-                            >
-                              <CoverThumbnail
-                                url={b.coverUrl}
-                                thumbhash={b.coverThumbhash}
-                                alt={b.title}
-                                className="h-12 w-9 shrink-0 rounded-md"
-                              />
-                              <div className="min-w-0 flex-1">
-                                <div className="truncate text-xs font-bold group-hover:text-[var(--koma-accent)]">
-                                  {b.title}
+                    {recentBookmarks.length > 0 || starterPicks.length > 0 ? (
+                      <div className="space-y-2">
+                        {recentBookmarks.length > 0
+                          ? recentBookmarks.slice(0, 3).map((b) => (
+                              <Link
+                                key={b.slug}
+                                to={`/read/${b.slug}/${b.chapterSlug}`}
+                                className="group flex items-center gap-3 rounded-xl border border-transparent bg-[var(--koma-bg)]/70 p-2 transition-colors hover:border-[var(--koma-border-strong)]"
+                              >
+                                <CoverThumbnail
+                                  url={b.coverUrl}
+                                  thumbhash={b.coverThumbhash}
+                                  alt={b.title}
+                                  className="h-12 w-9 shrink-0 rounded-md"
+                                />
+                                <div className="min-w-0 flex-1">
+                                  <div className="truncate text-xs font-bold group-hover:text-[var(--koma-accent)]">
+                                    {b.title}
+                                  </div>
+                                  <div className="truncate text-[11px] text-[var(--koma-text-muted)]">
+                                    {t("stoppedAt")}: {b.nodeTitle}
+                                  </div>
                                 </div>
-                                <div className="truncate text-[11px] text-[var(--koma-text-muted)]">
-                                  {t("stoppedAt")}: {b.nodeTitle}
+                                <Play className="mr-1 h-3.5 w-3.5 shrink-0 text-[var(--koma-accent)]" />
+                              </Link>
+                            ))
+                          : starterPicks.map((p) => (
+                              <Link
+                                key={p.id}
+                                to={`/title/${p.slug}`}
+                                className="group flex items-center gap-3 rounded-xl border border-transparent bg-[var(--koma-bg)]/70 p-2 transition-colors hover:border-[var(--koma-border-strong)]"
+                              >
+                                <CoverThumbnail
+                                  url={p.coverUrl}
+                                  thumbhash={p.coverThumbhash}
+                                  alt={p.title}
+                                  className="h-12 w-9 shrink-0 rounded-md"
+                                />
+                                <div className="min-w-0 flex-1">
+                                  <div className="truncate text-xs font-bold group-hover:text-[var(--koma-accent)]">
+                                    {p.title}
+                                  </div>
+                                  <div className="truncate text-[11px] text-[var(--koma-text-muted)]">
+                                    {renderModeLabelLocalized(
+                                      p.primaryFormat,
+                                      locale,
+                                      false,
+                                    )}
+                                    {p.tags.length > 0
+                                      ? ` · ${p.tags
+                                          .slice(0, 2)
+                                          .map((tg) => formatGenreTag(tg, locale))
+                                          .join(" · ")}`
+                                      : ""}
+                                  </div>
                                 </div>
-                              </div>
-                              <Play className="mr-1 h-3.5 w-3.5 shrink-0 text-[var(--koma-accent)]" />
-                            </Link>
-                          ))
-                        : starterPicks.map((p) => (
-                            <Link
-                              key={p.id}
-                              to={`/title/${p.slug}`}
-                              className="group flex items-center gap-3 rounded-xl border border-transparent bg-[var(--koma-bg)]/70 p-2 transition-colors hover:border-[var(--koma-border-strong)]"
-                            >
-                              <CoverThumbnail
-                                url={p.coverUrl}
-                                thumbhash={p.coverThumbhash}
-                                alt={p.title}
-                                className="h-12 w-9 shrink-0 rounded-md"
-                              />
-                              <div className="min-w-0 flex-1">
-                                <div className="truncate text-xs font-bold group-hover:text-[var(--koma-accent)]">
-                                  {p.title}
-                                </div>
-                                <div className="truncate text-[11px] text-[var(--koma-text-muted)]">
-                                  {renderModeLabelLocalized(
-                                    p.primaryFormat,
-                                    locale,
-                                    false,
-                                  )}
-                                  {p.tags.length > 0
-                                    ? ` · ${p.tags
-                                        .slice(0, 2)
-                                        .map((tg) => formatGenreTag(tg, locale))
-                                        .join(" · ")}`
-                                    : ""}
-                                </div>
-                              </div>
-                            </Link>
-                          ))}
-                    </div>
+                              </Link>
+                            ))}
+                      </div>
+                    ) : null}
+
+                    {/* Quote / Scene of the Day in Literary Serif */}
+                    {quoteOfDay && (
+                      <Link
+                        to={quoteOfDay.to}
+                        className="block rounded-xl border border-[var(--koma-border)] bg-[var(--koma-bg)]/80 p-3 hover:border-[var(--koma-accent)] transition-colors space-y-1.5"
+                      >
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-[var(--koma-accent)]">
+                          {locale === "en" ? "Quote of the Day" : "Цитата / сцена дня"}
+                        </div>
+                        <p
+                          style={{ fontFamily: "'Georgia', 'Cambria', serif" }}
+                          className="line-clamp-3 text-xs italic leading-relaxed text-[var(--koma-text)]"
+                        >
+                          «{quoteOfDay.text}»
+                        </p>
+                        <div className="text-[10px] font-semibold text-[var(--koma-text-muted)] truncate">
+                          — {quoteOfDay.title}
+                          {quoteOfDay.chapterTitle ? ` · ${quoteOfDay.chapterTitle}` : ""}
+                        </div>
+                      </Link>
+                    )}
                   </div>
 
                   <Link
                     to="/catalog"
-                    className="mt-4 inline-flex h-10 w-full items-center justify-center gap-2 rounded-full bg-[var(--koma-ink-plate)] px-4 text-xs font-bold text-[var(--koma-ink-plate-fg)] transition-opacity hover:opacity-90"
+                    className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-full bg-[var(--koma-ink-plate)] px-4 text-xs font-bold text-[var(--koma-ink-plate-fg)] transition-opacity hover:opacity-90"
                   >
                     <span>{t("openCatalogBtn")}</span>
                     <ArrowRight className="h-3.5 w-3.5" />
@@ -1895,6 +2036,94 @@ export function LandingPage({
               ))}
             </div>
           </section>
+
+          {/* 7. DEDICATED LIGHT NOVEL / RANOBE BOOK SHELF (`Свежие главы ранобэ`) */}
+          {lightNovelShelf.length > 0 && (
+            <section className="mx-auto max-w-[1400px] px-4 pb-14 sm:px-8">
+              <div className="mb-4 flex items-end justify-between gap-3">
+                <div>
+                  <div className="text-[10px] font-bold uppercase tracking-[0.18em] text-[var(--koma-accent)]">
+                    {locale === "en" ? "LIGHT NOVELS · PROSE" : "РАНОБЭ И КНИГИ"}
+                  </div>
+                  <h2 className="font-display text-3xl font-bold">
+                    {locale === "en"
+                      ? "Fresh Light Novel Chapters"
+                      : "Свежие главы ранобэ"}
+                  </h2>
+                </div>
+                <Link
+                  to="/catalog?format=lightNovel"
+                  className="inline-flex items-center gap-1 border-b border-[var(--koma-accent)]/50 pb-0.5 text-xs font-semibold text-[var(--koma-text)] hover:text-[var(--koma-accent)]"
+                >
+                  <span>
+                    {locale === "en" ? "All Light Novels" : "Все ранобэ"}
+                  </span>
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </Link>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+                {lightNovelShelf.map((book) => (
+                  <Link
+                    key={book.id}
+                    to={`/title/${book.slug}`}
+                    className="group flex gap-4 rounded-2xl border border-[var(--koma-border)] bg-[var(--koma-surface)] p-3.5 hover:border-[var(--koma-accent)] transition-all shadow-sm"
+                  >
+                    <div className="relative aspect-[2/3] w-24 sm:w-28 shrink-0 overflow-hidden rounded-xl border border-[var(--koma-border)] bg-[var(--koma-bg)]">
+                      <CoverThumbnail
+                        url={book.coverUrl}
+                        thumbhash={book.coverThumbhash}
+                        alt={book.title}
+                        className="h-full w-full transition-transform duration-300 group-hover:scale-105"
+                      />
+                      {book.ageRating === "18+" && (
+                        <span className="absolute left-1.5 top-1.5 rounded bg-rose-600 px-1.5 py-0.5 font-graphic text-[9px] font-bold text-white">
+                          18+
+                        </span>
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1 flex flex-col justify-between gap-2">
+                      <div className="space-y-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                          <span className="rounded bg-[var(--koma-accent)]/15 px-1.5 py-0.5 font-bold text-[var(--koma-accent)]">
+                            {locale === "en" ? "Light Novel" : "Ранобэ"}
+                          </span>
+                          {book.tags.slice(0, 2).map((tg) => (
+                            <span
+                              key={tg}
+                              className="rounded border border-[var(--koma-border)] bg-[var(--koma-bg)] px-1.5 py-0.5 text-[var(--koma-text-muted)]"
+                            >
+                              {formatGenreTag(tg, locale)}
+                            </span>
+                          ))}
+                        </div>
+                        <h3 className="font-display text-lg font-bold leading-snug line-clamp-1 group-hover:text-[var(--koma-accent)]">
+                          {book.title}
+                        </h3>
+                        <p
+                          style={{ fontFamily: "'Georgia', 'Cambria', serif" }}
+                          className="text-xs leading-relaxed text-[var(--koma-text-muted)] line-clamp-3"
+                        >
+                          {book.synopsis ||
+                            (locale === "en"
+                              ? "Open the book to start reading from Chapter 1."
+                              : "Откройте страницу книги, чтобы начать чтение с первой главы.")}
+                        </p>
+                      </div>
+                      <div className="flex items-center justify-between text-[11px] text-[var(--koma-text-muted)]">
+                        <span className="truncate font-medium">
+                          {book.authorName}
+                        </span>
+                        <span className="shrink-0 font-mono-tech text-[10px] text-[var(--koma-accent)]">
+                          {locale === "en" ? "Read →" : "Читать →"}
+                        </span>
+                      </div>
+                    </div>
+                  </Link>
+                ))}
+              </div>
+            </section>
+          )}
         </>
       )}
 
@@ -1931,7 +2160,7 @@ export function LandingPage({
                 className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[var(--koma-border-strong)] bg-[var(--koma-surface)] px-3.5 text-xs font-semibold text-[var(--koma-text)] hover:border-[var(--koma-accent)]"
               >
                 <Award className="h-3.5 w-3.5 text-amber-400" />
-                <span>{locale === "en" ? "Comic Jams" : "Комикс-джемы"}</span>
+                <span>{locale === "en" ? "Story Jams" : "Стори-джемы"}</span>
               </Link>
             </div>
           </div>

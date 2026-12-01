@@ -136,6 +136,9 @@ export function JamsPage() {
   const setAuthModalOpen = useAuthStore((s) => s.setAuthModalOpen);
 
   const [jams, setJams] = useState<ComicJamDto[]>([]);
+  const [jamFormatFilter, setJamFormatFilter] = useState<
+    "all" | "lightNovel" | "visualNovel" | "comics"
+  >("all");
   const [selectedSlug, setSelectedSlug] = useState<string>("");
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState<string | null>(null);
@@ -152,6 +155,9 @@ export function JamsPage() {
   const [jamSlug, setJamSlug] = useState("");
   const [jamTheme, setJamTheme] = useState("");
   const [jamTagline, setJamTagline] = useState("");
+  const [jamTrack, setJamTrack] = useState<
+    "any" | "lightNovel" | "visualNovel" | "comics"
+  >("any");
   const [jamMinP, setJamMinP] = useState(8);
   const [jamMaxP, setJamMaxP] = useState(14);
   const [jamDays, setJamDays] = useState(14);
@@ -178,9 +184,28 @@ export function JamsPage() {
       .finally(() => setLoading(false));
   }, [user?.id]);
 
+  const filteredJams = useMemo(() => {
+    if (jamFormatFilter === "all") return jams;
+    return jams.filter((j) => {
+      const fmts = j.allowedFormats ?? [];
+      if (fmts.length === 0) return true;
+      if (jamFormatFilter === "lightNovel") return fmts.includes("lightNovel");
+      if (jamFormatFilter === "visualNovel")
+        return fmts.includes("visualNovel") || fmts.includes("hybridComic");
+      return (
+        fmts.includes("mangaPagedRtl") ||
+        fmts.includes("manhwaScroll") ||
+        fmts.includes("comicPagedLtr")
+      );
+    });
+  }, [jams, jamFormatFilter]);
+
   const rawActiveJam = useMemo(
-    () => jams.find((j) => j.slug === selectedSlug) ?? jams[0] ?? null,
-    [jams, selectedSlug],
+    () =>
+      filteredJams.find((j) => j.slug === selectedSlug) ??
+      filteredJams[0] ??
+      null,
+    [filteredJams, selectedSlug],
   );
   const activeJam = useMemo(
     () => (rawActiveJam ? localizeJam(rawActiveJam, isEn) : null),
@@ -279,16 +304,44 @@ export function JamsPage() {
       const cleanSlug =
         jamSlug.trim() ||
         `jam-${Math.random().toString(36).slice(2, 7)}`;
+      const allowedFormatsForTrack =
+        jamTrack === "lightNovel"
+          ? (["lightNovel"] as const)
+          : jamTrack === "visualNovel"
+            ? (["visualNovel", "hybridComic"] as const)
+            : jamTrack === "comics"
+              ? (["mangaPagedRtl", "manhwaScroll", "comicPagedLtr"] as const)
+              : ([
+                  "mangaPagedRtl",
+                  "comicPagedLtr",
+                  "manhwaScroll",
+                  "visualNovel",
+                  "lightNovel",
+                  "hybridComic",
+                ] as const);
+      const unitLabelRu =
+        jamTrack === "lightNovel"
+          ? "тыс. знаков"
+          : jamTrack === "visualNovel"
+            ? "минут / сцен"
+            : "страниц / полос";
+      const unitLabelEn =
+        jamTrack === "lightNovel"
+          ? "k chars"
+          : jamTrack === "visualNovel"
+            ? "min / scenes"
+            : "pages / strips";
       const updated = await createComicJamApi({
         slug: cleanSlug,
         title: jamTitle,
         theme: jamTheme,
         tagline: jamTagline,
         rulesSummary: isEn
-          ? `Original self-contained oneshot · ${jamMinP}–${jamMaxP} pages.`
-          : `Оригинальный законченный ваншот · ${jamMinP}–${jamMaxP} страниц.`,
+          ? `Original self-contained story · ${jamMinP}–${jamMaxP} ${unitLabelEn}.`
+          : `Оригинальная законченная история · ${jamMinP}–${jamMaxP} ${unitLabelRu}.`,
         pageLimitMin: jamMinP,
         pageLimitMax: jamMaxP,
+        allowedFormats: [...allowedFormatsForTrack],
         durationDays: jamDays,
         prizePool: jamPrize,
       });
@@ -323,6 +376,31 @@ export function JamsPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+            {/* Format Filter Pills (left of Find Coauthor) */}
+            <div className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-[var(--koma-border)] bg-[var(--koma-surface)] p-1 text-[11px] font-semibold">
+              {(
+                [
+                  ["all", tr("Все", "All")],
+                  ["lightNovel", tr("Ранобэ", "Light Novels")],
+                  ["visualNovel", tr("Новеллы", "VNs")],
+                  ["comics", tr("Манга и вебтуны", "Manga & Webtoons")],
+                ] as const
+              ).map(([fId, lbl]) => (
+                <button
+                  key={fId}
+                  type="button"
+                  onClick={() => setJamFormatFilter(fId)}
+                  className={`rounded-lg px-2.5 py-1 transition-colors cursor-pointer ${
+                    jamFormatFilter === fId
+                      ? "bg-[var(--koma-ink-plate)] text-[var(--koma-ink-plate-fg)]"
+                      : "text-[var(--koma-text-muted)] hover:text-[var(--koma-text)]"
+                  }`}
+                >
+                  {lbl}
+                </button>
+              ))}
+            </div>
+
             <Link to="/collabs" className="flex-1 sm:flex-initial min-w-[140px]">
               <Button
                 size="sm"
@@ -364,7 +442,7 @@ export function JamsPage() {
           <>
             {/* Horizontal Jam Switcher Pills (Clean, Scrollbar-Free) */}
             <div className="flex items-center gap-2 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-              {jams.map((rawJam) => {
+              {filteredJams.map((rawJam) => {
                 const j = localizeJam(rawJam, isEn);
                 const selected = j.slug === activeJam.slug;
                 return (
@@ -432,10 +510,45 @@ export function JamsPage() {
                   </span>
 
                   <span className="rounded-full border border-white/15 bg-black/30 px-2.5 py-1 sm:px-3 text-white/85">
-                    {tr(
-                      `Объём: ${activeJam.pageLimitMin}–${activeJam.pageLimitMax} стр.`,
-                      `Length: ${activeJam.pageLimitMin}–${activeJam.pageLimitMax} pp.`,
-                    )}
+                    {(() => {
+                      const fmts = activeJam.allowedFormats ?? [];
+                      const onlyLn =
+                        fmts.length === 1 && fmts[0] === "lightNovel";
+                      const onlyVn =
+                        fmts.length > 0 &&
+                        fmts.every(
+                          (f) => f === "visualNovel" || f === "hybridComic",
+                        );
+                      const unit = onlyLn
+                        ? tr("тыс. зн.", "k chars")
+                        : onlyVn
+                          ? tr("мин./сцен", "min/scenes")
+                          : tr("стр./полос", "pp./strips");
+                      return tr(
+                        `Объём: ${activeJam.pageLimitMin}–${activeJam.pageLimitMax} ${unit}`,
+                        `Length: ${activeJam.pageLimitMin}–${activeJam.pageLimitMax} ${unit}`,
+                      );
+                    })()}
+                  </span>
+
+                  <span className="rounded-full border border-amber-400/35 bg-amber-500/15 px-2.5 py-1 sm:px-3 font-semibold text-amber-200">
+                    {(() => {
+                      const fmts = activeJam.allowedFormats ?? [];
+                      if (fmts.length === 0 || fmts.length >= 4) {
+                        return tr("Любой формат", "Any Format");
+                      }
+                      if (fmts.length === 1 && fmts[0] === "lightNovel") {
+                        return tr("Ранобэ", "Light Novel");
+                      }
+                      if (
+                        fmts.every(
+                          (f) => f === "visualNovel" || f === "hybridComic",
+                        )
+                      ) {
+                        return tr("Визуальная новелла", "Visual Novel");
+                      }
+                      return tr("Манга / Вебтун", "Manga / Webtoon");
+                    })()}
                   </span>
                 </div>
 
@@ -839,10 +952,46 @@ export function JamsPage() {
               />
             </div>
 
+            <div>
+              <label className="block font-semibold mb-1">
+                {tr("Допустимый формат и единица объёма", "Allowed Format Track & Unit")}
+              </label>
+              <select
+                value={jamTrack}
+                onChange={(e) =>
+                  setJamTrack(
+                    e.target.value as
+                      | "any"
+                      | "lightNovel"
+                      | "visualNovel"
+                      | "comics",
+                  )
+                }
+                className="h-9 w-full rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)] px-2.5 text-xs"
+              >
+                <option value="any">
+                  {tr("Любой формат (манга, вебтун, новелла, ранобэ)", "Any format (all tracks)")}
+                </option>
+                <option value="lightNovel">
+                  {tr("Ранобэ (объём в тыс. знаков)", "Light Novel (length in k chars)")}
+                </option>
+                <option value="visualNovel">
+                  {tr("Визуальная новелла (объём в минутах / сценах)", "Visual Novel (min / scenes)")}
+                </option>
+                <option value="comics">
+                  {tr("Манга / Вебтун (объём в страницах / полосах)", "Manga / Webtoon (pages / strips)")}
+                </option>
+              </select>
+            </div>
+
             <div className="grid grid-cols-3 gap-2">
               <div>
                 <label className="block font-semibold mb-1">
-                  {tr("Мин. стр.", "Min. pages")}
+                  {jamTrack === "lightNovel"
+                    ? tr("Мин. (тыс. зн.)", "Min (k chars)")
+                    : jamTrack === "visualNovel"
+                      ? tr("Мин. (мин/сцен)", "Min (min)")
+                      : tr("Мин. стр.", "Min. pages")}
                 </label>
                 <input
                   type="number"
