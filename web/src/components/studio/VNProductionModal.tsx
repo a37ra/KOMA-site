@@ -12,7 +12,7 @@ import {
   Save,
   Upload,
 } from "lucide-react";
-import { fetchChapter } from "@/api/client";
+import { fetchChapter } from "@/lib/api";
 import {
   buildZipBlob,
   downloadBlob,

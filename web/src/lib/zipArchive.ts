@@ -113,9 +113,10 @@ export function buildZipBlob(entries: ZipEntryInput[]): Blob {
   ev.setUint32(16, offset, true);
   ev.setUint16(20, 0, true);
 
-  return new Blob([...localParts, ...centralParts, eocd], {
-    type: "application/zip",
-  });
+  return new Blob(
+    [...localParts, ...centralParts, eocd] as unknown as BlobPart[],
+    { type: "application/zip" },
+  );
 }
 
 export function naturalCompareFilenames(a: string, b: string): number {

@@ -7,20 +7,24 @@ import {
 } from "react-router-dom";
 import {
   AlertCircle,
+  Archive,
   ArrowDown,
   ArrowUp,
   BarChart3,
+  BookOpen,
   Bug,
   CalendarClock,
   Check,
   CheckCircle2,
   Copy,
   Download,
+  Eye,
   EyeOff,
   ExternalLink,
   Flag,
   GitBranch,
   Headphones,
+  Heart,
   ImagePlus,
   MoreHorizontal,
   Pencil,
@@ -29,6 +33,7 @@ import {
   Send,
   ShieldAlert,
   Star,
+  TrendingUp,
   Trash2,
   Upload,
   X,
@@ -63,6 +68,11 @@ import {
   getContentWarningsForFormat,
 } from "@/lib/genresAndDuration";
 import { renderModeLabelLocalized, useStudioLocale } from "@/lib/studioI18n";
+import {
+  buildZipBlob,
+  downloadBlob,
+  fetchAssetBytes,
+} from "@/lib/zipArchive";
 import { useAuthStore } from "@/store/authStore";
 import { AppShell } from "@/components/AppShell";
 import { CoverThumbnail, pickBestUrl } from "@/components/TiledArtwork";
@@ -127,6 +137,8 @@ function unitPluralLocalized(
     if (mode === "mangaPagedRtl") return `${count} ${count === 1 ? "p." : "pp."}`;
     if (mode === "manhwaScroll")
       return `${count} ${count === 1 ? "strip" : "strips"}`;
+    if (mode === "lightNovel")
+      return `${count} ${count === 1 ? "ep." : "eps."}`;
     if (mode === "comicPagedLtr" || mode === "hybridComic")
       return `${count} ${count === 1 ? "panel" : "panels"}`;
     return `${count} ${count === 1 ? "scene" : "scenes"}`;
@@ -139,6 +151,12 @@ function unitPluralLocalized(
     if (n1 === 1) return `${count} полоса`;
     if (n1 >= 2 && n1 <= 4) return `${count} полосы`;
     return `${count} полос`;
+  }
+  if (mode === "lightNovel") {
+    if (n > 10 && n < 20) return `${count} эпизодов`;
+    if (n1 === 1) return `${count} эпизод`;
+    if (n1 >= 2 && n1 <= 4) return `${count} эпизода`;
+    return `${count} эпизодов`;
   }
   if (mode === "comicPagedLtr" || mode === "hybridComic") {
     if (n > 10 && n < 20) return `${count} кадров`;
@@ -161,6 +179,8 @@ function funnelTitleForFormat(mode: RenderMode, isEn: boolean): string {
         return "Panel & Strip Read-Through";
       case "manhwaScroll":
         return "Scroll Strip Retention";
+      case "lightNovel":
+        return "Light Novel Episode Read-Through";
       default:
         return "Scene Retention Funnel";
     }
@@ -172,6 +192,8 @@ function funnelTitleForFormat(mode: RenderMode, isEn: boolean): string {
       return "Дочитываемость по кадрам и стрипам";
     case "manhwaScroll":
       return "Дочитываемость по полосам скролла";
+    case "lightNovel":
+      return "Дочитываемость эпизодов ранобэ";
     default:
       return "Воронка удержания по сценам";
   }
@@ -420,6 +442,53 @@ export function AuthorDashboardPage() {
     }
   };
 
+  const [zipBusy, setZipBusy] = useState(false);
+
+  const handleExportZip = async () => {
+    if (!detail || zipBusy) return;
+    setZipBusy(true);
+    try {
+      const bundle = await exportProjectBundle(detail.project.slug);
+      let json = JSON.stringify(bundle, null, 2);
+      const urls = Array.from(
+        new Set(json.match(/\/media\/[A-Za-z0-9_\-./%]+/g) ?? []),
+      );
+      const entries: { path: string; data: Uint8Array | string }[] = [];
+      let missing = 0;
+      for (const url of urls) {
+        const bytes = await fetchAssetBytes(url);
+        if (!bytes) {
+          missing++;
+          continue;
+        }
+        const rel = `media/${url.replace(/^\/media\//, "")}`;
+        entries.push({ path: rel, data: bytes });
+        json = json.split(url).join(`./${rel}`);
+      }
+      entries.unshift({ path: "project-backup.json", data: json });
+      downloadBlob(
+        `${detail.project.slug}-koma-backup.zip`,
+        buildZipBlob(entries),
+      );
+      setBackupMenuOpen(false);
+      showNotice(
+        tr(
+          `Полный бэкап с медиа готов (${urls.length - missing} файлов).`,
+          `Full media backup ready (${urls.length - missing} files).`,
+        ),
+      );
+    } catch (err) {
+      showNotice(
+        err instanceof Error
+          ? err.message
+          : tr("Ошибка выгрузки архива.", "Failed to export backup."),
+        "err",
+      );
+    } finally {
+      setZipBusy(false);
+    }
+  };
+
   const handleExportJson = async () => {
     if (!detail) return;
     try {
@@ -613,7 +682,32 @@ export function AuthorDashboardPage() {
   const isLinearFormat =
     detail?.project.primaryFormat === "mangaPagedRtl" ||
     detail?.project.primaryFormat === "comicPagedLtr" ||
-    detail?.project.primaryFormat === "manhwaScroll";
+    detail?.project.primaryFormat === "manhwaScroll" ||
+    detail?.project.primaryFormat === "lightNovel";
+
+  const portfolio = useMemo(() => {
+    const own = user?.isAdmin
+      ? myProjects.filter((p) => p.authorUsername === user.username)
+      : myProjects;
+    const views = own.reduce((s, p) => s + p.viewsCount, 0);
+    const likes = own.reduce((s, p) => s + p.likesCount, 0);
+    return {
+      works: own.length,
+      published: own.filter((p) => p.isPublished).length,
+      views,
+      likes,
+      conversion: views > 0 ? (likes / views) * 100 : 0,
+      best: [...own].sort((a, b) => b.viewsCount - a.viewsCount).slice(0, 3),
+    };
+  }, [myProjects, user]);
+
+  const chapterStats = useMemo(() => {
+    const chs = detail?.chapters ?? [];
+    const pub = chs.filter((c) => c.releaseStatus === "published").length;
+    const sched = chs.filter((c) => c.releaseStatus === "scheduled").length;
+    const units = chs.reduce((s, c) => s + (c.pageCount ?? 0), 0);
+    return { total: chs.length, pub, sched, draft: chs.length - pub - sched, units };
+  }, [detail?.chapters]);
   const showChoiceAnalytics =
     !isLinearFormat || (analytics?.choiceDistribution?.length ?? 0) > 0;
 
@@ -1248,6 +1342,22 @@ export function AuthorDashboardPage() {
                                     )}
                                   </span>
                                 </button>
+                                <button
+                                  type="button"
+                                  disabled={zipBusy}
+                                  onClick={handleExportZip}
+                                  className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left font-medium hover:bg-[var(--koma-surface)] disabled:opacity-50 cursor-pointer"
+                                >
+                                  <Archive className="h-3.5 w-3.5 text-[var(--koma-accent)]" />
+                                  <span>
+                                    {zipBusy
+                                      ? tr("Собираем архив...", "Building archive...")
+                                      : tr(
+                                          "Полный бэкап с медиа (.zip)",
+                                          "Full Backup with Media (.zip)",
+                                        )}
+                                  </span>
+                                </button>
                                 <label className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-3 py-2 text-left font-medium hover:bg-[var(--koma-surface)]">
                                   <Upload className="h-3.5 w-3.5 text-[var(--koma-accent)]" />
                                   <span>
@@ -1760,6 +1870,116 @@ export function AuthorDashboardPage() {
                             </Button>
                           </div>
                         </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* ==============================================================
+                   2b. CREATOR ANALYTICS (portfolio + selected work)
+                   ============================================================== */}
+                <div className="rounded-xl border border-[var(--koma-border)] bg-[var(--koma-surface)] p-4 sm:p-5 space-y-4 text-xs">
+                  <h3 className="flex items-center gap-2 font-display text-xl sm:text-2xl font-bold">
+                    <TrendingUp className="h-5 w-5 text-[var(--koma-accent)]" />
+                    {tr("Авторская статистика", "Creator Analytics")}
+                  </h3>
+
+                  <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+                    {[
+                      {
+                        icon: <Eye className="h-3.5 w-3.5" />,
+                        label: tr("Просмотры (все работы)", "Views (all works)"),
+                        value: portfolio.views.toLocaleString(isEn ? "en-US" : "ru-RU"),
+                      },
+                      {
+                        icon: <Heart className="h-3.5 w-3.5" />,
+                        label: tr("Лайки (все работы)", "Likes (all works)"),
+                        value: portfolio.likes.toLocaleString(isEn ? "en-US" : "ru-RU"),
+                      },
+                      {
+                        icon: <BarChart3 className="h-3.5 w-3.5" />,
+                        label: tr("Лайков на 100 просмотров", "Likes per 100 views"),
+                        value: portfolio.conversion.toFixed(1),
+                      },
+                      {
+                        icon: <BookOpen className="h-3.5 w-3.5" />,
+                        label: tr("В каталоге / всего", "Published / total"),
+                        value: `${portfolio.published} / ${portfolio.works}`,
+                      },
+                    ].map((k) => (
+                      <div
+                        key={k.label}
+                        className="rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)] p-3"
+                      >
+                        <div className="flex items-center gap-1.5 text-[11px] text-[var(--koma-text-muted)]">
+                          <span className="text-[var(--koma-accent)]">{k.icon}</span>
+                          <span className="truncate">{k.label}</span>
+                        </div>
+                        <div className="mt-1 font-graphic text-xl sm:text-2xl font-bold">
+                          {k.value}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                    <div className="rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)] p-3 space-y-2">
+                      <div className="font-semibold">
+                        {tr("Выбранная работа: главы", "Selected work: chapters")}
+                      </div>
+                      <div className="flex flex-wrap gap-2 text-[11px]">
+                        <span className="rounded bg-emerald-500/15 px-2 py-0.5 text-emerald-400">
+                          {tr("Опубликовано", "Published")}: {chapterStats.pub}
+                        </span>
+                        <span className="rounded bg-sky-500/15 px-2 py-0.5 text-sky-300">
+                          {tr("По таймеру", "Scheduled")}: {chapterStats.sched}
+                        </span>
+                        <span className="rounded bg-[var(--koma-surface)] px-2 py-0.5 text-[var(--koma-text-muted)]">
+                          {tr("Черновики", "Drafts")}: {chapterStats.draft}
+                        </span>
+                      </div>
+                      <div className="text-[var(--koma-text-muted)]">
+                        {tr("Объём всего:", "Total volume:")}{" "}
+                        <strong className="text-[var(--koma-text)]">
+                          {unitPluralLocalized(
+                            chapterStats.units,
+                            detail.project.primaryFormat,
+                            isEn,
+                          )}
+                        </strong>
+                        {" · "}
+                        {tr("глав", "chapters")}: {chapterStats.total}
+                      </div>
+                    </div>
+
+                    <div className="rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)] p-3 space-y-2">
+                      <div className="font-semibold">
+                        {tr("Топ работ по просмотрам", "Top works by views")}
+                      </div>
+                      {portfolio.best.length === 0 ? (
+                        <p className="text-[var(--koma-text-muted)]">
+                          {tr("Пока нет данных.", "No data yet.")}
+                        </p>
+                      ) : (
+                        portfolio.best.map((p) => {
+                          const top = Math.max(1, portfolio.best[0].viewsCount);
+                          return (
+                            <div key={p.id} className="space-y-1">
+                              <div className="flex justify-between gap-2">
+                                <span className="truncate">{p.title}</span>
+                                <span className="shrink-0 font-mono-tech text-[var(--koma-text-muted)]">
+                                  {p.viewsCount}
+                                </span>
+                              </div>
+                              <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--koma-surface)]">
+                                <div
+                                  className="h-full bg-[var(--koma-accent)]"
+                                  style={{ width: `${(p.viewsCount / top) * 100}%` }}
+                                />
+                              </div>
+                            </div>
+                          );
+                        })
                       )}
                     </div>
                   </div>
