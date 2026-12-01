@@ -651,12 +651,16 @@ export function ProfilePage() {
         coverUrl: readingEntry.coverUrl,
         coverThumbhash: readingEntry.coverThumbhash,
         primaryFormat: readingEntry.primaryFormat,
+        shelfLabel: formatShelfLabel(readingEntry.shelf, locale),
+        hasLocalProgress: Boolean(localBm),
         subtitle: localBm
           ? localBm.nodeTitle
-          : tr("В процессе чтения", "Currently reading"),
-        href: localBm
-          ? `/read/${readingEntry.projectSlug}/${localBm.chapterSlug}`
-          : `/read/${readingEntry.projectSlug}`,
+          : formatShelfLabel(readingEntry.shelf, locale),
+        href: isOwnProfile
+          ? localBm
+            ? `/read/${readingEntry.projectSlug}/${localBm.chapterSlug}`
+            : `/read/${readingEntry.projectSlug}`
+          : `/title/${readingEntry.projectSlug}`,
         progressPct: localBm
           ? Math.max(15, Math.round((localBm.scrollPercent || 0.52) * 100))
           : 38,
@@ -674,6 +678,8 @@ export function ProfilePage() {
           coverUrl: latest.coverUrl,
           coverThumbhash: latest.coverThumbhash,
           primaryFormat: "visualNovel" as const,
+          shelfLabel: formatShelfLabel("reading", locale),
+          hasLocalProgress: true,
           subtitle: latest.nodeTitle,
           href: `/read/${latest.slug}/${latest.chapterSlug}`,
           progressPct: Math.max(
@@ -692,17 +698,19 @@ export function ProfilePage() {
         coverUrl: firstCompleted.coverUrl,
         coverThumbhash: firstCompleted.coverThumbhash,
         primaryFormat: firstCompleted.primaryFormat,
+        shelfLabel: formatShelfLabel(firstCompleted.shelf, locale),
+        hasLocalProgress: false,
         subtitle: formatShelfLabel(firstCompleted.shelf, locale),
         href: `/title/${firstCompleted.projectSlug}`,
         progressPct: firstCompleted.shelf === "completed" ? 100 : 25,
       };
     }
     return null;
-  }, [data, isOwnProfile, localBookmarksMap, locale, tr]);
+  }, [data, isOwnProfile, localBookmarksMap, locale]);
 
-  // GitHub-style 20-week (140-day) Reading Activity Heatmap
+  // GitHub-style 26-week (182-day) compact full-width Reading Activity Heatmap
   const heatmapData = useMemo(() => {
-    const days = 140;
+    const days = 182;
     const today = new Date();
     today.setHours(0, 0, 0, 0);
     const countsByDay = new Map<string, number>();
@@ -1085,16 +1093,16 @@ export function ProfilePage() {
                 ============================================================== */}
             {tab === "shelf" && (
               <div className="space-y-10">
-                {/* LIVE ACTIVITY BENTO: Top-aligned "Сейчас читает" + Full-Width 20-Col Reading Heatmap */}
-                <section className="grid grid-cols-1 gap-5 lg:grid-cols-12 items-stretch">
-                  {/* Top-Aligned "Currently Reading" Card (5 cols — zero vertical gap!) */}
-                  <div className="lg:col-span-5 rounded-2xl border border-[var(--koma-border-strong)] bg-[var(--koma-surface)] p-5 shadow-md flex flex-col justify-start gap-3.5">
+                {/* LIVE ACTIVITY BENTO: Compact "Сейчас читает" + Sleeker 26-Col Reading Heatmap */}
+                <section className="grid grid-cols-1 gap-4 lg:grid-cols-12 items-stretch">
+                  {/* Top-Aligned "Currently Reading" Card (5 cols) */}
+                  <div className="lg:col-span-5 rounded-2xl border border-[var(--koma-border-strong)] bg-[var(--koma-surface)] p-4 shadow-md flex flex-col justify-start gap-3">
                     <div className="flex items-center justify-between gap-2">
                       <span className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[var(--koma-accent)]">
                         <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
                         {tr("Сейчас читает", "Currently Reading")}
                       </span>
-                      {currentlyReading && (
+                      {currentlyReading && isOwnProfile && (
                         <span className="font-mono-tech text-xs font-bold text-[var(--koma-text)]">
                           {currentlyReading.progressPct}%
                         </span>
@@ -1102,12 +1110,12 @@ export function ProfilePage() {
                     </div>
 
                     {currentlyReading ? (
-                      <div className="flex flex-1 flex-col justify-between gap-3.5 rounded-xl border border-[var(--koma-border)] bg-[var(--koma-bg)]/80 p-3.5">
+                      <div className="flex flex-1 flex-col justify-between gap-3 rounded-xl border border-[var(--koma-border)] bg-[var(--koma-bg)]/80 p-3">
                         <Link
                           to={currentlyReading.href}
-                          className="group flex items-start gap-3.5"
+                          className="group flex items-start gap-3"
                         >
-                          <div className="h-24 w-17 shrink-0 overflow-hidden rounded-lg border border-[var(--koma-border-strong)] bg-[var(--koma-surface)] shadow-md">
+                          <div className="h-20 w-14 shrink-0 overflow-hidden rounded-lg border border-[var(--koma-border-strong)] bg-[var(--koma-surface)] shadow-md">
                             <CoverThumbnail
                               url={currentlyReading.coverUrl}
                               thumbhash={currentlyReading.coverThumbhash}
@@ -1115,37 +1123,47 @@ export function ProfilePage() {
                               className="h-full w-full transition-transform duration-300 group-hover:scale-105"
                             />
                           </div>
-                          <div className="min-w-0 flex-1 space-y-1.5">
-                            <span className="inline-flex rounded-md border border-[var(--koma-border)] bg-[var(--koma-surface)] px-2 py-0.5 text-[11px] font-medium text-[var(--koma-text-muted)]">
-                              {renderModeLabelLocalized(
-                                currentlyReading.primaryFormat,
-                                locale,
-                                false,
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="inline-flex rounded-md border border-[var(--koma-border)] bg-[var(--koma-surface)] px-2 py-0.5 text-[10px] font-medium text-[var(--koma-text-muted)]">
+                                {renderModeLabelLocalized(
+                                  currentlyReading.primaryFormat,
+                                  locale,
+                                  false,
+                                )}
+                              </span>
+                              {!isOwnProfile && (
+                                <span className="inline-flex rounded-md bg-[var(--koma-accent)]/15 px-2 py-0.5 text-[10px] font-semibold text-[var(--koma-accent)]">
+                                  {currentlyReading.shelfLabel}
+                                </span>
                               )}
-                            </span>
-                            <div className="truncate font-display text-xl font-bold leading-tight text-[var(--koma-text)] group-hover:text-[var(--koma-accent)] transition-colors">
+                            </div>
+                            <div className="truncate font-display text-lg sm:text-xl font-bold leading-tight text-[var(--koma-text)] group-hover:text-[var(--koma-accent)] transition-colors">
                               {currentlyReading.title}
                             </div>
                             <div className="truncate text-xs text-[var(--koma-text-muted)]">
-                              {tr("Остановились на:", "Stopped at:")}{" "}
-                              <span className="text-[var(--koma-text)]/90 font-medium">
-                                {currentlyReading.subtitle}
-                              </span>
+                              {isOwnProfile && currentlyReading.hasLocalProgress ? (
+                                <>
+                                  {tr("Остановились на:", "Stopped at:")}{" "}
+                                  <span className="text-[var(--koma-text)]/90 font-medium">
+                                    {currentlyReading.subtitle}
+                                  </span>
+                                </>
+                              ) : (
+                                <>
+                                  {tr("Автор:", "By:")}{" "}
+                                  <span className="text-[var(--koma-text)]/90 font-medium">
+                                    {currentlyReading.authorName}
+                                  </span>
+                                </>
+                              )}
                             </div>
                           </div>
                         </Link>
 
-                        <div className="space-y-2.5 pt-1">
-                          <div className="space-y-1">
-                            <div className="flex items-center justify-between text-[11px] text-[var(--koma-text-muted)]">
-                              <span>
-                                {tr("Прогресс главы", "Chapter progress")}
-                              </span>
-                              <span className="font-mono-tech font-bold text-[var(--koma-text)]">
-                                {currentlyReading.progressPct}%
-                              </span>
-                            </div>
-                            <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--koma-border)]">
+                        {isOwnProfile ? (
+                          <div className="space-y-2 pt-0.5">
+                            <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--koma-border)]">
                               <div
                                 style={{
                                   width: `${currentlyReading.progressPct}%`,
@@ -1154,19 +1172,31 @@ export function ProfilePage() {
                                 className="h-full rounded-full transition-all"
                               />
                             </div>
+                            <Link
+                              to={currentlyReading.href}
+                              className="inline-flex h-8.5 w-full items-center justify-center gap-2 rounded-xl bg-[var(--koma-accent)] px-4 text-xs font-bold text-[var(--koma-accent-fg)] shadow-sm transition-transform hover:scale-[1.01] hover:brightness-110"
+                            >
+                              <Play className="h-3.5 w-3.5 fill-current" />
+                              <span>
+                                {tr("Продолжить чтение", "Continue reading")}
+                              </span>
+                              <ArrowRight className="h-3.5 w-3.5" />
+                            </Link>
                           </div>
-
-                          <Link
-                            to={currentlyReading.href}
-                            className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-xl bg-[var(--koma-accent)] px-4 text-xs font-bold text-[var(--koma-accent-fg)] shadow-sm transition-transform hover:scale-[1.01] hover:brightness-110"
-                          >
-                            <Play className="h-3.5 w-3.5 fill-current" />
-                            <span>
-                              {tr("Продолжить чтение", "Continue reading")}
+                        ) : (
+                          <div className="flex items-center justify-between border-t border-[var(--koma-border)]/70 pt-2.5 text-xs">
+                            <span className="text-[var(--koma-text-muted)]">
+                              {tr("В списке читателя", "On reader's shelf")}
                             </span>
-                            <ArrowRight className="h-3.5 w-3.5" />
-                          </Link>
-                        </div>
+                            <Link
+                              to={`/title/${currentlyReading.slug}`}
+                              className="inline-flex items-center gap-1 font-semibold text-[var(--koma-accent)] hover:underline"
+                            >
+                              <span>{tr("Открыть тайтл", "View title")}</span>
+                              <ArrowRight className="h-3.5 w-3.5" />
+                            </Link>
+                          </div>
+                        )}
                       </div>
                     ) : (
                       <div className="flex flex-1 items-center justify-between gap-3 rounded-xl border border-dashed border-[var(--koma-border)] bg-[var(--koma-bg)]/50 p-4 text-xs text-[var(--koma-text-muted)]">
@@ -1176,19 +1206,21 @@ export function ProfilePage() {
                             "No active read selected yet.",
                           )}
                         </span>
-                        <Link
-                          to="/catalog"
-                          className="inline-flex items-center gap-1 font-bold text-[var(--koma-accent)] hover:underline"
-                        >
-                          {tr("В каталог", "Catalog")}
-                          <ArrowRight className="h-3.5 w-3.5" />
-                        </Link>
+                        {isOwnProfile && (
+                          <Link
+                            to="/catalog"
+                            className="inline-flex items-center gap-1 font-bold text-[var(--koma-accent)] hover:underline"
+                          >
+                            {tr("В каталог", "Catalog")}
+                            <ArrowRight className="h-3.5 w-3.5" />
+                          </Link>
+                        )}
                       </div>
                     )}
                   </div>
 
-                  {/* Full-Width 20-Column GitHub-Style Reading Activity Heatmap (7 cols) */}
-                  <div className="lg:col-span-7 rounded-2xl border border-[var(--koma-border)] bg-[var(--koma-surface)] p-5 shadow-md flex flex-col justify-between gap-3.5">
+                  {/* Compact Full-Width 26-Column GitHub-Style Reading Activity Heatmap (7 cols) */}
+                  <div className="lg:col-span-7 rounded-2xl border border-[var(--koma-border)] bg-[var(--koma-surface)] p-4 shadow-md flex flex-col justify-between gap-2.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
                         <CalendarDays className="h-4 w-4 text-[var(--koma-accent)]" />
@@ -1220,9 +1252,9 @@ export function ProfilePage() {
 
                     <div
                       style={{
-                        gridTemplateColumns: "repeat(20, minmax(0, 1fr))",
+                        gridTemplateColumns: "repeat(26, minmax(0, 1fr))",
                       }}
-                      className="grid grid-flow-col grid-rows-7 gap-1.5 w-full"
+                      className="grid grid-flow-col grid-rows-7 gap-1 w-full"
                       role="img"
                       aria-label={tr(
                         "Тепловая карта активности чтения",
@@ -1251,20 +1283,20 @@ export function ProfilePage() {
                                   )
                                 : tr("Нет записей", "No activity")
                             }`}
-                            className={`aspect-square w-full rounded-[4px] transition-transform hover:scale-115 ${bg}`}
+                            className={`aspect-square w-full rounded-[3px] transition-transform hover:scale-120 ${bg}`}
                           />
                         );
                       })}
                     </div>
 
-                    <div className="flex items-center justify-between text-xs text-[var(--koma-text-muted)]">
-                      <span>{tr("Последние 20 недель", "Last 20 weeks")}</span>
+                    <div className="flex items-center justify-between text-[11px] text-[var(--koma-text-muted)]">
+                      <span>{tr("Последние 6 месяцев", "Last 6 months")}</span>
                       <div className="flex items-center gap-1.5">
                         <span>{tr("Меньше", "Less")}</span>
-                        <span className="h-3 w-3 rounded-[3px] border border-[var(--koma-border)] bg-[var(--koma-bg)]" />
-                        <span className="h-3 w-3 rounded-[3px] bg-[var(--koma-accent)]/35" />
-                        <span className="h-3 w-3 rounded-[3px] bg-[var(--koma-accent)]/65" />
-                        <span className="h-3 w-3 rounded-[3px] bg-[var(--koma-accent)]" />
+                        <span className="h-2.5 w-2.5 rounded-[2px] border border-[var(--koma-border)] bg-[var(--koma-bg)]" />
+                        <span className="h-2.5 w-2.5 rounded-[2px] bg-[var(--koma-accent)]/35" />
+                        <span className="h-2.5 w-2.5 rounded-[2px] bg-[var(--koma-accent)]/65" />
+                        <span className="h-2.5 w-2.5 rounded-[2px] bg-[var(--koma-accent)]" />
                         <span>{tr("Больше", "More")}</span>
                       </div>
                     </div>
@@ -1470,7 +1502,7 @@ export function ProfilePage() {
                       )}
                     </div>
                   ) : (
-                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                    <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
                       {effectiveShowcase.map((item, idx) => {
                         const blur =
                           item.ageRating === "18+" && !showAdultThumbnails;
@@ -1480,11 +1512,11 @@ export function ProfilePage() {
                           return (
                             <article
                               key={item.projectSlug}
-                              className="group relative sm:col-span-2 flex flex-col sm:flex-row gap-5 overflow-hidden rounded-2xl border border-[var(--koma-border-strong)] bg-gradient-to-br from-[var(--koma-surface)] via-[var(--koma-surface-elevated)]/65 to-[var(--koma-bg)] p-5 shadow-lg transition-all duration-300 hover:-translate-y-1 hover:border-[var(--koma-accent)]/70"
+                              className="group relative sm:col-span-2 flex flex-col sm:flex-row gap-4 overflow-hidden rounded-2xl border border-[var(--koma-border-strong)] bg-gradient-to-br from-[var(--koma-surface)] via-[var(--koma-surface-elevated)]/65 to-[var(--koma-bg)] p-4 shadow-md transition-all duration-300 hover:-translate-y-0.5 hover:border-[var(--koma-accent)]/70"
                             >
                               <Link
                                 to={`/title/${item.projectSlug}`}
-                                className="relative block aspect-[3/4] w-40 sm:w-44 shrink-0 overflow-hidden rounded-xl border border-[var(--koma-border-strong)] bg-[var(--koma-bg)] shadow-xl transition-transform duration-300 -rotate-1 group-hover:rotate-0 group-hover:scale-[1.03]"
+                                className="relative block aspect-[3/4] w-28 sm:w-32 shrink-0 overflow-hidden rounded-xl border border-[var(--koma-border-strong)] bg-[var(--koma-bg)] shadow-lg transition-transform duration-300 -rotate-1 group-hover:rotate-0 group-hover:scale-[1.03]"
                               >
                                 <CoverThumbnail
                                   url={item.coverUrl}
@@ -1494,14 +1526,14 @@ export function ProfilePage() {
                                     blur ? "blur-xl scale-110 opacity-55" : ""
                                   }`}
                                 />
-                                <span className="absolute left-2 top-2 rounded-full bg-[var(--koma-accent)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--koma-accent-fg)] shadow">
-                                  #1 {tr("Фаворит", "Top Pick")}
+                                <span className="absolute left-1.5 top-1.5 rounded-full bg-[var(--koma-accent)] px-2 py-0.5 text-[10px] font-bold text-[var(--koma-accent-fg)] shadow">
+                                  #1
                                 </span>
                               </Link>
 
-                              <div className="min-w-0 flex-1 flex flex-col justify-between gap-3">
-                                <div className="space-y-2.5">
-                                  <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                              <div className="min-w-0 flex-1 flex flex-col justify-between gap-2.5">
+                                <div className="space-y-1.5">
+                                  <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
                                     <span className="rounded-md bg-[var(--koma-accent)]/15 px-2 py-0.5 font-semibold text-[var(--koma-accent)]">
                                       {renderModeLabelLocalized(
                                         item.primaryFormat,
@@ -1517,7 +1549,7 @@ export function ProfilePage() {
                                   </div>
                                   <Link
                                     to={`/title/${item.projectSlug}`}
-                                    className="block font-display text-2xl sm:text-3xl font-bold leading-tight group-hover:text-[var(--koma-accent)] transition-colors"
+                                    className="block truncate font-display text-xl sm:text-2xl font-bold leading-tight group-hover:text-[var(--koma-accent)] transition-colors"
                                   >
                                     {item.projectTitle}
                                   </Link>
@@ -1525,10 +1557,10 @@ export function ProfilePage() {
                                     {item.authorName}
                                   </div>
                                   {item.personalNote && (
-                                    <blockquote className="relative rounded-xl border border-[var(--koma-border)] bg-[var(--koma-bg)]/85 pl-5 pr-4 py-3 font-serif text-sm italic leading-relaxed text-[var(--koma-text)]">
+                                    <blockquote className="relative rounded-xl border border-[var(--koma-border)] bg-[var(--koma-bg)]/85 pl-5 pr-3 py-2 font-serif text-xs italic leading-relaxed text-[var(--koma-text)] line-clamp-2">
                                       <span
                                         aria-hidden
-                                        className="pointer-events-none absolute -top-2 left-2 font-display text-3xl font-black leading-none text-[var(--koma-accent)]/60"
+                                        className="pointer-events-none absolute -top-1.5 left-1.5 font-display text-2xl font-black leading-none text-[var(--koma-accent)]/60"
                                       >
                                         “
                                       </span>
@@ -1539,7 +1571,7 @@ export function ProfilePage() {
 
                                 <Link
                                   to={`/title/${item.projectSlug}`}
-                                  className="inline-flex items-center gap-1.5 text-xs font-bold text-[var(--koma-accent)] hover:underline"
+                                  className="inline-flex items-center gap-1 text-xs font-bold text-[var(--koma-accent)] hover:underline"
                                 >
                                   <span>{tr("Открыть произведение", "Open title")}</span>
                                   <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
@@ -1552,12 +1584,12 @@ export function ProfilePage() {
                         return (
                           <article
                             key={item.projectSlug}
-                            className="group flex flex-col justify-between rounded-2xl border border-[var(--koma-border)] bg-[var(--koma-surface)] p-3.5 shadow-md transition-all duration-300 hover:-translate-y-1 hover:border-[var(--koma-accent)]/65 hover:shadow-xl"
+                            className="group flex flex-col justify-between rounded-2xl border border-[var(--koma-border)] bg-[var(--koma-surface)] p-3 shadow-md transition-all duration-300 hover:-translate-y-0.5 hover:border-[var(--koma-accent)]/65 hover:shadow-lg"
                           >
-                            <div>
+                            <div className="flex items-start gap-3">
                               <Link
                                 to={`/title/${item.projectSlug}`}
-                                className="relative block aspect-[3/4] w-full overflow-hidden rounded-xl border border-[var(--koma-border)] bg-[var(--koma-bg)] shadow-sm transition-transform duration-300 group-hover:rotate-[0.6deg]"
+                                className="relative block aspect-[3/4] w-20 shrink-0 overflow-hidden rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)] shadow-sm transition-transform duration-300 group-hover:rotate-[0.6deg]"
                               >
                                 <CoverThumbnail
                                   url={item.coverUrl}
@@ -1567,34 +1599,31 @@ export function ProfilePage() {
                                     blur ? "blur-xl scale-110 opacity-55" : ""
                                   }`}
                                 />
-                                <span className="absolute left-2 top-2 rounded bg-black/80 px-2 py-0.5 text-[11px] font-semibold text-white backdrop-blur-xs">
+                              </Link>
+
+                              <div className="min-w-0 flex-1 space-y-1">
+                                <span className="inline-block rounded bg-[var(--koma-bg)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--koma-text-muted)]">
                                   {renderModeLabelLocalized(
                                     item.primaryFormat,
                                     locale,
                                     false,
                                   )}
                                 </span>
-                                {item.jamBadge && (
-                                  <span className="absolute bottom-2 left-2 rounded bg-amber-500/95 px-2 py-0.5 text-[11px] font-bold text-black shadow">
-                                    {tr("🏆 Джем", "🏆 Jam")}
-                                  </span>
-                                )}
-                              </Link>
-
-                              <Link
-                                to={`/title/${item.projectSlug}`}
-                                className="mt-3 block truncate font-display text-xl font-bold leading-snug group-hover:text-[var(--koma-accent)] transition-colors"
-                              >
-                                {item.projectTitle}
-                              </Link>
-                              <div className="truncate text-xs text-[var(--koma-text-muted)]">
-                                {item.authorName}
+                                <Link
+                                  to={`/title/${item.projectSlug}`}
+                                  className="block line-clamp-2 font-display text-lg font-bold leading-snug group-hover:text-[var(--koma-accent)] transition-colors"
+                                >
+                                  {item.projectTitle}
+                                </Link>
+                                <div className="truncate text-[11px] text-[var(--koma-text-muted)]">
+                                  {item.authorName}
+                                </div>
                               </div>
                             </div>
 
                             {item.personalNote && (
-                              <div className="mt-3 rounded-xl border border-[var(--koma-border)] bg-[var(--koma-bg)] p-2.5 text-xs italic leading-snug text-[var(--koma-text)]/95">
-                                <Quote className="mb-1 inline h-3.5 w-3.5 text-[var(--koma-accent)] mr-1" />
+                              <div className="mt-2.5 rounded-xl border border-[var(--koma-border)] bg-[var(--koma-bg)] px-2.5 py-2 text-xs italic leading-snug text-[var(--koma-text)]/95 line-clamp-2">
+                                <Quote className="mb-0.5 inline h-3 w-3 text-[var(--koma-accent)] mr-1" />
                                 «{item.personalNote}»
                               </div>
                             )}
@@ -1602,7 +1631,7 @@ export function ProfilePage() {
                         );
                       })}
 
-                      {/* Dashed "+ Добавить любимое" slots fill the 4-col row cleanly (zero empty void!) */}
+                      {/* Compact dashed "+ Добавить любимое" slots fill the row cleanly */}
                       {isOwnProfile &&
                         effectiveShowcase.length < 3 &&
                         Array.from({
@@ -1612,18 +1641,18 @@ export function ProfilePage() {
                             key={`fav-slot-${slotIdx}`}
                             type="button"
                             onClick={handleOpenEditShowcase}
-                            className="group flex min-h-[240px] flex-col items-center justify-center gap-2.5 rounded-2xl border-2 border-dashed border-[var(--koma-border-strong)]/70 bg-[var(--koma-surface)]/45 p-6 text-center transition-all hover:border-[var(--koma-accent)] hover:bg-[var(--koma-surface)] cursor-pointer"
+                            className="group flex min-h-[168px] flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-[var(--koma-border-strong)]/70 bg-[var(--koma-surface)]/45 p-4 text-center transition-all hover:border-[var(--koma-accent)] hover:bg-[var(--koma-surface)] cursor-pointer"
                           >
-                            <span className="flex h-11 w-11 items-center justify-center rounded-full border border-[var(--koma-border-strong)] bg-[var(--koma-bg)] text-[var(--koma-text-muted)] transition-transform group-hover:scale-110 group-hover:border-[var(--koma-accent)] group-hover:text-[var(--koma-accent)]">
-                              <Plus className="h-5 w-5" />
+                            <span className="flex h-9 w-9 items-center justify-center rounded-full border border-[var(--koma-border-strong)] bg-[var(--koma-bg)] text-[var(--koma-text-muted)] transition-transform group-hover:scale-110 group-hover:border-[var(--koma-accent)] group-hover:text-[var(--koma-accent)]">
+                              <Plus className="h-4 w-4" />
                             </span>
                             <div className="text-xs font-bold text-[var(--koma-text)]">
                               {tr("Добавить любимое", "Add favorite")}
                             </div>
-                            <p className="max-w-[180px] text-[11px] text-[var(--koma-text-muted)]">
+                            <p className="max-w-[170px] text-[11px] text-[var(--koma-text-muted)]">
                               {tr(
-                                "Закрепите тайтл с личной цитатой",
-                                "Pin a story with a personal quote",
+                                "Закрепите тайтл с цитатой",
+                                "Pin a story with a quote",
                               )}
                             </p>
                           </button>
