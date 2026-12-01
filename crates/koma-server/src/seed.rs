@@ -477,8 +477,11 @@ pub async fn ensure_curator_admin_account(repo: Arc<dyn ProjectRepository>) -> R
         .map(|v| v.trim().to_string())
         .filter(|v| v.chars().count() >= 8);
 
-    let sync_disabled = std::env::var("ADMIN_SYNC_PASSWORD")
-        .map(|v| matches!(v.trim().to_lowercase().as_str(), "0" | "false" | "no" | "off"))
+    // Password from env is applied ONLY on first creation or when explicitly forced once
+    // via ADMIN_RESET_PASSWORD=true. Afterwards the password lives only as an Argon2id hash
+    // in the DB and can be changed from the UI, so the env var can (and should) be removed.
+    let sync_disabled = !std::env::var("ADMIN_RESET_PASSWORD")
+        .map(|v| matches!(v.trim().to_lowercase().as_str(), "1" | "true" | "yes" | "on"))
         .unwrap_or(false);
 
     if let Some((existing, existing_hash)) = db_auth::find_user_for_login(&pool, "kokoma")
