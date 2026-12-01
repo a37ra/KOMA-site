@@ -39,6 +39,7 @@ import {
   submitSceneIssueReport,
   toggleChapterReactionApi,
   unlockStoryAchievementApi,
+  voteCommentApi,
 } from "@/lib/api";
 import { KomaRuntimeSession } from "@/lib/wasmCore";
 import { formatStoryAchievementText } from "@/lib/genresAndDuration";
@@ -65,6 +66,11 @@ import {
   handleTelegramFormatKeyDown,
   hasTelegramFormatting,
 } from "@/components/FormattedCommentText";
+import {
+  CommentRulesModal,
+  CommentVoteBar,
+  type CommentSortMode,
+} from "@/components/title/CommentsSection";
 import {
   formatSocialBrandLabel,
   SocialBrandIcon,
@@ -136,6 +142,8 @@ export function ReaderPage() {
     viewerReactions: [],
   });
   const [chapterComments, setChapterComments] = useState<CommentDto[]>([]);
+  const [commentSort, setCommentSort] = useState<CommentSortMode>("newest");
+  const [commentRulesOpen, setCommentRulesOpen] = useState(false);
   const [commentInput, setCommentInput] = useState("");
   const [postingComment, setPostingComment] = useState(false);
   const commentTextareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -1169,19 +1177,47 @@ export function ReaderPage() {
 
                 {/* 3. Inline Chapter Comments */}
                 <div className="rounded-xl border border-[var(--koma-border)] bg-[var(--koma-surface)] p-4 sm:p-5 space-y-4 text-xs">
-                  <div className="flex items-center justify-between">
-                    <h3 className="inline-flex items-center gap-2 font-display text-xl font-bold">
-                      <MessageSquare className="h-4 w-4 text-[var(--koma-accent)]" />
-                      {isEn
-                        ? `Chapter Discussion (${chapterComments.length})`
-                        : `Обсуждение главы (${chapterComments.length})`}
-                    </h3>
-                    <Link
-                      to={`/title/${detail.project.slug}?tab=comments`}
-                      className="text-[11px] font-semibold text-[var(--koma-accent)] hover:underline"
-                    >
-                      {isEn ? "All title reviews →" : "Все отзывы к тайтлу →"}
-                    </Link>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="inline-flex items-center gap-2 font-display text-xl font-bold">
+                        <MessageSquare className="h-4 w-4 text-[var(--koma-accent)]" />
+                        {isEn
+                          ? `Chapter Discussion (${chapterComments.length})`
+                          : `Обсуждение главы (${chapterComments.length})`}
+                      </h3>
+                      <select
+                        value={commentSort}
+                        onChange={(e) =>
+                          setCommentSort(e.target.value as CommentSortMode)
+                        }
+                        className="h-7.5 rounded-lg border border-[var(--koma-border-strong)] bg-[var(--koma-bg)] px-2.5 text-[11px] font-semibold cursor-pointer"
+                      >
+                        <option value="newest">
+                          {isEn ? "⇅ Newest" : "⇅ Новые"}
+                        </option>
+                        <option value="popular">
+                          {isEn ? "⇅ Popular" : "⇅ Популярные"}
+                        </option>
+                        <option value="oldest">
+                          {isEn ? "⇅ Oldest" : "⇅ Старые"}
+                        </option>
+                      </select>
+                    </div>
+                    <div className="flex items-center gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => setCommentRulesOpen(true)}
+                        className="rounded-lg border border-[var(--koma-border-strong)] bg-[var(--koma-bg)] px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-[var(--koma-text-muted)] hover:border-[var(--koma-accent)] hover:text-[var(--koma-text)] cursor-pointer"
+                      >
+                        {isEn ? "RULES" : "ПРАВИЛА"}
+                      </button>
+                      <Link
+                        to={`/title/${detail.project.slug}?tab=comments`}
+                        className="text-[11px] font-semibold text-[var(--koma-accent)] hover:underline"
+                      >
+                        {isEn ? "All title reviews →" : "Все отзывы →"}
+                      </Link>
+                    </div>
                   </div>
 
                   <form
@@ -1275,37 +1311,89 @@ export function ReaderPage() {
 
                   {chapterComments.length > 0 && (
                     <div className="space-y-2 pt-1">
-                      {chapterComments.slice(0, 8).map((c) => (
-                        <div
-                          key={c.id}
-                          className="rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)] p-3 space-y-1.5"
-                        >
-                          <div className="flex items-center justify-between gap-2 text-[11px]">
-                            <Link
-                              to={`/profile/${c.username}`}
-                              className="font-bold hover:text-[var(--koma-accent)]"
-                            >
-                              {c.displayName}{" "}
-                              <span className="font-normal text-[var(--koma-text-muted)]">
-                                @{c.username}
-                              </span>
-                            </Link>
-                            {c.branchLabel && (
-                              <span className="rounded bg-[var(--koma-surface)] px-1.5 py-0.5 text-[10px] text-[var(--koma-accent-soft)]">
-                                {c.branchLabel}
-                              </span>
-                            )}
+                      {[...chapterComments]
+                        .sort((a, b) => {
+                          if (commentSort === "popular") {
+                            const sa =
+                              (a.likesCount ?? 0) * 2 - (a.dislikesCount ?? 0);
+                            const sb =
+                              (b.likesCount ?? 0) * 2 - (b.dislikesCount ?? 0);
+                            if (sb !== sa) return sb - sa;
+                          } else if (commentSort === "oldest") {
+                            return (
+                              Date.parse(a.createdAt) - Date.parse(b.createdAt)
+                            );
+                          }
+                          return (
+                            Date.parse(b.createdAt) - Date.parse(a.createdAt)
+                          );
+                        })
+                        .slice(0, 12)
+                        .map((c) => (
+                          <div
+                            key={c.id}
+                            className="rounded-xl border border-[var(--koma-border)] bg-[var(--koma-bg)] p-3 space-y-2"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <Link
+                                  to={`/profile/${c.username}`}
+                                  className="font-bold hover:text-[var(--koma-accent)]"
+                                >
+                                  {c.displayName}{" "}
+                                  <span className="font-normal text-[var(--koma-text-muted)]">
+                                    @{c.username}
+                                  </span>
+                                </Link>
+                                {c.branchLabel && (
+                                  <span className="rounded bg-[var(--koma-surface)] px-1.5 py-0.5 text-[10px] text-[var(--koma-accent-soft)]">
+                                    {c.branchLabel}
+                                  </span>
+                                )}
+                              </div>
+
+                              <CommentVoteBar
+                                comment={c}
+                                onVote={async (cid, vote) => {
+                                  if (!user) {
+                                    setAuthModalOpen(true);
+                                    return;
+                                  }
+                                  try {
+                                    const res = await voteCommentApi(cid, vote);
+                                    setChapterComments((prev) =>
+                                      prev.map((item) =>
+                                        item.id === cid
+                                          ? {
+                                              ...item,
+                                              likesCount: res.likesCount,
+                                              dislikesCount: res.dislikesCount,
+                                              viewerVote: res.viewerVote,
+                                            }
+                                          : item,
+                                      ),
+                                    );
+                                  } catch {
+                                    // ignore
+                                  }
+                                }}
+                              />
+                            </div>
+                            <FormattedCommentText
+                              text={c.body}
+                              legacyWholeSpoiler={c.isSpoiler}
+                              className="text-xs text-[var(--koma-text)]"
+                            />
                           </div>
-                          <FormattedCommentText
-                            text={c.body}
-                            legacyWholeSpoiler={c.isSpoiler}
-                            className="text-xs text-[var(--koma-text)]"
-                          />
-                        </div>
-                      ))}
+                        ))}
                     </div>
                   )}
                 </div>
+
+                <CommentRulesModal
+                  open={commentRulesOpen}
+                  onOpenChange={setCommentRulesOpen}
+                />
               </section>
             )}
           </>

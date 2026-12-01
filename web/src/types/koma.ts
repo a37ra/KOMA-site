@@ -946,6 +946,9 @@ export interface CommentDto {
   parentId?: string | null;
   body: string;
   isSpoiler: boolean;
+  likesCount?: number;
+  dislikesCount?: number;
+  viewerVote?: -1 | 0 | 1 | number;
   createdAt: string;
 }
 

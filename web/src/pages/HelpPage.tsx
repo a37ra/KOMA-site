@@ -1,13 +1,19 @@
-import { useState } from "react";
-import { Link } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import {
   ArrowLeft,
+  BookCheck,
   ChevronDown,
   CircleHelp,
+  EyeOff,
+  Gavel,
   Heart,
   LifeBuoy,
   Megaphone,
+  MessageSquareHeart,
+  Scale,
   ScrollText,
+  ShieldAlert,
   ShieldCheck,
   Sparkles,
   Users,
@@ -20,88 +26,253 @@ import { Button } from "@/components/ui/Button";
 
 type HelpTopicTab = "rules" | "changelog" | "team";
 
+interface RuleSectionItem {
+  badge: string;
+  title: string;
+  points: string[];
+  icon: "copyright" | "age" | "quality" | "comments" | "fair" | "moderation";
+}
+
+const COMMUNITY_RULES_RU: RuleSectionItem[] = [
+  {
+    badge: "Раздел 01",
+    title: "Авторские права и допустимые публикации",
+    icon: "copyright",
+    points: [
+      "На KOMA разрешена публикация собственных авторских работ (манга, манхва/вебтуны, комиксы, стрипы, интерактивные комиксы и визуальные новеллы), совместных работ соавторов, а также переводов и адаптаций при наличии разрешения автора или открытой лицензии.",
+      "Запрещено выдавать чужие иллюстрации, сценарии или коммерческие переводы за свои, а также перезаливать страницы со сторонних сайтов с чужими рекламными водяными знаками.",
+      "Фан-комиксы (додзинси) по известным вселенным разрешены при честном указании первоисточника в описании и отсутствии коммерческого обмана читателей.",
+      "При поступлении обоснованной жалобы от правообладателя спорная глава или тайтл скрывается либо удаляется куратором @kokoma с обязательным уведомлением автора.",
+    ],
+  },
+  {
+    badge: "Раздел 02",
+    title: "Возрастные рейтинги (0+ / 12+ / 16+ / 18+) и контент-предупреждения",
+    icon: "age",
+    points: [
+      "0+ и 12+: спокойные приключенческие, повседневные, комедийные и фэнтезийные истории без откровенных сцен и натуралистичной жестокости.",
+      "16+: умеренная боевая жестокость, мрачная драма, психологическое напряжение, редкая грубая лексика в речи персонажей.",
+      "18+ (обязательная маркировка): любые откровенные или эротические сцены, жёсткий боди-хоррор, расчленёнка, тяжёлые психологические триггеры (суицидальные мотивы, насилие). Автор обязан выставить рейтинг 18+ и соответствующие теги предупреждений.",
+      "Категорически запрещён контент, нарушающий законодательство (эксплуатация несовершеннолетних в любом виде, реальные призывы к насилию, терроризму, суициду или разжиганию ненависти) - такие публикации удаляются немедленно с бессрочной блокировкой аккаунта.",
+    ],
+  },
+  {
+    badge: "Раздел 03",
+    title: "Качество оформления тайтлов, обложек и глав",
+    icon: "quality",
+    points: [
+      "Обложка должна соответствовать содержанию произведения, иметь читаемое разрешение и не содержать шок-контента или агрессивного кликбейта.",
+      "Запрещена публикация пустых глав-заглушек («скоро залью», 1 белый лист, реклама стороннего канала вместо главы) ради искусственного подъёма в ленте обновлений.",
+      "Название, синопсис и жанровые теги должны честно описывать произведение: намеренный спам всеми жанрами подряд модерируется.",
+    ],
+  },
+  {
+    badge: "Раздел 04",
+    title: "Культура комментариев, форматирование и анти-спойлер этикет",
+    icon: "comments",
+    points: [
+      "Любые сюжетные спойлеры (смерти героев, твисты будущих глав, развязки и секретные концовки) обязательно скрывайте тегом ||спойлер|| (как в Telegram, либо через кнопку «Спойлер» над полем ввода). Открытые спойлеры удаляются.",
+      "Поддерживается живое форматирование: **жирный**, *курсив*, __подчёркнутый__, ~~зачёркнутый~~, `моноширинный` и ||спойлер|| - используйте его для выразительных рецензий, а не для визуального мусора.",
+      "Конструктивная критика рисовки, темпа и сюжета приветствуется! Запрещены личные оскорбления автора или читателей, травля, доксинг, переход на личности, политические провокации и агрессивный флуд.",
+      "В комментариях запрещены спам, фишинговые ссылки, казино, несогласованная реклама сторонних площадок и попрошайничество.",
+    ],
+  },
+  {
+    badge: "Раздел 05",
+    title: "Честные оценки (зелёное и разбитое сердце), рейтинги и джемы",
+    icon: "fair",
+    points: [
+      "Оценивайте комментарии по делу: зелёное сердечко поднимает полезные отзывы и теории в сортировке «Популярные», а красное разбитое сердечко сигнализирует о нерелевантном флуде.",
+      "Строго запрещено создание мультиаккаунтов (твинков) и использование скриптов для накрутки просмотров, лайков тайтлов, сердечек в комментариях или голосов в комикс-джемах.",
+      "При обнаружении накрутки на джеме работа снимается с голосования, а связанные твинк-аккаунты блокируются.",
+    ],
+  },
+  {
+    badge: "Раздел 06",
+    title: "Модерация @kokoma, уведомления о причинах и апелляции",
+    icon: "moderation",
+    points: [
+      "Официальный кураторский и административный аккаунт платформы - @kokoma. Сотрудники редакции никогда не запрашивают ваш пароль в личных сообщениях.",
+      "Прозрачность решений: если модератор удаляет отдельную главу, скрывает или удаляет произведение целиком либо удаляет комментарий, автору автоматически приходит системное уведомление в колокольчик с точной причиной.",
+      "При блокировке (бане) аккаунта все активные сессии пользователя мгновенно завершаются, а при попытке входа отображается причина блокировки.",
+      "Если вы устранили нарушение или считаете решение ошибочным, напишите через кнопку «Написать в поддержку» на этой странице - каждое обращение рассматривается человеком.",
+    ],
+  },
+];
+
+const COMMUNITY_RULES_EN: RuleSectionItem[] = [
+  {
+    badge: "Section 01",
+    title: "Copyright & Allowed Publications",
+    icon: "copyright",
+    points: [
+      "KOMA welcomes original indie manga, manhwa/webtoons, comics, strips, hybrid comics, and visual novels, co-authored works, and authorized translations with creator permission.",
+      "Do not impersonate other artists or re-upload unlicensed commercial rips or pages watermarked by third-party aggregators.",
+      "Fan comics (doujinshi) are welcome when clearly credited in the synopsis without misleading readers.",
+      "Valid copyright reports are reviewed by @kokoma; infringing chapters or titles are removed with a reason notification sent to the uploader.",
+    ],
+  },
+  {
+    badge: "Section 02",
+    title: "Age Ratings (0+ / 12+ / 16+ / 18+) & Content Warnings",
+    icon: "age",
+    points: [
+      "0+ and 12+: general slice-of-life, adventure, comedy, and fantasy suitable for broad audiences.",
+      "16+: moderate action violence, dark drama, psychological tension, or mild profanity.",
+      "18+ (mandatory tag): explicit mature themes, graphic gore/body horror, or heavy psychological triggers. Creators must set the 18+ rating and appropriate content warning tags.",
+      "Illegal content (any depiction of minor exploitation, real-world violence incitement, terrorism, self-harm encouragement, or hate speech) results in immediate removal and permanent account ban.",
+    ],
+  },
+  {
+    badge: "Section 03",
+    title: "Cover, Chapter & Metadata Standards",
+    icon: "quality",
+    points: [
+      "Covers must accurately represent the work in crisp PNG/JPG/WebP resolution without shock imagery.",
+      "Empty placeholder chapters ('coming soon', single blank image, or pure ad banners) meant to bump Recent Releases are removed.",
+      "Use accurate genre tags rather than spamming unrelated tags for search visibility.",
+    ],
+  },
+  {
+    badge: "Section 04",
+    title: "Comment Etiquette, Formatting & Spoiler Rules",
+    icon: "comments",
+    points: [
+      "Always wrap plot twists, major reveals, and endings inside Telegram-style ||spoiler|| bars (or use the Spoiler button in the toolbar). Unmarked spoilers are deleted.",
+      "Inline formatting (**bold**, *italic*, __underline__, ~~strikethrough~~, `code`, ||spoiler||) is provided for expressive reviews - do not abuse it for visual spam.",
+      "Constructive critique of art and pacing is encouraged; personal insults, creator harassment, doxxing, and political flamewars are strictly forbidden.",
+      "Spam, phishing URLs, gambling ads, and unsolicited channel promotions are removed.",
+    ],
+  },
+  {
+    badge: "Section 05",
+    title: "Fair Voting (Green Heart & Red Broken Heart) & Jams",
+    icon: "fair",
+    points: [
+      "Use the Green Heart to highlight thoughtful comments in Popular sort, and the Red Broken Heart for off-topic noise.",
+      "Creating alt accounts or scripts to manipulate views, title likes, comment hearts, or Comic Jam votes is strictly prohibited.",
+    ],
+  },
+  {
+    badge: "Section 06",
+    title: "Moderation by @kokoma, Reason Notifications & Appeals",
+    icon: "moderation",
+    points: [
+      "Official platform curation and moderation is led by @kokoma. Moderators will never ask for your password.",
+      "Every chapter deletion, title removal/hiding, or comment removal includes a mandatory reason delivered straight to the author's notification bell.",
+      "Account bans immediately revoke all active sessions and display the exact ban reason on sign-in. You may submit an appeal anytime via 'Contact Support'.",
+    ],
+  },
+];
+
 const FAQ_ITEMS_RU: Array<{ q: string; a: string }> = [
   {
     q: "Я только зашёл на KOMA. С чего начать читателю?",
-    a: "На главной странице нажмите «Случайный тайтл», полистайте живые фреймы в «Ленте кадров» (/feed) или загляните в активный «Ваншот-джем» (/jams) — там собраны законченные короткие истории на 8–14 страниц. Добавляйте прочитанные работы на свою «Личную полку» и собирайте витрину из 6 любимых обложек со своими заметками!",
+    a: "Откройте свежие релизы в каталоге, полистайте живые фреймы в «Ленте кадров» (/feed) или загляните в активный «Ваншот-джем» (/jams). Добавляйте прочитанные работы на свою «Личную полку» и собирайте витрину из 6 любимых обложек со своими заметками!",
   },
   {
     q: "Как выложить свою мангу или вертикальный вебтун за 30 секунд?",
-    a: "Нажмите «Новый тайтл» в верхней шапке, выберите формат «Манга» или «Вебтун / Манхва» и прямо на экран студии перетащите папку со страницами (01.png, 02.png...). Движок сам пронумерует кадры, нарежет адаптивные WebP-тайлы без потери чёткости, поставит обложку и покажет кнопку «Опубликовать главу» в один клик.",
+    a: "Нажмите «Новый тайтл» в верхней шапке, выберите формат «Манга» или «Вебтун / Манхва» и перетащите папку со страницами (01.png, 02.png...) прямо на экран студии. Движок сам пронумерует кадры, нарежет адаптивные WebP-тайлы без потери чёткости, поставит обложку и позволит опубликовать главу в один клик.",
   },
   {
-    q: "Чем «Личная полка» в профиле отличается от «Тир-листа»?",
-    a: "Личная полка — это лицо вашего профиля в духе Steam и Letterboxd: сверху висит «Витрина любимого» (до 6 главных тайтлов с вашей личной подписью, чем зацепила история), а ниже — коллекционная полка прочитанного с редкими бейджами («Первая сотня читателей», «Читал на джеме»). Тир-лист вынесен в отдельную вкладку с тёплой нетоксичной шкалой («Шедевр», «Зацепило», «Годно», «Под настроение») и скачиванием PNG-карточки для чатов.",
+    q: "Как перейти к следующей главе в читалке?",
+    a: "Как на привычных манга-площадках: когда вы дочитали до последней страницы главы на телефоне или компьютере, просто нажмите на край экрана вперёд (или на плашку «Следующая глава» внизу вебтуна) - читалка сразу откроет следующую главу.",
   },
   {
-    q: "Что такое комикс-джемы и зачем в них участвовать?",
-    a: "Двухнедельные тематические челленджи коротких историй (по модели itch.io). Вместо того чтобы выгорать на первой главе огромного сериала на 200 глав, вы выпускаете законченный ваншот на 8–14 страниц, гарантированно получаете читателей, открытое голосование и закреп на главной витрине.",
+    q: "Как спрятать спойлер и отформатировать текст в комментариях?",
+    a: "В комментариях работает разметка как в Telegram: оберните спойлер в двойные палочки ||вот так||, выделите **жирным** или *курсивом*, либо просто выделите фразу мышкой / пальцем и нажмите кнопку «Спойлер» на панели над полем ввода.",
   },
   {
-    q: "Я сценарист без художника (или художник без истории). Где найти соавтора?",
-    a: "Откройте «Доску коллабораций» (/collabs). Там можно отфильтровать заявки по роли («Ищу художника», «Ищу сценариста», «Ищу колориста / тайпера»), формату (короткий джем или серия) и бюджету (энтузиазм, 50/50 с донатов или оплата), посмотреть примеры рисовки или логлайн и сразу списаться в Telegram или Discord.",
+    q: "Как работают сердечки под комментариями?",
+    a: "Зелёное сердечко поднимает полезные и остроумные комментарии в сортировке «Популярные», а красное разбитое сердечко показывает несогласие или оффтоп. Нажатие повторно снимает вашу оценку.",
   },
   {
     q: "Как автору подключить донаты и берёт ли KOMA комиссию?",
-    a: "Комиссия площадки — 0%. Откройте свой профиль → «Редактировать профиль» и вставьте прямые ссылки на Boosty, Tribute (Telegram), DonationAlerts, Kaspi или Ko-fi. Кнопки поддержки автоматически появятся на странице ваших тайтлов и сразу под каждой главой в читалке.",
+    a: "Комиссия площадки - 0%. Откройте свой профиль -> «Редактировать профиль» и вставьте прямые ссылки на Boosty, Tribute (Telegram), DonationAlerts, Kaspi или Ko-fi. Кнопки поддержки появятся на странице ваших тайтлов и в конце каждой главы.",
   },
   {
-    q: "Как спрятать спойлер в комментариях к главе?",
-    a: "Перед отправкой комментария под главой или на странице тайтла отметьте галочку «Спойлер под блюр». Текст будет аккуратно размыт и откроется только тем читателям, которые сами нажмут на него.",
+    q: "Что делать, если мою главу или тайтл скрыли модераторы?",
+    a: "Проверьте иконку колокольчика в верхней шапке: при любом действии модерации (@kokoma) вам приходит уведомление с точной причиной (например, забыли поставить рейтинг 18+ или загрузилась пустая глава). После исправления напишите в поддержку.",
   },
   {
     q: "Почему некоторые обложки размыты и помечены 18+?",
-    a: "Для комфортного просмотра сайта в транспорте, на учёбе или на работе все обложки и кадры с рейтингом 18+ размыты по умолчанию. При желании вы можете включить показ обложек без размытия в меню «Оформление» в правой части верхней шапки.",
+    a: "Для комфортного просмотра сайта в транспорте, на учёбе или на работе обложки с рейтингом 18+ размыты по умолчанию. Переключить показ можно в меню «Оформление» в правой части верхней шапки.",
   },
 ];
 
 const FAQ_ITEMS_EN: Array<{ q: string; a: string }> = [
   {
     q: "I'm new to KOMA. Where should I start as a reader?",
-    a: "Tap 'Roll a Story' on the Home page, browse live interior panels in the Frame Feed (/feed), or explore an active Oneshot Jam (/jams) for complete 8–14 page stories. Add finished works to your Personal Shelf and curate up to 6 favorite covers with personal notes on your Showcase!",
+    a: "Browse the catalog, explore live interior panels in the Frame Feed (/feed), or check out an active Oneshot Jam (/jams). Save works to your Personal Shelf and curate up to 6 favorite covers on your profile Showcase!",
   },
   {
     q: "How do I publish my manga or vertical webtoon in 30 seconds?",
-    a: "Click '+ New Title' in the header, choose 'Manga' or 'Webtoon / Manhwa', and drag-and-drop your page files (01.png, 02.png...) straight onto the studio storyboard. KOMA automatically orders pages, slices responsive WebP/AVIF tiles, sets the cover, and lets you publish Chapter 1 in one click.",
+    a: "Click '+ New Title' in the header, choose 'Manga' or 'Webtoon / Manhwa', and drag-and-drop your page files (01.png, 02.png...) straight onto the studio storyboard. KOMA slices responsive WebP tiles automatically and lets you publish in one click.",
   },
   {
-    q: "How is the Personal Shelf different from the Tier List?",
-    a: "Your Personal Shelf is the centerpiece of your profile (inspired by Steam and Letterboxd): at the top sits your Favorites Showcase (up to 6 signature works with personal notes), followed by your Completed Bookshelf with collector badges ('First 100 Readers', 'Jam Reader'). The Tier List lives on its own tab with a warm, indie-friendly S–C scale ('Masterpiece', 'Captivating', 'Solid Pick', 'Cozy Mood') and PNG export.",
+    q: "How do I jump to the next chapter while reading?",
+    a: "When you reach the last page of a chapter on mobile or desktop, simply tap/click forward on the screen (or tap the Next Chapter banner at the bottom of a webtoon strip) to open the next chapter seamlessly.",
   },
   {
-    q: "What are Comic Jams and why join them?",
-    a: "Biweekly themed short-story sprints inspired by itch.io jams. Instead of burning out on Chapter 1 of a 200-chapter epic, you ship a complete 8–14 page oneshot, get immediate reader feedback, community voting, and front-page featuring.",
+    q: "How do inline spoilers and formatting work in comments?",
+    a: "Use Telegram-style syntax: wrap spoilers inside ||double pipes||, write **bold** or *italic*, or highlight text and click the 'Spoiler' button in the comment toolbar.",
   },
   {
-    q: "I'm a writer looking for an artist (or an artist looking for a script). Where do I find a co-creator?",
-    a: "Open the Collaborations Board (/collabs). Filter listings by role (Artist, Writer, Colorist/Typesetter), scope (Oneshot Jam or Series), and terms (Passion, 50/50 Revshare, or Paid), inspect art samples, and connect directly via Telegram or Discord.",
+    q: "How do the green heart and broken red heart comment votes work?",
+    a: "The green heart boosts helpful reviews in 'Popular' sort, while the red broken heart marks off-topic posts. Click again anytime to toggle your vote off.",
   },
   {
     q: "How do creator tips work and does KOMA take a cut?",
-    a: "KOMA takes 0% commission. Go to your Profile -> Profile Settings and add direct links to Boosty, Tribute, DonationAlerts, Kaspi, Patreon, or Ko-fi. Support buttons appear automatically on your title pages and at the end of every chapter.",
+    a: "KOMA takes 0% commission. Add your direct Boosty, Tribute, DonationAlerts, Kaspi, Patreon, or Ko-fi links in Profile Settings.",
   },
   {
-    q: "How do I hide spoilers in chapter comments?",
-    a: "Check 'Blur as Spoiler' before posting your comment. Your message stays safely blurred until another reader chooses to reveal it.",
+    q: "What if my chapter or work was hidden or removed by moderation?",
+    a: "Check the Notification Bell in the top bar: every moderation action by @kokoma includes the exact reason so you know what happened or how to appeal via Support.",
   },
   {
     q: "Why are 18+ covers blurred by default?",
-    a: "So you can browse KOMA comfortably in public, at school, or at work, 18+ covers and frames are blurred by default. You can toggle unblurred 18+ thumbnails anytime in the Theme & Language menu in the top bar.",
+    a: "18+ covers are blurred by default for safe browsing in public and can be toggled anytime in the Theme & Language menu.",
   },
 ];
 
+function RuleIcon({ kind }: { kind: RuleSectionItem["icon"] }) {
+  switch (kind) {
+    case "copyright":
+      return <Scale className="h-4 w-4 text-[var(--koma-accent)]" />;
+    case "age":
+      return <EyeOff className="h-4 w-4 text-rose-400" />;
+    case "quality":
+      return <BookCheck className="h-4 w-4 text-emerald-400" />;
+    case "comments":
+      return <MessageSquareHeart className="h-4 w-4 text-sky-400" />;
+    case "fair":
+      return <Heart className="h-4 w-4 text-emerald-400" />;
+    case "moderation":
+      return <Gavel className="h-4 w-4 text-amber-300" />;
+  }
+}
+
 export function HelpPage() {
   const { isEn, tr } = useStudioLocale();
-  const [activeTopic, setActiveTopic] = useState<HelpTopicTab | null>(null);
+  const [searchParams] = useSearchParams();
+  const [activeTopic, setActiveTopic] = useState<HelpTopicTab | null>("rules");
   const [openFaqIdx, setOpenFaqIdx] = useState<number | null>(0);
   const [supportOpen, setSupportOpen] = useState(false);
   const [donateOpen, setDonateOpen] = useState(false);
 
+  useEffect(() => {
+    const topic = searchParams.get("topic");
+    if (topic === "rules" || topic === "changelog" || topic === "team") {
+      setActiveTopic(topic);
+    }
+  }, [searchParams]);
+
   const faqItems = isEn ? FAQ_ITEMS_EN : FAQ_ITEMS_RU;
+  const ruleSections = isEn ? COMMUNITY_RULES_EN : COMMUNITY_RULES_RU;
 
   return (
     <AppShell>
-      <div className="mx-auto max-w-[1040px] px-4 py-6 sm:px-8 sm:py-9 space-y-8">
+      <div className="mx-auto max-w-[1080px] px-4 py-6 sm:px-8 sm:py-9 space-y-8">
         <div>
           <Link
             to="/"
@@ -118,13 +289,13 @@ export function HelpPage() {
                   <CircleHelp className="h-5 w-5" />
                 </span>
                 <h1 className="font-display text-3xl sm:text-5xl font-bold">
-                  {tr("Помощь и гид по KOMA", "Help & Platform Guide")}
+                  {tr("Помощь и правила KOMA", "Help & Community Rules")}
                 </h1>
               </div>
               <p className="max-w-2xl text-xs sm:text-sm text-[var(--koma-text-muted)]">
                 {tr(
-                  "Как всё устроено: как собрать свою книжную полку и витрину, как выложить мангу за полминуты, как работают ваншот-джемы и прямая поддержка авторов.",
-                  "How KOMA works: curating your bookshelf & showcase, publishing manga in 30 seconds, joining oneshot jams, and supporting indie creators directly.",
+                  "Полный кодекс сообщества, правила публикации манги и комментариев, ответы на частые вопросы и связь с куратором @kokoma.",
+                  "Complete community guidelines, manga & comment rules, frequently asked questions, and direct contact with @kokoma.",
                 )}
               </p>
             </div>
@@ -150,7 +321,7 @@ export function HelpPage() {
           </div>
         </div>
 
-        {/* 3 Top Cards */}
+        {/* 3 Top Topic Switcher Cards */}
         <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
           <button
             type="button"
@@ -172,8 +343,8 @@ export function HelpPage() {
               </div>
               <p className="text-xs leading-relaxed text-[var(--koma-text-muted)]">
                 {tr(
-                  "Оригинальное авторство, маркировка 18+, культура фидбека и защита от спойлеров.",
-                  "Original authorship, 18+ labeling, constructive feedback, and spoiler protection.",
+                  "Авторские права, маркировка 0+..18+, правила комментариев, спойлеров и модерации.",
+                  "Copyrights, 0+..18+ ratings, comment & spoiler rules, and moderation policy.",
                 )}
               </p>
             </div>
@@ -197,12 +368,12 @@ export function HelpPage() {
             </span>
             <div className="space-y-1">
               <div className="text-sm font-bold">
-                {tr("Обновления сайта", "Platform Updates")}
+                {tr("Возможности платформы", "Platform Highlights")}
               </div>
               <p className="text-xs leading-relaxed text-[var(--koma-text-muted)]">
                 {tr(
-                  "Что нового: Личная полка и витрина, Ваншот-джемы, Доска коллабораций и быстрый релиз глав.",
-                  "What's new: Personal Shelf & Showcase, Oneshot Jams, Collab Board, and 30-second chapter releases.",
+                  "Боковая панель читалки, переход между главами в 1 тап, оценки-сердечки и личная полка.",
+                  "Slide-over reader settings, 1-tap chapter transitions, heart votes, and personal shelf.",
                 )}
               </p>
             </div>
@@ -224,92 +395,102 @@ export function HelpPage() {
             </span>
             <div className="space-y-1">
               <div className="text-sm font-bold">
-                {tr("Команда и кураторы", "Editorial & Curators")}
+                {tr("Редакция и куратор @kokoma", "Editorial & Curator @kokoma")}
               </div>
               <p className="text-xs leading-relaxed text-[var(--koma-text-muted)]">
                 {tr(
-                  "Кто проводит джемы, модерирует витрину недели и кому написать с идеей или багом.",
-                  "Who hosts jams, curates weekly spotlights, and handles support or bug reports.",
+                  "Кто проводит джемы, модерирует каталог и куда обратиться по вопросам апелляций.",
+                  "Who hosts jams, moderates the catalog, and handles support or appeals.",
                 )}
               </p>
             </div>
           </button>
         </div>
 
+        {/* Exhaustive Community Rules Block */}
         {activeTopic === "rules" && (
-          <div className="rounded-2xl border border-[var(--koma-border-strong)] bg-[var(--koma-surface)] p-5 space-y-3 text-xs">
-            <h2 className="font-display text-2xl font-bold">
-              {tr("Кодекс сообщества KOMA", "KOMA Community Code")}
-            </h2>
-            <ul className="list-disc pl-5 space-y-1.5 text-[var(--koma-text-muted)]">
-              <li>
-                <strong className="text-[var(--koma-text)]">
-                  {tr(
-                    "Только авторские и разрешённые работы:",
-                    "Original & authorized works only:",
-                  )}
-                </strong>{" "}
-                {tr(
-                  "не загружайте чужие комиксы и пиратские переводы без согласия авторов.",
-                  "do not upload unlicensed comics or scanlations without creator permission.",
-                )}
-              </li>
-              <li>
-                <strong className="text-[var(--koma-text)]">
-                  {tr("Честная плашка 18+:", "Honest 18+ rating:")}
-                </strong>{" "}
-                {tr(
-                  "взрослые темы и жёсткий хоррор разрешены, но строго с возрастным рейтингом 18+ и тегами предупреждений.",
-                  "mature themes and intense horror are welcome when properly labeled 18+ with content warnings.",
-                )}
-              </li>
-              <li>
-                <strong className="text-[var(--koma-text)]">
-                  {tr(
-                    "Бережное отношение к инди-авторам:",
-                    "Respect indie creators:",
-                  )}
-                </strong>{" "}
-                {tr(
-                  "за живыми историями стоят реальные художники и сценаристы — конструктивный разбор приветствуется, токсичность и травля удаляются.",
-                  "real artists and writers stand behind every work — constructive critique is welcome, harassment is removed.",
-                )}
-              </li>
-            </ul>
+          <div className="rounded-2xl border border-[var(--koma-border-strong)] bg-[var(--koma-surface)] p-5 sm:p-7 space-y-5 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--koma-border)] pb-4">
+              <div className="space-y-1">
+                <div className="inline-flex items-center gap-1.5 font-mono-tech text-[10px] font-bold uppercase tracking-widest text-[var(--koma-accent)]">
+                  <ShieldAlert className="h-3.5 w-3.5" />
+                  <span>{tr("Официальный регламент", "Official Code of Conduct")}</span>
+                </div>
+                <h2 className="font-display text-2xl sm:text-3xl font-bold">
+                  {tr("Кодекс и правила сообщества KOMA", "KOMA Community Code & Rules")}
+                </h2>
+              </div>
+              <span className="rounded-lg border border-[var(--koma-border)] bg-[var(--koma-bg)] px-3 py-1.5 text-[11px] text-[var(--koma-text-muted)]">
+                {tr("Куратор модерации:", "Lead Curator:")}{" "}
+                <Link
+                  to="/profile/kokoma"
+                  className="font-bold text-[var(--koma-accent)] hover:underline"
+                >
+                  @kokoma
+                </Link>
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              {ruleSections.map((sec) => (
+                <div
+                  key={sec.badge}
+                  className="rounded-xl border border-[var(--koma-border)] bg-[var(--koma-bg)] p-4 space-y-2.5"
+                >
+                  <div className="flex items-center gap-2">
+                    <RuleIcon kind={sec.icon} />
+                    <span className="font-mono-tech text-[10px] uppercase tracking-wider text-[var(--koma-text-muted)]">
+                      {sec.badge}
+                    </span>
+                  </div>
+                  <h3 className="font-display text-lg font-bold leading-snug text-[var(--koma-text)]">
+                    {sec.title}
+                  </h3>
+                  <ul className="space-y-2 text-xs leading-relaxed text-[var(--koma-text-muted)]">
+                    {sec.points.map((pt, i) => (
+                      <li key={i} className="flex items-start gap-2">
+                        <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--koma-accent)]" />
+                        <span>{pt}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
+            </div>
           </div>
         )}
 
         {activeTopic === "changelog" && (
           <div className="rounded-2xl border border-[var(--koma-border-strong)] bg-[var(--koma-surface)] p-5 space-y-3 text-xs">
             <h2 className="font-display text-2xl font-bold">
-              {tr("Свежие обновления платформы", "Recent Platform Highlights")}
+              {tr("Ключевые возможности KOMA", "Key Platform Features")}
             </h2>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div className="rounded-xl border border-[var(--koma-border)] bg-[var(--koma-bg)] p-3">
+              <div className="rounded-xl border border-[var(--koma-border)] bg-[var(--koma-bg)] p-3.5">
                 <div className="font-bold text-[var(--koma-accent)]">
                   {tr(
-                    "Личная полка и витрина Топ-6",
-                    "Personal Shelf & Top-6 Showcase",
+                    "Удобная читалка с боковой панелью и переходом глав",
+                    "Slide-Over Reader & 1-Tap Next Chapter",
                   )}
                 </div>
-                <p className="mt-1 text-[var(--koma-text-muted)]">
+                <p className="mt-1 text-[var(--koma-text-muted)] leading-relaxed">
                   {tr(
-                    "Оформите любимые обложки с личной заметкой вверху профиля и собирайте бейджи «Первая сотня читателей» и «Читал на джеме».",
-                    "Feature favorite covers with personal quotes at the top of your profile and earn 'First 100 Readers' and 'Jam Reader' badges.",
+                    "Настраивайте режим чтения, яркость, ширину контейнера и область нажатия без закрытия страницы манги, а в конце главы переходите к следующей одним нажатием на экран.",
+                    "Adjust reading mode, brightness, container width, and tap zones live beside your manga page, and advance to the next chapter with a single tap at chapter end.",
                   )}
                 </p>
               </div>
-              <div className="rounded-xl border border-[var(--koma-border)] bg-[var(--koma-bg)] p-3">
+              <div className="rounded-xl border border-[var(--koma-border)] bg-[var(--koma-bg)] p-3.5">
                 <div className="font-bold text-[var(--koma-accent)]">
                   {tr(
-                    "Ваншот-джемы, /feed и /collabs",
-                    "Oneshot Jams, /feed & /collabs",
+                    "Живое обсуждение со спойлерами и сердечками",
+                    "Rich Discussions with Inline Spoilers & Heart Votes",
                   )}
                 </div>
-                <p className="mt-1 text-[var(--koma-text-muted)]">
+                <p className="mt-1 text-[var(--koma-text-muted)] leading-relaxed">
                   {tr(
-                    "Живая лента сцен без спойлеров, двухнедельные конкурсы коротких комиксов и доска поиска соавторов.",
-                    "Spoiler-free interior frame feed, biweekly short-comic sprints, and a co-creator matchmaking board.",
+                    "Форматируйте комментарии как в Telegram (жирный, курсив, ||спойлер||), сортируйте по популярности и оценивайте зелёным или разбитым красным сердечком.",
+                    "Format comments with Telegram-style syntax (**bold**, *italic*, ||spoiler||), sort by popularity, and react with green or broken red hearts.",
                   )}
                 </p>
               </div>
@@ -324,8 +505,8 @@ export function HelpPage() {
             </h2>
             <p className="text-[var(--koma-text-muted)] leading-relaxed">
               {tr(
-                "Кураторский аккаунт редакции и проведения джемов: ",
-                "Official editorial & jam curator account: ",
+                "Кураторский аккаунт редакции, модерации и проведения джемов: ",
+                "Official editorial, moderation & jam curator account: ",
               )}
               <Link
                 to="/profile/kokoma"
@@ -334,8 +515,8 @@ export function HelpPage() {
                 @kokoma
               </Link>
               {tr(
-                ". По вопросам партнёрства, предложений новых тем для джемов или модерации используйте кнопку «Написать в поддержку» или почту ",
-                ". For partnerships, jam theme ideas, or moderation inquiries, click 'Contact Support' or email ",
+                ". По вопросам партнёрства, апелляций по модерации, предложений тем для джемов или сообщений об ошибках используйте кнопку «Написать в поддержку» или почту ",
+                ". For partnerships, moderation appeals, jam theme ideas, or bug reports, click 'Contact Support' or email ",
               )}
               <strong>support@koma.app</strong>.
             </p>

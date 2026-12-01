@@ -351,6 +351,12 @@ pub struct CommentDto {
     pub parent_id: Option<Uuid>,
     pub body: String,
     pub is_spoiler: bool,
+    #[serde(default)]
+    pub likes_count: i64,
+    #[serde(default)]
+    pub dislikes_count: i64,
+    #[serde(default)]
+    pub viewer_vote: i32,
     pub created_at: DateTime<Utc>,
 }
 

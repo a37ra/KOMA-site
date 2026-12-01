@@ -1006,6 +1006,23 @@ export async function fetchGlobalSearch(
   return requestJson(`/api/v1/search/global${qs}`);
 }
 
+export async function voteCommentApi(
+  commentId: string,
+  vote: 1 | -1,
+): Promise<{
+  likesCount: number;
+  dislikesCount: number;
+  viewerVote: number;
+}> {
+  return requestJson(
+    `/api/v1/comments/${encodeURIComponent(commentId)}/vote`,
+    {
+      method: "POST",
+      body: JSON.stringify({ vote }),
+    },
+  );
+}
+
 // ============================================================================
 // Admin Console API (RBAC: isAdmin = true)
 // ============================================================================

@@ -420,6 +420,8 @@ struct TextCommentRow {
     parent_id: Option<String>,
     body: String,
     is_spoiler: i64,
+    likes_count: i64,
+    dislikes_count: i64,
     created_at: String,
 }
 
@@ -428,21 +430,50 @@ pub async fn list_comments(
     project: &ProjectRecord,
     chapter_slug: Option<&str>,
     branch_node_id: Option<&str>,
+    viewer_id: Option<Uuid>,
 ) -> Result<Vec<CommentDto>, RepoError> {
     let rows: Vec<TextCommentRow> = match pool {
         DbPool::Sqlite(s) => sqlx::query_as(
-            "SELECT c.id, c.project_id, c.user_id, u.username, u.display_name, u.avatar_url, c.chapter_slug, c.branch_node_id, c.branch_label, c.parent_id, c.body, c.is_spoiler, c.created_at FROM comments c INNER JOIN users u ON u.id = c.user_id WHERE c.project_id = ? ORDER BY c.created_at DESC",
+            "SELECT c.id, c.project_id, c.user_id, u.username, u.display_name, u.avatar_url, c.chapter_slug, c.branch_node_id, c.branch_label, c.parent_id, c.body, c.is_spoiler, (SELECT COUNT(*) FROM comment_votes cv WHERE cv.comment_id = c.id AND cv.vote = 1) AS likes_count, (SELECT COUNT(*) FROM comment_votes cv WHERE cv.comment_id = c.id AND cv.vote = -1) AS dislikes_count, c.created_at FROM comments c INNER JOIN users u ON u.id = c.user_id WHERE c.project_id = ? ORDER BY c.created_at DESC",
         )
         .bind(project.id.to_string())
         .fetch_all(s)
         .await?,
         DbPool::Postgres(p) => sqlx::query_as(
-            "SELECT c.id::text AS id, c.project_id::text AS project_id, c.user_id::text AS user_id, u.username, u.display_name, u.avatar_url, c.chapter_slug, c.branch_node_id, c.branch_label, c.parent_id::text AS parent_id, c.body, CASE WHEN c.is_spoiler THEN 1::bigint ELSE 0::bigint END AS is_spoiler, to_char(c.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS created_at FROM comments c INNER JOIN users u ON u.id = c.user_id WHERE c.project_id = $1 ORDER BY c.created_at DESC",
+            "SELECT c.id::text AS id, c.project_id::text AS project_id, c.user_id::text AS user_id, u.username, u.display_name, u.avatar_url, c.chapter_slug, c.branch_node_id, c.branch_label, c.parent_id::text AS parent_id, c.body, CASE WHEN c.is_spoiler THEN 1::bigint ELSE 0::bigint END AS is_spoiler, (SELECT COUNT(*)::bigint FROM comment_votes cv WHERE cv.comment_id = c.id AND cv.vote = 1) AS likes_count, (SELECT COUNT(*)::bigint FROM comment_votes cv WHERE cv.comment_id = c.id AND cv.vote = -1) AS dislikes_count, to_char(c.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS created_at FROM comments c INNER JOIN users u ON u.id = c.user_id WHERE c.project_id = $1 ORDER BY c.created_at DESC",
         )
         .bind(project.id)
         .fetch_all(p)
         .await?,
     };
+
+    let mut viewer_votes = std::collections::HashMap::<String, i32>::new();
+    if let Some(vid) = viewer_id {
+        #[derive(sqlx::FromRow)]
+        struct VotePair {
+            comment_id: String,
+            vote: i64,
+        }
+        let pairs: Vec<VotePair> = match pool {
+            DbPool::Sqlite(s) => sqlx::query_as(
+                "SELECT cv.comment_id, cv.vote FROM comment_votes cv INNER JOIN comments c ON c.id = cv.comment_id WHERE c.project_id = ? AND cv.user_id = ?",
+            )
+            .bind(project.id.to_string())
+            .bind(vid.to_string())
+            .fetch_all(s)
+            .await?,
+            DbPool::Postgres(p) => sqlx::query_as(
+                "SELECT cv.comment_id::text AS comment_id, cv.vote::bigint AS vote FROM comment_votes cv INNER JOIN comments c ON c.id = cv.comment_id WHERE c.project_id = $1 AND cv.user_id = $2",
+            )
+            .bind(project.id)
+            .bind(vid)
+            .fetch_all(p)
+            .await?,
+        };
+        for vp in pairs {
+            viewer_votes.insert(vp.comment_id, vp.vote as i32);
+        }
+    }
 
     let mut out = Vec::new();
     for r in rows {
@@ -456,9 +487,11 @@ pub async fn list_comments(
                 continue;
             }
         }
+        let cid = Uuid::parse_str(&r.id)?;
         let uid = Uuid::parse_str(&r.user_id)?;
+        let viewer_vote = viewer_votes.get(&r.id).copied().unwrap_or(0);
         out.push(CommentDto {
-            id: Uuid::parse_str(&r.id)?,
+            id: cid,
             project_id: Uuid::parse_str(&r.project_id)?,
             user_id: uid,
             username: r.username,
@@ -471,6 +504,9 @@ pub async fn list_comments(
             parent_id: r.parent_id.as_deref().map(Uuid::parse_str).transpose()?,
             body: r.body,
             is_spoiler: r.is_spoiler != 0,
+            likes_count: r.likes_count,
+            dislikes_count: r.dislikes_count,
+            viewer_vote,
             created_at: DateTime::parse_from_rfc3339(&r.created_at)?.with_timezone(&Utc),
         });
     }
@@ -543,8 +579,130 @@ pub async fn create_comment(
         parent_id,
         body,
         is_spoiler,
+        likes_count: 0,
+        dislikes_count: 0,
+        viewer_vote: 0,
         created_at: now,
     })
+}
+
+pub async fn toggle_comment_vote(
+    pool: &DbPool,
+    comment_id: Uuid,
+    user_id: Uuid,
+    vote: i32,
+) -> Result<Option<(i64, i64, i32)>, RepoError> {
+    let exists: Option<String> = match pool {
+        DbPool::Sqlite(s) => sqlx::query_scalar("SELECT id FROM comments WHERE id = ?")
+            .bind(comment_id.to_string())
+            .fetch_optional(s)
+            .await?,
+        DbPool::Postgres(p) => sqlx::query_scalar("SELECT id::text FROM comments WHERE id = $1")
+            .bind(comment_id)
+            .fetch_optional(p)
+            .await?,
+    };
+    if exists.is_none() {
+        return Ok(None);
+    }
+
+    let prev_vote: Option<i64> = match pool {
+        DbPool::Sqlite(s) => sqlx::query_scalar(
+            "SELECT vote FROM comment_votes WHERE comment_id = ? AND user_id = ?",
+        )
+        .bind(comment_id.to_string())
+        .bind(user_id.to_string())
+        .fetch_optional(s)
+        .await?,
+        DbPool::Postgres(p) => sqlx::query_scalar(
+            "SELECT vote::bigint FROM comment_votes WHERE comment_id = $1 AND user_id = $2",
+        )
+        .bind(comment_id)
+        .bind(user_id)
+        .fetch_optional(p)
+        .await?,
+    };
+
+    let now_str = Utc::now().to_rfc3339();
+    let next_vote = if prev_vote == Some(vote as i64) {
+        match pool {
+            DbPool::Sqlite(s) => {
+                sqlx::query("DELETE FROM comment_votes WHERE comment_id = ? AND user_id = ?")
+                    .bind(comment_id.to_string())
+                    .bind(user_id.to_string())
+                    .execute(s)
+                    .await?;
+            }
+            DbPool::Postgres(p) => {
+                sqlx::query("DELETE FROM comment_votes WHERE comment_id = $1 AND user_id = $2")
+                    .bind(comment_id)
+                    .bind(user_id)
+                    .execute(p)
+                    .await?;
+            }
+        }
+        0
+    } else {
+        match pool {
+            DbPool::Sqlite(s) => {
+                sqlx::query(
+                    "INSERT INTO comment_votes (comment_id, user_id, vote, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(comment_id, user_id) DO UPDATE SET vote = excluded.vote, created_at = excluded.created_at",
+                )
+                .bind(comment_id.to_string())
+                .bind(user_id.to_string())
+                .bind(vote as i64)
+                .bind(&now_str)
+                .execute(s)
+                .await?;
+            }
+            DbPool::Postgres(p) => {
+                sqlx::query(
+                    "INSERT INTO comment_votes (comment_id, user_id, vote) VALUES ($1, $2, $3) ON CONFLICT (comment_id, user_id) DO UPDATE SET vote = EXCLUDED.vote, created_at = NOW()",
+                )
+                .bind(comment_id)
+                .bind(user_id)
+                .bind(vote as i16)
+                .execute(p)
+                .await?;
+            }
+        }
+        vote
+    };
+
+    let (likes_count, dislikes_count): (i64, i64) = match pool {
+        DbPool::Sqlite(s) => {
+            let l: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM comment_votes WHERE comment_id = ? AND vote = 1",
+            )
+            .bind(comment_id.to_string())
+            .fetch_one(s)
+            .await?;
+            let d: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM comment_votes WHERE comment_id = ? AND vote = -1",
+            )
+            .bind(comment_id.to_string())
+            .fetch_one(s)
+            .await?;
+            (l, d)
+        }
+        DbPool::Postgres(p) => {
+            let l: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*)::bigint FROM comment_votes WHERE comment_id = $1 AND vote = 1",
+            )
+            .bind(comment_id)
+            .fetch_one(p)
+            .await?;
+            let d: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*)::bigint FROM comment_votes WHERE comment_id = $1 AND vote = -1",
+            )
+            .bind(comment_id)
+            .fetch_one(p)
+            .await?;
+            (l, d)
+        }
+    };
+
+    Ok(Some((likes_count, dislikes_count, next_vote)))
 }
 
 pub async fn delete_comment(

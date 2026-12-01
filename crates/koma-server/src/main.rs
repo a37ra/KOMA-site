@@ -292,6 +292,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             delete(routes::community::delete_comment),
         )
         .route(
+            "/api/v1/comments/{comment_id}/vote",
+            post(routes::community::vote_comment),
+        )
+        .route(
             "/api/v1/projects/{slug}/issues",
             get(routes::community::list_project_issues)
                 .post(routes::community::report_scene_issue),

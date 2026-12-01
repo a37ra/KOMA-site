@@ -394,11 +394,53 @@ pub async fn list_comments(
         &project,
         query.chapter.as_deref(),
         query.branch.as_deref(),
+        viewer.as_ref().map(|u| u.id),
     )
     .await
     .map_err(|e| ApiError::Database(e.to_string()))?;
 
     Ok(Json(CommentsListResponse { comments }))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoteCommentRequest {
+    pub vote: i32,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoteCommentResponse {
+    pub likes_count: i64,
+    pub dislikes_count: i64,
+    pub viewer_vote: i32,
+}
+
+pub async fn vote_comment(
+    State(state): State<AppState>,
+    Path(comment_id): Path<Uuid>,
+    AuthUser(user): AuthUser,
+    Json(req): Json<VoteCommentRequest>,
+) -> Result<Json<VoteCommentResponse>, ApiError> {
+    if req.vote != 1 && req.vote != -1 {
+        return Err(ApiError::BadRequest(
+            "Значение оценки комментария должно быть 1 (лайк) или -1 (дизлайк).".to_string(),
+        ));
+    }
+    state
+        .rate_limiter
+        .check(user.id, "comment_vote", 250)?;
+
+    let res = db_community::toggle_comment_vote(&state.repo.db_pool(), comment_id, user.id, req.vote)
+        .await
+        .map_err(|e| ApiError::Database(e.to_string()))?
+        .ok_or_else(|| ApiError::NotFound("Комментарий не найден".to_string()))?;
+
+    Ok(Json(VoteCommentResponse {
+        likes_count: res.0,
+        dislikes_count: res.1,
+        viewer_vote: res.2,
+    }))
 }
 
 #[derive(Deserialize)]
