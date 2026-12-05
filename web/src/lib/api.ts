@@ -39,20 +39,26 @@ import type {
   UserPublic,
 } from "@/types/koma";
 
-const TOKEN_STORAGE_KEY = "koma-auth-token-v1";
+const LEGACY_TOKEN_STORAGE_KEY = "koma-auth-token-v1";
 
-export function getStoredAuthToken(): string | null {
-  try {
-    return localStorage.getItem(TOKEN_STORAGE_KEY);
-  } catch {
-    return null;
+// Scrub any legacy plaintext session tokens from localStorage (auth uses HttpOnly cookies only)
+try {
+  if (typeof localStorage !== "undefined") {
+    localStorage.removeItem(LEGACY_TOKEN_STORAGE_KEY);
   }
+} catch {
+  // ignore private storage issues
 }
 
-export function setStoredAuthToken(token: string | null): void {
+export function getStoredAuthToken(): string | null {
+  return null;
+}
+
+export function setStoredAuthToken(_token: string | null): void {
   try {
-    if (token) localStorage.setItem(TOKEN_STORAGE_KEY, token);
-    else localStorage.removeItem(TOKEN_STORAGE_KEY);
+    if (typeof localStorage !== "undefined") {
+      localStorage.removeItem(LEGACY_TOKEN_STORAGE_KEY);
+    }
   } catch {
     // ignore private storage issues
   }
@@ -75,10 +81,6 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   const headers = new Headers(init?.headers);
   if (init?.body && !(init.body instanceof FormData) && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
-  }
-  const token = getStoredAuthToken();
-  if (token && !headers.has("Authorization")) {
-    headers.set("Authorization", `Bearer ${token}`);
   }
 
   const res = await fetch(path, {

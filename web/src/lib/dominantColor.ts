@@ -114,7 +114,13 @@ export async function extractDominantRgb(
 
   return new Promise((resolve) => {
     const img = new Image();
-    img.crossOrigin = "anonymous";
+    const isCrossOrigin =
+      typeof window !== "undefined" &&
+      /^https?:\/\//i.test(imageUrl) &&
+      !imageUrl.startsWith(window.location.origin);
+    if (isCrossOrigin) {
+      img.crossOrigin = "anonymous";
+    }
     img.decoding = "async";
     img.onload = () => {
       try {

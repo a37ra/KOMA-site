@@ -138,6 +138,7 @@ export function ProfilePage() {
   const [searchParams] = useSearchParams();
   const { locale, isEn, tr } = useStudioLocale();
   const me = useAuthStore((s) => s.user);
+  const authInitialized = useAuthStore((s) => s.initialized);
   const setUser = useAuthStore((s) => s.setUser);
   const logout = useAuthStore((s) => s.logout);
   const setAuthModalOpen = useAuthStore((s) => s.setAuthModalOpen);
@@ -208,6 +209,7 @@ export function ProfilePage() {
   }, [notice]);
 
   useEffect(() => {
+    if (!authInitialized) return;
     let cancelled = false;
     setLoading(true);
     setTab(searchParams.get("settings") === "1" ? "settings" : "shelf");
@@ -231,7 +233,7 @@ export function ProfilePage() {
     return () => {
       cancelled = true;
     };
-  }, [username, me?.id, searchParams]);
+  }, [authInitialized, username, me?.id, searchParams]);
 
   useEffect(() => {
     if ((!editingTiers && !editingShowcase) || catalogProjects.length > 0) return;

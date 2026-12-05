@@ -734,7 +734,8 @@ async fn issue_session_response(
     let mut res = (
         status,
         Json(AuthSessionResponse {
-            token: raw_token.clone(),
+            // Session token is strictly stored in the HttpOnly cookie and never exposed to JS.
+            token: String::new(),
             user,
         }),
     )

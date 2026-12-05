@@ -21,10 +21,10 @@ use crate::repo::{PostgresRepository, ProjectRepository, SqliteRepository};
 use crate::routes::AppState;
 use crate::seed::{ensure_curator_admin_account, seed_demo_projects_if_empty};
 use crate::storage::create_storage;
-use axum::extract::DefaultBodyLimit;
+use axum::extract::{DefaultBodyLimit, Request};
 use axum::http::{header, HeaderValue, StatusCode};
-use axum::middleware;
-use axum::response::{Html, Response};
+use axum::middleware::{self, Next};
+use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{any, delete, get, patch, post, put};
 use axum::Router;
 use koma_media::{run_media_benchmark, save_benchmark_report};
@@ -33,6 +33,7 @@ use sqlx::sqlite::SqlitePoolOptions;
 use std::path::Path;
 use std::sync::Arc;
 use tokio::sync::{RwLock, Semaphore};
+use tower_http::compression::CompressionLayer;
 use tower_http::cors::CorsLayer;
 use tower_http::services::ServeDir;
 use tower_http::trace::TraceLayer;
@@ -435,6 +436,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let spa_dir = Path::new("./web/dist");
     let spa_index = spa_dir.join("index.html");
+    let assets_dir = spa_dir.join("assets");
+    if assets_dir.exists() {
+        app = app.nest_service(
+            "/assets",
+            axum::Router::new()
+                .fallback_service(ServeDir::new(assets_dir))
+                .layer(middleware::map_response(asset_immutable_cache_headers)),
+        );
+    }
+    app = app.route("/favicon.ico", get(serve_favicon));
     if spa_index.exists() {
         info!("Serving SPA static bundle from {}", spa_dir.display());
         let spa_service = ServeDir::new(spa_dir)
@@ -445,12 +456,141 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .fallback_service(spa_service);
     }
 
+    app = app.layer(CompressionLayer::new());
+
+    let verbose_http_logs = std::env::var("KOMA_LOG_HTTP")
+        .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+        .unwrap_or(false);
+    if verbose_http_logs {
+        info!("KOMA_LOG_HTTP=1 enabled: logging all HTTP requests, status, latency, and headers.");
+        app = app.layer(middleware::from_fn(verbose_http_trace_middleware));
+    }
+
     let addr = format!("{}:{}", cfg.host, cfg.port);
     let listener = tokio::net::TcpListener::bind(&addr).await?;
     info!("KOMA backend listening on http://{addr}");
     axum::serve(listener, app).await?;
 
     Ok(())
+}
+
+fn format_logged_header(name: &str, value: &str) -> String {
+    let lower = name.to_ascii_lowercase();
+    match lower.as_str() {
+        "authorization" | "proxy-authorization" => {
+            if let Some(scheme) = value.split_whitespace().next() {
+                format!("{scheme} ***REDACTED***")
+            } else {
+                "***REDACTED***".to_string()
+            }
+        }
+        "cookie" | "set-cookie" => {
+            // Preserve cookie names/flags while redacting secret session values
+            value
+                .split(';')
+                .map(|part| {
+                    let trimmed = part.trim();
+                    if let Some((k, v)) = trimmed.split_once('=') {
+                        if k.trim().eq_ignore_ascii_case("koma_session")
+                            || v.trim().starts_with("koma_s_")
+                        {
+                            format!("{}=***REDACTED***", k.trim())
+                        } else {
+                            trimmed.to_string()
+                        }
+                    } else {
+                        trimmed.to_string()
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("; ")
+        }
+        "x-auth-token" => "***REDACTED***".to_string(),
+        _ => value.to_string(),
+    }
+}
+
+async fn verbose_http_trace_middleware(req: Request, next: Next) -> Response {
+    let started = std::time::Instant::now();
+    let method = req.method().clone();
+    let uri = req.uri().clone();
+    let version = req.version();
+    let req_headers: Vec<(String, String)> = req
+        .headers()
+        .iter()
+        .map(|(k, v)| {
+            let key = k.as_str().to_string();
+            let val = format_logged_header(&key, v.to_str().unwrap_or("<binary>"));
+            (key, val)
+        })
+        .collect();
+
+    let res = next.run(req).await;
+    let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+    let status = res.status();
+    let res_headers: Vec<(String, String)> = res
+        .headers()
+        .iter()
+        .map(|(k, v)| {
+            let key = k.as_str().to_string();
+            let val = format_logged_header(&key, v.to_str().unwrap_or("<binary>"));
+            (key, val)
+        })
+        .collect();
+
+    let req_hdr_str = req_headers
+        .iter()
+        .map(|(k, v)| format!("    > {k}: {v}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let res_hdr_str = res_headers
+        .iter()
+        .map(|(k, v)| format!("    < {k}: {v}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    info!(
+        "\n--- HTTP {method} {uri} {version:?} -> {} ({elapsed_ms:.1} ms) ---\n  [Request Headers]\n{req_hdr_str}\n  [Response Headers]\n{res_hdr_str}",
+        status
+    );
+
+    res
+}
+
+async fn asset_immutable_cache_headers(mut res: Response) -> Response {
+    let is_ok = res.status().is_success();
+    let headers = res.headers_mut();
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    if is_ok {
+        headers.insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("public, max-age=31536000, immutable"),
+        );
+    }
+    res
+}
+
+async fn serve_favicon() -> Response {
+    if let Ok(svg) = tokio::fs::read("./web/dist/favicon.svg").await {
+        return (
+            StatusCode::OK,
+            [
+                (header::CONTENT_TYPE, "image/svg+xml; charset=utf-8"),
+                (header::CACHE_CONTROL, "public, max-age=86400"),
+                (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            ],
+            svg,
+        )
+            .into_response();
+    }
+    (
+        StatusCode::NO_CONTENT,
+        [(header::CACHE_CONTROL, "public, max-age=86400")],
+    )
+        .into_response()
 }
 
 async fn immutable_cache_headers(mut res: Response) -> Response {
@@ -597,7 +737,7 @@ async fn resolve_opengraph_tags(state: &AppState, path: &str) -> (String, String
 async fn serve_spa_index(
     axum::extract::State(state): axum::extract::State<AppState>,
     axum::extract::OriginalUri(uri): axum::extract::OriginalUri,
-) -> Result<(StatusCode, [(header::HeaderName, &'static str); 1], Html<String>), StatusCode> {
+) -> Result<(StatusCode, [(header::HeaderName, &'static str); 6], Html<String>), StatusCode> {
     let raw_html = tokio::fs::read_to_string("./web/dist/index.html")
         .await
         .map_err(|_| StatusCode::NOT_FOUND)?;
@@ -638,7 +778,20 @@ async fn serve_spa_index(
 
     Ok((
         StatusCode::OK,
-        [(header::CACHE_CONTROL, "no-cache, no-store, must-revalidate")],
+        [
+            (header::CACHE_CONTROL, "no-cache, no-store, must-revalidate"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            (header::X_FRAME_OPTIONS, "DENY"),
+            (header::REFERRER_POLICY, "strict-origin-when-cross-origin"),
+            (
+                header::HeaderName::from_static("permissions-policy"),
+                "camera=(), microphone=(), geolocation=()",
+            ),
+            (
+                header::CONTENT_SECURITY_POLICY,
+                "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; media-src 'self' blob: data:; connect-src 'self' https:; frame-ancestors 'none'; base-uri 'self'; object-src 'none'",
+            ),
+        ],
         Html(html),
     ))
 }
